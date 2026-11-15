@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "cell": "github",
+  "baseSha256": "06922d09dccf5580c8f6aaf5176313702ab95a82a7ddc6db5ee2f3a449ed788a",
+  "metrics": {
+    "boundaries": {
+      "remove": [
+        "src/pr-proof-graph.js->packages/git/index.js",
+        "src/pr-publish.js->packages/git/index.js",
+        "src/pr-publish.js->packages/kernel/src/logic/refused.js",
+        "src/pr-publish.js->src/board.js",
+        "src/pr-publish.js->src/pr-github.js",
+        "src/pr-publish.js->src/pr-verification.js",
+        "src/pr-publish.js->src/reference-lines.js",
+        "src/pr-verification.js->src/pr-proof-graph.js",
+        "src/publish.js->src/pr-publish.js"
+      ],
+      "allowances": {
+        "packages/github/src/io/pr/graph.js->packages/git/index.js": 1,
+        "packages/github/src/io/pr/publish.js->packages/git/index.js": 1,
+        "packages/github/src/io/pr/publish.js->packages/kernel/src/logic/refused.js": 1,
+        "packages/github/src/io/pr/publish.js->src/pr-github.js": 1,
+        "packages/github/src/io/pr/publish.js->src/pr-verification.js": 1,
+        "src/pr-verification.js->packages/github/src/io/pr/graph.js": 1,
+        "src/publish.js->packages/github/src/io/pr/publish.js": 1
+      }
+    },
+    "legacySource": {
+      "remove": [
+        "src/pr-proof-graph.js",
+        "src/pr-publish.js"
+      ],
+      "allowances": {
+        "packages/github/src/io/pr/graph.js": 1,
+        "packages/github/src/io/pr/publish.js": 1
+      }
+    }
+  },
+  "sha256": "85074c077ed02518f909191ea5ec19f3d42595ccb8538c4da9db88329b7cdc6e"
+}

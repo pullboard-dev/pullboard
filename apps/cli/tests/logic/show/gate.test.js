@@ -1,0 +1,57 @@
+/** show prints no refusal or next step from an infrastructure stop that no longer covers the item's claim or bar (#3325) [C7]. */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  pulledRedLines,
+  queuedGateLines,
+  supersededStop,
+} from '../../../src/logic/show/gate.js';
+
+const STOP = { state: 'infrastructure', agentId: 'core-1324', digest: 'old', commit: 'c'.repeat(40), executionCommit: 'c'.repeat(40),
+  error: { code: 'GATE_INFRA_EXHAUSTED', message: 'the gate stopped on infrastructure 4 times', next: 'nothing to do as the builder: the coordinator restores the named runner and requeues this gate' } };
+
+/** The lines show prints for `job` on `item`, built as show builds its queued-gate record. */
+function lines(job, item) {
+  return queuedGateLines({ ...job, ...(supersededStop(job, item) ? { superseded: { agentId: job.agentId } } : {}) }).join('\n');
+}
+
+test('clause 1: a stop by another seat, or under an older bar, prints no refusal or next step (#3325) [C7]', () => {
+  const cases = [
+    ['another seat holds it', { item_status: 'claimed', item_owner: 'core-1869', item_frozen_digest: 'old' }],
+    ['refrozen under the same seat', { item_status: 'claimed', item_owner: 'core-1324', item_frozen_digest: 'new' }],
+    ['open after a refreeze', { item_status: 'open', item_owner: null, item_frozen_digest: 'new' }],
+  ];
+  for (const [label, item] of cases) {
+    const shown = lines(STOP, item);
+    assert.doesNotMatch(shown, /GATE_INFRA_EXHAUSTED|next:|nothing to do as the builder/u, label);
+    assert.match(shown, /^earlier gate: infrastructure at c{40} for core-1324 .*does not cover this claim$/u, label);
+  }
+});
+
+test('clause 1: the stop still prints its refusal and next step for the claim and bar it was built for [C7]', () => {
+  for (const item of [{ item_status: 'claimed', item_owner: 'core-1324', item_frozen_digest: 'old' },
+    { item_status: 'open', item_owner: null, item_frozen_digest: 'old' }]) {
+    const shown = lines(STOP, item);
+    assert.match(shown, /^queued gate: infrastructure at c{40}\nGATE_INFRA_EXHAUSTED: .*\nnext: nothing to do as the builder/u, item.item_status);
+  }
+});
+
+test('clause 1: only an infrastructure stop is ever superseded; a red gate keeps its refusal [C7]', () => {
+  const red = { ...STOP, state: 'red', error: { code: 'GATE_RED', message: 'red', next: 'fix it' } };
+  assert.equal(supersededStop(red, { item_status: 'claimed', item_owner: 'core-1869', item_frozen_digest: 'new' }), false);
+  assert.match(lines(red, { item_status: 'claimed', item_owner: 'core-1869', item_frozen_digest: 'new' }), /GATE_RED: red\nnext: fix it/u);
+});
+
+test('a red pulled gate prints GATE_RED, each case once, a bounded tail and its full log; a green or submitted one prints nothing [C7,V10]', () => {
+  const errors = [{ file: 'test/a.test.js', name: 'first', error: 'first detail\nmore' }, { file: 'test/a.test.js', name: 'second', error: 'second detail' }];
+  const gate = { green: false, counts: { passed: 400, failed: 4, skipped: 0 }, logPath: '/kept/check.log', logRunner: 'r1',
+    phases: [{ role: 'check', status: 1, errors }, { role: 'proof', status: 1, errors }, { role: 'extra', status: 2, exit: Array.from({ length: 30 }, (_, n) => `line ${n}`).join('\n') }] };
+  const red = pulledRedLines({ id: 'gate:1', step: 'done', gate }, { item_id: 1, item_status: 'claimed' });
+  assert.match(red[0], /^GATE_RED: gate job gate:1 is red: 400 passed, 4 failed; its full log is on runner r1/u);
+  assert.deepEqual(red.filter(line => line.includes('::')), ['  test/a.test.js :: first: first detail more', '  test/a.test.js :: second: second detail']);
+  assert.equal(red.filter(line => line.startsWith('  extra | ')).length, 10, 'a phase that names no case prints its last 10 lines');
+  assert.equal(red.at(-1), 'full log: /kept/check.log');
+  assert.deepEqual(pulledRedLines({ id: 'gate:1', step: 'done', gate: { ...gate, green: true } }, { item_id: 1, item_status: 'claimed' }), []);
+  assert.deepEqual(pulledRedLines({ id: 'gate:1', step: 'done', gate }, { item_id: 1, item_status: 'submitted' }), []);
+  assert.deepEqual(pulledRedLines({ id: 'gate:1', step: 'claimed', gate: null }, { item_id: 1, item_status: 'claimed' }), []);
+});

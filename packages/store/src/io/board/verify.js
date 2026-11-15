@@ -1,0 +1,235 @@
+import { REJECT_OPEN_ENGINE } from '../../../../state/index.js';
+import { LANDED_VERDICT_ENGINE } from '../../../../state/index.js';
+import { setItem } from "../board.js";
+import { rejectionReturnEnabled } from '../../logic/rework.js';
+import { finishVerdict } from "../../../../verify/index.js";
+import { rejectionClauseDetail } from "../../../../verify/index.js";
+import { rejectionClauseProblem } from "../../../../verify/index.js";
+import { requireSourceAdvanceReview } from "../../../../verify/index.js";
+import { SOURCE_ADVANCE_ENGINE } from "../../../../state/light.js";
+import { itemPatchReviewProblem } from "../../../../items/index.js";
+import { vendorOfModel } from "../../../../items/index.js";
+import { familyName } from "../../../../verify/index.js";
+import { seatFamily } from "../../../../verify/index.js";
+import { outsideSandboxProblem } from "../../../../items/index.js";
+import { outsideSource } from "../../../../items/index.js";
+import { saveOutsideSource } from "../../../../items/index.js";
+import { current } from "./query.js";
+import { events } from "./query.js";
+import { getItem } from "./query.js";
+import { listItems } from "./query.js";
+import { requireKnownMainReworks } from '../../logic/known/main/reworks.js';
+import { submissionProof } from '../../../../state/index.js';
+import { KNOWN_MAIN_OWNER_PATTERN_ENGINE } from '../../../../state/light.js';
+import { KNOWN_MAIN_RUNNING_FILE_ENGINE } from '../../../../state/light.js';
+import { itemHold } from "./query.js";
+import { recordVerdict } from "../../../../verify/index.js";
+import { atomic } from "./event/log.js";
+import { logEvent } from "./event/log.js";
+import { verdictReviewProblem } from "../../../../verify/index.js";
+import { firstRefusalDetail } from "../../../../items/index.js";
+import { tellFirstRefusal } from "../../../../items/index.js";
+import { ENGINE_VERSION } from "../../../../state/index.js";
+import { VERDICT_REVIEW_ENGINE } from "../../../../state/index.js";
+import { IN_STATE } from "../../../../state/index.js";
+import { MOVES } from "../../../../state/index.js";
+import { Refused } from "../../../../kernel/index.js";
+import { recordRejectedItemRoute } from "../../../../seats/index.js";
+import { causeProblem } from "../../logic/board/rigor.js";
+import { tellVerdictImplications } from "../../../../state/index.js";
+import { ACCEPT_REASON } from "../board.js";
+import { REJECT_REASONS } from "../board.js";
+import { moveItem } from "../board.js";
+import { escalate } from "../board.js";
+import { postRigorNotices } from "../board.js";
+import { reviewerChecks } from "../board.js";
+import { REVIEW_GATE_RECEIPT_ENGINE } from '../../../../state/light.js';
+import { gateReceiptProblem } from '../board.js';
+import { reservedRelaxation } from './review/family.js';
+import { itemReviewPolicy } from '../../../../verify/index.js';
+import { REVIEW_FAMILY_RELAX_ENGINE } from '../../../../state/light.js';
+import { holdItem } from "./hold/item.js";
+import { persistShout } from "./shout.js";
+import { shout } from "./shout.js";
+import { ROUTE_CALIBRATION_ENGINE } from "../../../../state/light.js";
+import { listAgents } from './query.js';
+import { measureBoardWritePhase } from './write/lock.js';
+import { endReviewLease } from './review/lease.js';
+
+/**
+ * The item with its builder family read from its claim events when it never recorded a builder or a family.
+ * Why: forced landings leave item_built_by empty, so verify.family require could not tell the builder's family and
+ * refused every reviewer. A reviewer whose family is among the claimers' families is checked against that family, so the
+ * same-family refusal holds; otherwise any claimer's family stands in [V1].
+ */
+function withClaimedBuilderFamily(board, item, agentId) {
+  if (item.item_built_by || String(item.item_builder_family ?? '').trim()) return item;
+  const families = [];
+  for (const event of events(board, { itemId: item.item_id })) {
+    if (event.event_kind !== 'claim') continue;
+    const family = vendorOfModel(JSON.parse(event.event_detail || '{}').model);
+    if (family && !families.includes(family)) families.push(family);
+  }
+  const reviewer = familyName(seatFamily(board, agentId));
+  const family = families.includes(reviewer) ? reviewer : families[0];
+  return family ? { ...item, item_builder_family: family } : item;
+}
+
+/**
+ * The evidence a verdict names: known-main failures and a quarantine proof. With `enforce` false the slow reads (every item,
+ * the proof's runs) are skipped and only the pure parse runs; the command already ran them with no lock held [#5576].
+ *
+ * @returns {object | undefined} The parsed known-main failures, for the verdict's record.
+ */
+export function verdictEvidence(board, id, { agentId, isAccept, engine, review, knownMainFailures, quarantineProofId, enforce = true }) {
+  let proofKnown;
+  if (knownMainFailures !== undefined) {
+    if (!isAccept || !review || knownMainFailures.main !== review.trunk) throw new Refused('SUBMISSION_PROOF', 'known main failures must match the accepting review trunk');
+    const proof = submissionProof({ version: 1, files: [], full: false, deferred: false, reason: '', knownMainFailures }, engine);
+    proofKnown = proof.knownMainFailures;
+    if (enforce) measureBoardWritePhase(board.db, 'verify-known-main', () => requireKnownMainReworks(proofKnown, listItems(board, { all: true }), id,
+      engine >= KNOWN_MAIN_OWNER_PATTERN_ENGINE, engine >= KNOWN_MAIN_RUNNING_FILE_ENGINE));
+  }
+  if (quarantineProofId !== undefined) {
+    if (!isAccept) throw new Refused('PROOF_RUN_UNBOUND', 'quarantine proof authority only accompanies an accepting verdict');
+    if (enforce) {
+      const found = getItem(board, id);
+      board.nativePorts.quarantine.validateQuarantineProofIds(board, found, { agentId, ids: [quarantineProofId], kind: 'verdict',
+        commit: review?.head ?? found.item_commit, requireGreen: true });
+    }
+  }
+  return proofKnown;
+}
+
+/**
+ * Record a verdict on submitted work, or a sealed re-review of unlanded work (E8,V1,V3,V8).
+ * An accept verifies it; a reject
+ * reopens it for rework.
+ *
+ * The verdict binds the submitted commit and the digest frozen at claim. If the criterion's text
+ * has moved since, there is no verdict to give: the coordinator refreezes it and the work is
+ * claimed again. The builder never verifies; under `verify: "coordinator"`, lane work is the
+ * coordinator's to verify; an agent verifies items at its tier or below, and not while another
+ * agent holds the review (V15). An accept means CRITERION_MET and says how it was proved; a reject
+ * names one of the reject reasons and says what failed, and may name its cause key for rigor (#713).
+ *
+ * @param {any} board
+ * @param {number} id
+ * @param {{ agentId: string, decision: string, reason?: string, note?: string, cause?: string, clause?: string, head: string, digest: string, policy: string, familyPolicy?: string, check?: 'none' | 'green', review?: {commit: string, head?: string, trunk: string, paths: string[]}, implies?: number[], impliesId?: string }} verdict - implies: items this verdict changes (B29)
+ * @returns {{ decision: string, reason: string, check?: 'none' | 'green' }}
+ */
+export function verify(board, id, { agentId, decision, reason, note = '', cause, clause, head, digest, policy, familyPolicy = 'off', landed, check, review, companionDigest, implies, impliesId, reopenFirstRefusalMinutes, environment, sandbox, sourceAdvanceHead, quarantineProofId, knownMainFailures, prechecked = false }) {
+  const verb = { ACCEPT: 'accept', REJECT: 'reject' }[decision];
+  if (!verb) throw new Refused('BAD_DECISION', 'the decision is accept or reject');
+  const isAccept = verb === 'accept';
+  const code = isAccept ? ACCEPT_REASON : reason;
+  const engine = board.executionEngineVersion ?? ENGINE_VERSION;
+  if (landed === true) return landedVerdict(board, id, { agentId, isAccept, decision, code, reason, note, policy, familyPolicy, engine });
+  if (sourceAdvanceHead !== undefined && engine < SOURCE_ADVANCE_ENGINE) throw new Refused('ENGINE_VERSION', 'upgrade before binding a verdict to an automatically advanced source');
+  board.nativePorts.landingEnvironment.requireVerdict(board, environment);
+  const declaration = MOVES.find(move => move.verb === verb);
+  const newReview = engine >= VERDICT_REVIEW_ENGINE && review !== undefined;
+  let clauseDetail = {};
+  // Without the new sealed metadata, old moves keep their exact submitted-only semantics.
+  const transition = newReview ? declaration : { ...declaration, from: ['submitted'],
+    guards: declaration.guards.filter(guard => !['notMerged', 'verdictReviewRecorded', 'reviewTreeCurrent'].includes(guard)) };
+  const suppliedNote = note.trim();
+  const reviewHeartbeats = new Map(listAgents(board).map(({ agent_id, heartbeatAt }) => [agent_id, heartbeatAt]));
+  return atomic(board, () => {
+    const relaxedItem = engine >= REVIEW_FAMILY_RELAX_ENGINE ? getItem(board, id) : null;
+    const relaxation = measureBoardWritePhase(board.db, 'verify-relaxation', () => relaxedItem && itemReviewPolicy(board, id).tier === 'standard' ? reservedRelaxation(board, relaxedItem, agentId) : null);
+    if (relaxation) note += `\nreview family relaxed at reservation: ${relaxation.queueLength} waiting, threshold ${relaxation.threshold}; active seats: ${relaxation.activeSeats.join(', ') || 'none'}`;
+    const proofKnown = verdictEvidence(board, id, { agentId, isAccept, engine, review, knownMainFailures, quarantineProofId, enforce: !prechecked });
+    // A verdict with no gate receipt would be recorded as INSUFFICIENT_EVIDENCE and count toward the send-back hold (#3737).
+    const pendingGate = engine >= REVIEW_GATE_RECEIPT_ENGINE ? measureBoardWritePhase(board.db, 'verify-gate-receipt', () => gateReceiptProblem(board, getItem(board, id) ?? {})) : null;
+    if (pendingGate) throw pendingGate;
+    if (engine >= SOURCE_ADVANCE_ENGINE) requireSourceAdvanceReview(board, getItem(board, id), sourceAdvanceHead);
+    const item = moveItem(board, id, verb, {
+      transition,
+      checks: {
+        coordinatorSaysAs: null,
+        joined: null,
+        [IN_STATE]: (found) => new Refused('NOT_SUBMITTED', `item #${id} is ${current(board, found).item_status}, not submitted`),
+        atSubmittedCommit: null,
+        notMerged: found => !found.item_merged_commit ? null
+          : new Refused('ALREADY_MERGED', `item #${id} already landed; only unlanded acceptances can be re-reviewed`),
+        verdictReviewRecorded: found => verdictReviewProblem(review, found.item_commit, { checked: engine >= VERDICT_REVIEW_ENGINE }),
+        reviewTreeCurrent: null,
+        ...reviewerChecks(board, { agentId, policy, familyPolicy, reviewHeartbeats, ...(engine >= REVIEW_FAMILY_RELAX_ENGINE ? { relaxationFor: () => relaxation } : {}) }),
+        criterionUnchanged: (found) =>
+          digest === found.item_frozen_digest
+            ? isAccept ? itemPatchReviewProblem(board, found, companionDigest, { getItem }) : null
+            : new Refused('CRITERIA_CHANGED', `the criterion for #${id} changed after it was claimed; the coordinator runs: pullboard refreeze ${id}`),
+        reasonIsMet: () => (reason && reason !== ACCEPT_REASON ? new Refused('BAD_REASON', `accept means ${ACCEPT_REASON}; a failed criterion is a reject`) : null),
+        trunkMergeClean: null,
+        noUnverifiedStack: null, queuedItemLease: null,
+        itemCheckGreen: found => isAccept ? outsideSandboxProblem(board, found, sandbox) : null,
+        proofRecorded: null, // The native verifier records the gate receipt before this ordered outcome.
+        proofNoted: () =>
+          suppliedNote
+            ? null
+            : new Refused('PROOF_REQUIRED', 'an accept says how you proved it: --note "what you broke or which edge you tried, and what happened"; passing tests alone are not proof'),
+        reasonCoded: () => (reason && REJECT_REASONS.includes(reason) ? null : new Refused('BAD_REASON', `a reject names one of: ${REJECT_REASONS.join(', ')}`)),
+        noteGiven: () => (suppliedNote ? null : new Refused('NOTE_REQUIRED', 'a reject says what failed: --note "..."')),
+        causeWellFormed: () => causeProblem(cause),
+        clauseWellFormed: found => isAccept ? null : rejectionClauseProblem(found, clause, engine),
+      },
+      before: (found) => {
+        if (!isAccept) clauseDetail = rejectionClauseDetail(found, clause, engine);
+        recordVerdict(board, found, { agentId, decision, reason: code, note, digest, head });
+      },
+      set: (found) => ({ item_verdict: decision, item_verified_by: isAccept ? agentId : null, item_owner: isAccept ? found.item_owner : null }),
+    });
+    endReviewLease(board, id);
+    if (isAccept && sandbox && outsideSource(board, id)) saveOutsideSource(board, id, { ...outsideSource(board, id), sandbox });
+    if (!isAccept) {
+      // A rejection goes to any eligible seat at once (#2779): from REJECT_OPEN_ENGINE no window is sealed, even when one is passed.
+      if (engine >= REJECT_OPEN_ENGINE) reopenFirstRefusalMinutes = 0;
+      else if (reopenFirstRefusalMinutes === undefined && rejectionReturnEnabled(board)) reopenFirstRefusalMinutes = 30;
+    }
+    const trigger = measureBoardWritePhase(board.db, 'verify-finish', () => finishVerdict(board, item, { id, isAccept, engine, reopenFirstRefusalMinutes,
+      agentId, code, cause, clauseDetail, companionDigest, note, check, quarantineProofId, environment, sandbox, newReview,
+      review, implies, impliesId, decision, verb, knownMainFailures: proofKnown }, { firstRefusalDetail, deriveRigorCause: board.nativePorts.deriveRigorCause, logEvent, holdItem,
+      shout, tellFirstRefusal, persistShout,
+      recordRejectedItemRoute: (target, itemId, moveEngine, item, dependencies) => recordRejectedItemRoute(target, itemId, moveEngine, item,
+        { ...dependencies, routeCalibrationEngine: ROUTE_CALIBRATION_ENGINE }),
+      escalate, tellVerdictImplications }));
+    if (!isAccept) postRigorNotices(board, trigger);
+    return { decision, reason: code, ...(isAccept && check !== undefined ? { check } : {}),
+      ...(clauseDetail.clause ? { clause: clauseDetail.clause, held: Boolean(itemHold(board, id)) } : {}) };
+  });
+}
+
+/**
+ * Record a verdict on an item a forced merge landed around the gate with no review (V1).
+ * An accept is recorded as a verdict and the landing stays: the item keeps its status and merged commit.
+ * Why: hand landings had no second look, and verify refused them as not submitted [V1,H16].
+ *
+ * @param {any} board
+ * @param {number} id
+ * @param {{ agentId: string, isAccept: boolean, decision: string, code: string, reason?: string, note: string, policy: string, familyPolicy: string, engine: number }} verdict
+ * @returns {{ decision: string, reason: string }}
+ */
+function landedVerdict(board, id, { agentId, isAccept, decision, code, reason, note, policy, familyPolicy, engine }) {
+  if (engine < LANDED_VERDICT_ENGINE) throw new Refused('ENGINE_VERSION', `a verdict on a forced landing requires engine ${LANDED_VERDICT_ENGINE}; upgrade Pullboard before recording one`);
+  if (!isAccept) throw new Refused('NOT_SUBMITTED', `item #${id} already landed; only an accept is recorded on a forced landing`);
+  const suppliedNote = note.trim();
+  return atomic(board, () => {
+    const found = getItem(board, id);
+    const forced = found && found.item_merged_commit && found.item_status === 'withdrawn'
+      && events(board, { itemId: id }).some(event => event.event_kind === 'merged' && JSON.parse(event.event_detail || '{}').forced === true);
+    if (!forced) throw new Refused('NOT_LANDED', `item #${id} is ${found?.item_status}, not landed by a forced merge: pullboard show ${id}`);
+    const checks = reviewerChecks(board, { agentId, policy, familyPolicy });
+    const judged = withClaimedBuilderFamily(board, found, agentId);
+    for (const guard of ['notBuilder', 'routeAllows', 'policyAllows', 'requiredReviewFamily', 'familyAllows', 'reviewFree']) {
+      const refusal = checks[guard](judged);
+      if (refusal) throw refusal;
+    }
+    if (reason && reason !== ACCEPT_REASON) throw new Refused('BAD_REASON', `accept means ${ACCEPT_REASON}; a failed criterion is a reject`);
+    if (!suppliedNote) throw new Refused('PROOF_REQUIRED', 'an accept says how you proved it: --note "what you broke or which edge you tried, and what happened"; passing tests alone are not proof');
+    recordVerdict(board, { ...found, item_commit: found.item_commit ?? found.item_merged_commit }, { agentId, decision, reason: code, note, digest: found.item_frozen_digest ?? '', head: found.item_merged_commit });
+    setItem(board, id, { item_verdict: decision, item_verified_by: agentId });
+    logEvent(board, agentId, 'verify', id, { reason: code, commit: found.item_merged_commit, landed: true, note: suppliedNote });
+    return { decision, reason: code };
+  });
+}

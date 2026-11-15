@@ -1,0 +1,22 @@
+/** Relay app front door: the relay modules other code imports [C7,H5]. */
+export { createAuthHandler } from './src/io/auth/http.js';
+export { ACCESS_WINDOW_MS, createRelayAuth } from './src/io/auth.js';
+export { BROWSER_IO_TIMEOUT_MS, browserJSON, withBrowserDeadline } from './src/logic/browser/deadline.js';
+export { createPhoneHistory } from './src/io/browser/history.js';
+export { registerApp, requestPairingPersistence } from './src/logic/browser/install.js';
+export { presentationState, snapshotState } from './src/io/browser/model.js';
+export { RELAY_SCREEN_WORDS, clearBrowserReadFailure, emptyBoardStep, homeLineDismissed, homeScreenLine, nothingShared, noticeLines, reconcileOwnedRequests, recordBrowserReadFailure, relayScreenMarkup, rememberOwnedRequestId, showRelayScreen, storedOwnedRequestState, uploadSizeLine, wireRelayScreens } from './src/io/browser/notice.js';
+export { MODULE_PREFIX, browserModules, createRelayBrowserHandler } from './src/io/browser/page.js';
+export { enqueueStream, followStream } from './src/logic/browser/stream.js';
+export { createDeviceHandler } from './src/logic/http/device.js';
+export { createDeviceStore } from './src/io/store/device.js';
+export { createExcludedStore, createExcludedTables, excludedInventoryId } from './src/io/store/excluded.js';
+export { GITHUB_API_VERSION, createGitHubClient, githubAppManifest, repositoryName } from './src/io/github.js';
+export { createRelayJournal } from './src/io/journal.js';
+export { createRelayPages } from './src/io/store/page.js';
+export { createRelayPagesHandler, snapshotPageRoot } from './src/io/pages.js';
+export { createPairingHandler } from './src/logic/pairing/http.js';
+export { createPairingStore } from './src/logic/pairing/store.js';
+export { createRelayRetention } from './src/io/retention.js';
+export { createRelayHandler, serveRelay } from './src/io/service.js';
+export { ACCOUNT_STORAGE_BYTES, boardStorageBytes, createStorageQuota, storageLimitMessage } from './src/io/quota.js';

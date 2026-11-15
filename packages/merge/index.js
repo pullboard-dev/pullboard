@@ -1,0 +1,12 @@
+export * from './light.js';
+export { mainMovedWarnings, warnMainMoved } from './src/io/warning.js';
+export { MECHANICAL_VERSION, formatJson, mechanicalConflictFiles, mergePlanData, resolveMechanicalIndex } from './src/io/mechanical.js';
+export { mergeMechanicalSources, resolveMechanicalMerge } from './src/io/mechanical.js';
+export { trunkMerge, recordedTrunkMerge, refuseRecordedHistoryOverrides } from './src/io/trunk.js';
+export { preparedSourceComposition, sourceConflictFiles, withSourceComposition } from './src/io/compose.js';
+export { captureMergeOnly, deriveMergeOnly } from './src/io/only/source.js';
+export { prepareMergeOnlySubmit } from './src/io/only/submit.js';
+export { mergeOnlyBasis, mergeOnlyProblem, mergeOnlySourceValid, mergeOnlyLandingProblem } from './src/io/only/verdict.js';
+export { MAIN_MERGE_LABEL, conflictFiles, requireTrunkConflict, reopenConflict, conflictProblem, TRUNK_CONFLICT_CAUSE, conflictDetail, mainMergeFor, mainMergeLines, mainMergesFor, reopenedLine, returnedHeadNotice } from './src/io/trunk/conflict.js';
+export { automaticLandingEnabled, requireManualLanding, landAcceptedItems } from './src/io/automatic.js';
+export { mergeSubmissionMain } from './src/io/auto.js';

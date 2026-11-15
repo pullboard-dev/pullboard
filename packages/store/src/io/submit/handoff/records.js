@@ -1,0 +1,155 @@
+/** Read-only queued-submit projections never grant proof or actor authority [V4,H16]. */
+
+/**
+ * True when the board has both job tables. An older board read without an owning open has none yet, and then holds
+ * no hand-off record anywhere a reader may use.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @returns {boolean}
+ */
+export function hasJobTables(db) {
+  return db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('job', 'job_step')").get().n === 2;
+}
+
+/**
+ * The record a job step carries, or undefined when its payload holds none.
+ *
+ * Why the text check first: most steps a driver writes carry no record, and parsing every payload costs more than
+ * looking for the key.
+ *
+ * @param {string} payload - A job_step payload.
+ * @returns {Record<string, any> | undefined}
+ */
+function recordOf(payload) {
+  if (!payload.includes('"record"')) return undefined;
+  try { return JSON.parse(payload).record ?? undefined; } catch { return undefined; }
+}
+
+/**
+ * The item's current submit hand-off record: the record on the newest step of its gate jobs, read from the job
+ * tables the jobs cell writes. Undefined when no gate job step carries one.
+ *
+ * Why the newest step across jobs: a retry starts a new job for the same item, so the current record is the newest
+ * step, not the newest job [C7].
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {number} item
+ * @returns {Record<string, any> | undefined}
+ */
+export function handoffRecord(db, item) {
+  if (!hasJobTables(db)) return undefined;
+  const rows = db.prepare(`SELECT s.job_step_payload AS payload FROM job j JOIN job_step s ON s.job_step_job = j.job_id
+    WHERE j.job_kind = 'gate' AND j.job_item = ? ORDER BY s.job_step_id DESC`).iterate(item);
+  for (const row of rows) {
+    const record = recordOf(row.payload);
+    if (record !== undefined) return record;
+  }
+  return undefined;
+}
+
+/**
+ * Every item's current hand-off record in one read, by item id: the newest record-carrying step across each item's
+ * gate jobs, as handoffRecord reads one.
+ *
+ * Why one read: list, status and the sweeps look at every item, and a read per item scanned the job tables once each.
+ * Only each job's last step is read, since every step the hand-off writes carries the whole record.
+ *
+ * With `live`, only items not yet verified or withdrawn: itemStage reads a closed item's stage from its status and merge
+ * alone, so a lister never needs their records, and a board of thousands of closed items skips thousands of job reads [I6].
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {{ live?: boolean }} [options]
+ * @returns {Map<number, Record<string, any>>}
+ */
+export function handoffRecords(db, { live = false } = {}) {
+  const records = new Map();
+  if (!hasJobTables(db)) return records;
+  const rows = db.prepare(`SELECT j.job_item AS item, s.job_step_payload AS payload FROM job j
+    JOIN job_step s ON s.job_step_id = (SELECT MAX(job_step_id) FROM job_step WHERE job_step_job = j.job_id)
+    WHERE j.job_kind = 'gate' AND j.job_item IS NOT NULL${live ? " AND j.job_item IN (SELECT item_id FROM item WHERE item_status NOT IN ('verified', 'withdrawn'))" : ''}
+    ORDER BY s.job_step_id DESC`).iterate();
+  for (const row of rows) {
+    if (records.has(row.item)) continue;
+    const record = recordOf(row.payload);
+    if (record !== undefined) records.set(row.item, record);
+  }
+  return records;
+}
+
+/** How long an offered gate job may sit unclaimed before the board reads it as having no runner. */
+export const NO_RUNNER_MS = 30_000;
+
+/**
+ * The claimed items whose newest gate job is a pulled one still on its way (offered, claimed by a runner, or its receipt
+ * not yet applied), as the queued or running record their stage reads, by item id.
+ *
+ * Why separate from handoffRecords: a pulled gate job carries no hand-off record, and the record's readers grant authority
+ * a pulled job must never give; the stage only needs to say "in the gate" instead of "building" [C7].
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {number | null} [only] - Read this one item, for a single-item read.
+ * @param {number} [nowMs] - The observation time, for the no-runner read.
+ * @returns {Map<number, {state: string, agentId: string, digest: string | null, noRunner: boolean}>}
+ * noRunner is true when no runner is working the job: still offered after 30 s, or claimed with a lapsed lease (#6554).
+ */
+export function pulledGateRecords(db, only = null, nowMs = Date.now()) {
+  const pulled = new Map();
+  if (!hasJobTables(db)) return pulled;
+  const rows = db.prepare(`SELECT j.job_item AS item, j.job_step AS step, j.job_updated AS updated, j.job_lease_until AS lease, i.item_owner AS owner, i.item_frozen_digest AS digest
+    FROM job j JOIN item i ON i.item_id = j.job_item
+    WHERE j.job_kind = 'gate' AND i.item_status = 'claimed' ${only === null ? '' : 'AND j.job_item = ?'} AND j.job_step IN ('offered', 'claimed', 'receipt')
+      AND j.job_created = (SELECT MAX(job_created) FROM job newest WHERE newest.job_kind = 'gate' AND newest.job_item = j.job_item)`).iterate(...(only === null ? [] : [only]));
+  for (const row of rows) pulled.set(row.item, { state: row.step === 'offered' ? 'queued' : 'running', agentId: row.owner, digest: row.digest,
+    noRunner: row.step === 'offered' ? nowMs - row.updated > NO_RUNNER_MS : row.step === 'claimed' && row.lease < nowMs });
+  return pulled;
+}
+
+/**
+ * Read only new-engine queue observations; historical selection has no new metadata. The record lives on the item's
+ * gate job in the job tables, the one place hand-off state is kept [C7].
+ */
+export function submitHandoff(board, id) {
+  const engines = board.enginePorts.submitHandoffEngines();
+  if ((board.executionEngineVersion ?? engines.current) < engines.handoff) return null;
+  const record = handoffRecord(board.db, id);
+  return record === undefined ? null : structuredClone(record);
+}
+
+/** An active immutable job frees its holder to claim ordinary work without making it reviewable. */
+export function pendingSubmitHandoff(board, item) {
+  const job = submitHandoff(board, item.item_id);
+  return item.item_status === 'claimed' && job?.agentId === item.item_owner && job.digest === item.item_frozen_digest
+    && ['queued', 'running'].includes(job.state) ? job : null;
+}
+
+/**
+ * A claimed item whose own gate is queued, running (hand-off or pulled) or green at its frozen bar is waiting on its gate or reviewer,
+ * not buildable: next skips it and offers new work [C7,#3532].
+ */
+export function awaitingGateOrReview(board, item) {
+  if (pendingSubmitHandoff(board, item)) return true;
+  // A pulled gate job still offered or held by a runner is the same wait, with no hand-off record [P7].
+  if (item.item_status === 'claimed' && pulledGateRecords(board.db, item.item_id).has(item.item_id)) return true;
+  const job = item.item_status === 'claimed' ? submitHandoff(board, item.item_id) : null;
+  return Boolean(job) && job.agentId === item.item_owner && job.digest === item.item_frozen_digest && job.state === 'green';
+}
+
+/** Return an unchanged worker refusal only while its original claim and frozen bar still match. */
+export function submitHandoffFailure(board, item) {
+  const job = submitHandoff(board, item.item_id);
+  return job?.state === 'red' && (job.agentId === item.item_owner || item.item_status === 'open') && job.digest === item.item_frozen_digest
+    ? job.error : null;
+}
+
+/**
+ * Read the terminal record of a dead job after its successor takes the item's queue slot: the newest record on
+ * that job's own steps [C7,V4].
+ */
+export function endedSubmitHandoff(board, job) {
+  if (!hasJobTables(board.db)) return null;
+  for (const row of board.db.prepare('SELECT job_step_payload AS payload FROM job_step WHERE job_step_job = ? ORDER BY job_step_id DESC').iterate(job)) {
+    const record = recordOf(row.payload);
+    if (record !== undefined) return record;
+  }
+  return null;
+}
