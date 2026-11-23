@@ -1,5 +1,6 @@
 import { ENGINE_VERSION } from '../../../state/index.js';
 import { REVIEW_FAMILY_SEAT_ENGINE } from '../../../state/light.js';
+import { REVIEW_RESERVATION_HEARTBEAT_TIMEOUT_MS } from './board/query.js';
 /** Retain an item's frozen family authority when selecting and reserving its reviewer [V1,H16]. */
 export function frozenFamilyPolicy(item, fallback) {
   try {
@@ -16,14 +17,18 @@ export function frozenRelaxAt(item) {
   } catch { return undefined; }
 }
 
-/** The active seats with no live review of their own: the reviewers a witness says could not take the queue [V1,H16]. */
-function freeActiveSeats(board, now) {
+/** The active seats with no live review of their own: the reviewers a witness says could not take the queue; a fresh review heartbeat counts as live even with no recent event or while busy [V1,H16]. */
+function freeActiveSeats(board, now, reviewHeartbeats = null) {
   const cutoff = new Date(now.getTime() - 15 * 60_000).toISOString();
   const active = board.db.prepare('SELECT DISTINCT event.event_by AS id, agent.agent_lane AS lane FROM event JOIN agent ON agent.agent_id=event.event_by WHERE event.event_at>=? AND event.event_at<=? ORDER BY event.event_by')
     .all(cutoff, now.toISOString()).filter(row => (board.executionEngineVersion ?? ENGINE_VERSION) < REVIEW_FAMILY_SEAT_ENGINE || !['coordinator', 'person'].includes(row.lane)).map(row => row.id);
+  const beating = reviewHeartbeats ? board.db.prepare('SELECT agent_id AS id, agent_lane AS lane FROM agent ORDER BY agent_id').all()
+    .filter(row => Date.parse(reviewHeartbeats.get(row.id) ?? '') > now.getTime() - REVIEW_RESERVATION_HEARTBEAT_TIMEOUT_MS
+      && ((board.executionEngineVersion ?? ENGINE_VERSION) < REVIEW_FAMILY_SEAT_ENGINE || !['coordinator', 'person'].includes(row.lane))).map(row => row.id) : [];
   const busy = new Set(board.db.prepare("SELECT item_review_by AS id FROM item WHERE item_status='submitted' AND item_review_by IS NOT NULL AND item_review_until>?")
     .all(now.toISOString()).map(row => row.id));
-  return active.filter(id => !busy.has(id));
+  const live = new Set(beating);
+  return [...new Set([...active, ...beating])].sort().filter(id => live.has(id) || !busy.has(id));
 }
 
 /** Whether no free seat may review the item: each is cooling down on it or refused by a reviewer check [V1,H16]. */
@@ -35,10 +40,23 @@ function blockedFor(board, item, seats, policy, { reviewerChecks, reviewReleaseC
   });
 }
 
+/**
+ * Whether an item's review tier lets a family wait relax: standard, or, when the family wait itself may widen
+ * (review.relaxRequiredFamily on), strict only because of its review family: not sensitive, no strict review tier, not
+ * classified strict [C7,#11127].
+ */
+export function relaxableTier(board, item, itemReviewPolicy, classifiedStrict, familyWaitWidens) {
+  const policy = itemReviewPolicy(board, item.item_id);
+  if (policy.tier === 'standard') return true;
+  return Boolean(familyWaitWidens) && policy.sensitive === false && policy.reviewTier === undefined && !classifiedStrict(board, item.item_id);
+}
+
 /** Whether the subject and its reviewer may be relaxed at all: a standard same-family submission under a threshold. */
-function relaxable(board, subject, agentId, threshold, { seatFamily, familiesDiffer, itemReviewPolicy, reviewHeartbeats = null }) {
+function relaxable(board, subject, agentId, threshold, policy, { seatFamily, familiesDiffer, itemReviewPolicy, classifiedStrict, reviewerChecks, requiredFamilyWaits, reviewHeartbeats = null }) {
   if (!Number.isSafeInteger(threshold) || threshold < 1 || subject.item_status !== 'submitted'
-    || itemReviewPolicy(board, subject.item_id).tier !== 'standard') return false;
+    || !relaxableTier(board, subject, itemReviewPolicy, classifiedStrict, requiredFamilyWaits?.(subject))) return false;
+  // A required-family item waits on seats of one family; any seat of another session than its builder may stand in for it [C7,#11127].
+  if (requiredFamilyWaits?.(subject)) return !reviewerChecks(board, { agentId, policy, familyPolicy: 'require' }).notBuilder(subject);
   const family = seatFamily(board, agentId);
   return Boolean(family && subject.item_builder_family && !familiesDiffer(board, family, subject.item_builder_family));
 }
@@ -46,12 +64,12 @@ function relaxable(board, subject, agentId, threshold, { seatFamily, familiesDif
 /** Derive a reservation witness from native events and the unreserved queue, reusing one selection's authority reads [V1,H16]. */
 export function relaxationWitness(board, subject, agentId, threshold, policy, ports, cache = null) {
   const { reviewHolder, listItems, reviewHeartbeats = null } = ports;
-  if (!relaxable(board, subject, agentId, threshold, ports)) return null;
+  if (!relaxable(board, subject, agentId, threshold, policy, ports)) return null;
   const cacheKey = `${agentId}:${threshold}:${policy}`;
   let state = cache?.get(cacheKey);
   if (!state) {
     const now = board.clock.now();
-    const seats = freeActiveSeats(board, now);
+    const seats = freeActiveSeats(board, now, reviewHeartbeats);
     const waiting = listItems(board).filter(item => item.item_status === 'submitted' && !reviewHolder(board, item, reviewHeartbeats));
     const blocked = waiting.filter(item => blockedFor(board, item, seats, policy, ports));
     const ids = blocked.map(item => item.item_id).sort((a, b) => a - b);
@@ -71,13 +89,13 @@ export function relaxationWitness(board, subject, agentId, threshold, policy, po
  * whole queue (#3156).
  */
 export function confirmRelaxation(board, subject, witness, agentId, threshold, policy, ports) {
-  const { reviewHolder, getItem } = ports;
+  const { reviewHolder, getItem, reviewHeartbeats = null } = ports;
   if (!witness || witness.version !== 1 || witness.threshold !== threshold || !Array.isArray(witness.waiting)
     || !Array.isArray(witness.activeSeats) || !witness.waiting.includes(subject.item_id)) return null;
   const held = reservedRelaxation(board, subject, agentId);
   if (held) return JSON.stringify(held) === JSON.stringify(witness) ? witness : null;
-  if (!relaxable(board, subject, agentId, threshold, ports) || reviewHolder(board, subject)) return null;
-  const seats = freeActiveSeats(board, board.clock.now());
+  if (!relaxable(board, subject, agentId, threshold, policy, ports) || reviewHolder(board, subject)) return null;
+  const seats = freeActiveSeats(board, board.clock.now(), reviewHeartbeats);
   if (JSON.stringify(seats) !== JSON.stringify(witness.activeSeats)) return null;
   if (!blockedFor(board, subject, seats, policy, ports)) return null;
   // At most threshold entries in all: the subject and the first threshold - 1 others. The first stale one gives up

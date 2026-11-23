@@ -4,6 +4,7 @@
 import { copyPackageFiles } from '../../../../packages/runners/index.js';
 import { copyModuleClosure } from '../../tests/fixtures/copy.js';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
@@ -30,8 +31,8 @@ import {
   browserBoundFiles,
   checkNeedsBrowser,
   testsNeedBrowser,
-} from '../../../../packages/gate/index.js';
-import { browserInCall } from '../../../../packages/gate/index.js';
+} from '../../../../packages/gate/heavy.js';
+import { browserInCall } from '../../../../packages/gate/heavy.js';
 import { declaresBrowser } from '../../../../packages/gate/src/logic/declaration.js';
 
 
@@ -57,7 +58,7 @@ function commitSourceFixture(root) {
   return head.stdout.trim();
 }
 
-test("the repo's own static checks never take a browser slot [C7]", async t => {
+test('cli.journeys-test-resources.the-repo-s-own-static-checks: the repo\'s own static checks never take a browser slot [C7]', async t => {
   const root = resolve(import.meta.dirname, '../../../..');
   const env = { ...process.env, NODE_OPTIONS: '', PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter) };
   const configured = JSON.parse(readFileSync(join(root, 'pullboard.json'), 'utf8')).staticChecks;
@@ -151,7 +152,7 @@ test("the repo's own static checks never take a browser slot [C7]", async t => {
 /** A module that records its own evaluation, so a test can prove admission never runs what it reads. */
 const EXECUTES = "import { writeFileSync } from 'node:fs'; writeFileSync(new URL('../executed', import.meta.url), 'bad');\n";
 
-test('clause 1: a test file needs a browser only when its first line is // pullboard: browser [C7]', async t => {
+test('cli.journeys-test-resources.a-test-file-needs-a-browser: clause 1: a test file needs a browser only when its first line is // pullboard: browser [C7]', async t => {
   assert.equal(BROWSER_MARKER, '// pullboard: browser');
   const root = sourceFixture(t, {
     'package.json': '{"type":"module"}\n',
@@ -204,7 +205,7 @@ test('clause 1: a test file needs a browser only when its first line is // pullb
   const callers = ['packages/gate/src/io/run-tests.js', 'packages/gate/src/io/test/run.js', 'packages/gate/src/io/test/file/dispatch.js',
     'packages/gate/src/io/submit.js', 'packages/gate/src/io/static/check.js', 'packages/gate/src/io/admission/private/check.js',
     'packages/landing/src/io/main/red.js', 'packages/landing/src/io/deferred/run.js', 'packages/landing/src/io/doctrine.js',
-    'packages/landing/src/logic/land/guard.js', 'packages/items/src/io/outside/verify.js', 'packages/sandbox/src/io/smoke.js',
+    'packages/landing/src/io/land/guard.js', 'packages/items/src/io/outside/verify.js', 'packages/sandbox/src/io/smoke.js',
     'apps/cli/src/io/commands/check.js', 'apps/cli/src/io/commands/verify.js',
     'apps/cli/src/io/commands/push-receipts.js'];
   for (const caller of callers) {
@@ -213,6 +214,19 @@ test('clause 1: a test file needs a browser only when its first line is // pullb
     assert.doesNotMatch(source, /(?:checkNeedsBrowser|testsNeedBrowser|browserBoundFiles)\([^)]*byLaunch|browser-module-reach|browser-scan-cache/u, `${caller} passes no import-graph classification option`);
   }
 });
+
+/** Run a command without blocking the test, so the next fixture builds while a nested runner works; resolves like spawnSync's result. */
+function runAsync(command, args, options) {
+  return new Promise(done => {
+    const child = spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    const hung = setTimeout(() => { stderr += '\n[fixture] nested runner still running after 90 s; killed'; child.kill('SIGKILL'); }, 90_000);
+    child.on('close', status => { clearTimeout(hung); done({ status, stdout, stderr }); });
+  });
+}
 
 /** Git's environment without hook or outer-repository variables, so fixture git commands see only their own repo. */
 function plainGitEnvironment() {
@@ -245,7 +259,7 @@ function runnerFixture(t, tests) {
    * Run the copied runner on named files; return its output and records. PULLBOARD_CHROME names the stand-in
    * only when asked, so a run can show which guard layer refused.
    */
-  function run(files, { chromeSetting = false } = {}) {
+  async function run(files, { chromeSetting = false } = {}) {
     for (const record of ['markers', 'launches']) rmSync(join(root, record), { force: true });
     const env = plainGitEnvironment();
     for (const key of Object.keys(env)) {
@@ -255,7 +269,7 @@ function runnerFixture(t, tests) {
     if (chromeSetting) env.PULLBOARD_CHROME = chrome;
     Object.assign(env, { PULLBOARD_MACHINE_HOME: join(root, 'machine'), PULLBOARD_FIXTURE_MARKERS: join(root, 'markers'),
       PULLBOARD_FIXTURE_LAUNCHES: join(root, 'launches'), FIXTURE_BROWSER: chrome });
-    const result = spawnSync(process.execPath, ['apps/cli/src/io/run/tests.js', ...files], { cwd: root, env, encoding: 'utf8' });
+    const result = await runAsync(process.execPath, ['apps/cli/src/io/run/tests.js', ...files], { cwd: root, env });
     /** Split one record file the fixture tests append to into its lines. */
     const lines = text => text.split('\n').filter(Boolean).sort();
     const markers = existsSync(join(root, 'markers')) ? lines(readFileSync(join(root, 'markers'), 'utf8')) : [];
@@ -265,7 +279,7 @@ function runnerFixture(t, tests) {
   return { root, run };
 }
 
-test('clause 2: an undeclared test file that launches Chrome through the shared launcher fails BROWSER_UNDECLARED [C7,O5]', async t => {
+test('cli.journeys-test-resources.an-undeclared-test-file-that-launches: clause 2: an undeclared test file that launches Chrome through the shared launcher fails BROWSER_UNDECLARED [C7,O5]', async t => {
   const launch = name => `test('${name} launches the stand-in browser', async () => {
   appendFileSync(process.env.PULLBOARD_FIXTURE_MARKERS, \`${name}=\${process.env.PULLBOARD_TEST_BROWSER_SLOT ?? 'unset'}\\n\`);
   const browser = launchChromeProcess({ executable: process.env.FIXTURE_BROWSER, args: ['${name}'] });
@@ -280,14 +294,37 @@ test('clause 2: an undeclared test file that launches Chrome through the shared 
     'test/child.test.js': `import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-test('child launches from a process the test starts', () => {
+test('cli.journeys-test-resources.child-launches-from-a-process-the: child launches from a process the test starts', () => {
   const result = spawnSync(process.execPath, ['test/launch-helper.mjs'], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
 });
 `,
     'test/launch-helper.mjs': "import { launchChromeProcess } from '../apps/cli/tests/fixtures/chrome.js';\nconst browser = launchChromeProcess({ executable: process.env.FIXTURE_BROWSER, args: ['child'] });\nawait browser.stopped;\nawait browser.close();\n",
   });
-  const ran = runner.run(['test/declared.test.js', 'test/undeclared.test.js', 'test/child.test.js']);
+  // The first nested runner works while the second fixture is built; the assertions are unchanged.
+  const firstRun = runner.run(['test/declared.test.js', 'test/undeclared.test.js', 'test/child.test.js']);
+
+  // Browser starts that never pass through apps/cli/tests/fixtures/chrome.js are refused best effort by the slot guard.
+  const direct = runnerFixture(t, {
+    'test/direct.test.js': `import { spawnSync } from 'node:child_process';
+import { test } from 'node:test';
+test('cli.journeys-test-resources.direct-starts-the-configured-browser-path: direct starts the configured browser path itself', () => { spawnSync(process.env.FIXTURE_BROWSER, ['direct']); });
+`,
+    'test/shell.test.js': `import { execSync, spawnSync } from 'node:child_process';
+import { test } from 'node:test';
+test('cli.journeys-test-resources.shell-starts-the-browser-from-an: shell starts the browser from an sh -c string', () => { spawnSync('sh', ['-c', \`'\${process.env.FIXTURE_BROWSER}' shell\`]); });
+test('cli.journeys-test-resources.shell-starts-the-browser-through-exec: shell starts the browser through exec', () => { execSync(\`'\${process.env.FIXTURE_BROWSER}' exec\`); });
+`,
+    'test/spawned.test.js': `import { spawnSync } from 'node:child_process';
+import { test } from 'node:test';
+test('cli.journeys-test-resources.spawned-starts-a-node-child-that: spawned starts a Node child that starts the browser', () => {
+  const result = spawnSync(process.execPath, ['test/direct-helper.mjs'], { encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(result.stderr);
+});
+`,
+    'test/direct-helper.mjs': "import { spawnSync } from 'node:child_process';\nspawnSync(process.env.FIXTURE_BROWSER, ['grandchild']);\n",
+  });
+  const ran = await firstRun;
   assert.notEqual(ran.status, 0, ran.output);
   assert.match(ran.output, /\[BROWSER_UNDECLARED\] test\/undeclared\.test\.js launched Chrome/u, 'the undeclared launch fails by file name');
   assert.match(ran.output, /make its first line \/\/ pullboard: browser/u, 'the refusal names the one-line fix');
@@ -295,29 +332,8 @@ test('child launches from a process the test starts', () => {
   assert.match(ran.output, /^ok \d+ - declared launches the stand-in browser/mu, ran.output);
   assert.deepEqual(ran.markers, ['declared=held', 'undeclared=none'], 'the declared file holds a browser lease; the undeclared one runs without');
   assert.deepEqual(ran.launches, ['declared'], 'only the declared file started a browser; the refused launches never started one');
-
-  // Browser starts that never pass through apps/cli/tests/fixtures/chrome.js are refused best effort by the slot guard.
-  const direct = runnerFixture(t, {
-    'test/direct.test.js': `import { spawnSync } from 'node:child_process';
-import { test } from 'node:test';
-test('direct starts the configured browser path itself', () => { spawnSync(process.env.FIXTURE_BROWSER, ['direct']); });
-`,
-    'test/shell.test.js': `import { execSync, spawnSync } from 'node:child_process';
-import { test } from 'node:test';
-test('shell starts the browser from an sh -c string', () => { spawnSync('sh', ['-c', \`'\${process.env.FIXTURE_BROWSER}' shell\`]); });
-test('shell starts the browser through exec', () => { execSync(\`'\${process.env.FIXTURE_BROWSER}' exec\`); });
-`,
-    'test/spawned.test.js': `import { spawnSync } from 'node:child_process';
-import { test } from 'node:test';
-test('spawned starts a Node child that starts the browser', () => {
-  const result = spawnSync(process.execPath, ['test/direct-helper.mjs'], { encoding: 'utf8' });
-  if (result.status !== 0) throw new Error(result.stderr);
-});
-`,
-    'test/direct-helper.mjs': "import { spawnSync } from 'node:child_process';\nspawnSync(process.env.FIXTURE_BROWSER, ['grandchild']);\n",
-  });
   const directFiles = ['test/direct.test.js', 'test/shell.test.js', 'test/spawned.test.js'];
-  const spawned = direct.run(directFiles, { chromeSetting: true });
+  const spawned = await direct.run(directFiles, { chromeSetting: true });
   assert.notEqual(spawned.status, 0, spawned.output);
   for (const file of directFiles) {
     assert.match(spawned.output, new RegExp(`\\[BROWSER_UNDECLARED\\] test/${file.slice(5).replaceAll('.', '\\.')} launched Chrome`, 'u'),
@@ -382,33 +398,35 @@ function chromeLaunchingTests(repository) {
   const target = (importer, request) => [request, `${request}.js`, `${request}.mjs`]
     .map(candidate => join(dirname(importer), candidate)).find(candidate => modules.has(candidate));
   const launches = path => !['apps/cli/tests/fixtures/chrome.js', 'apps/cli/tests/fixtures/cockpit/harness.js'].includes(path) && launchers.has(path);
-  return [...modules].filter(path => /\.test\.m?js$/u.test(path)).filter(test => {
-    const seen = new Set();
-    const stack = [test];
-    while (stack.length) {
-      const path = stack.pop();
-      if (seen.has(path)) continue;
-      seen.add(path);
-      if (launches(path)) return true;
-      for (const request of requests.get(path) ?? []) {
-        const next = target(path, request);
-        if (next) stack.push(next);
-      }
+  // Walk the import graph once, backwards from every launcher, instead of once per test file: the same files are found in a fraction of the time.
+  const importers = new Map();
+  for (const [importer, list] of requests) {
+    for (const request of list) {
+      const next = target(importer, request);
+      if (next) importers.set(next, [...importers.get(next) ?? [], importer]);
     }
-    return false;
-  }).sort();
+  }
+  const reaching = new Set([...modules].filter(launches));
+  const stack = [...reaching];
+  while (stack.length) {
+    for (const importer of importers.get(stack.pop()) ?? []) {
+      if (!reaching.has(importer)) { reaching.add(importer); stack.push(importer); }
+    }
+  }
+  return [...modules].filter(path => /\.test\.m?js$/u.test(path) && reaching.has(path)).sort();
 }
 
-test('clause 4: every test file that launches Chrome on main carries the browser declaration [C7]', async () => {
+test('cli.journeys-test-resources.every-test-file-that-launches-chrome: clause 4: every test file that launches Chrome on main carries the browser declaration [C7]', async () => {
   const repository = resolve(import.meta.dirname, '../../../..');
   // This file's own launches are fixture sources run by nested runners with their own declarations.
   const launching = chromeLaunchingTests(repository).filter(file => file !== 'apps/cli/journeys/test/resources.test.js');
-  assert.ok(launching.length > 20, `the scan finds the real Chrome journeys: ${launching.length}`);
+  // The freeze deleted Chrome journeys on purpose (#8151, #8154: 51 -> 27 -> 14); the scan finds 13 on the post-freeze tree, so the floor sits just under that.
+  assert.ok(launching.length > 10, `the scan finds the real Chrome journeys: ${launching.length}`);
   const declared = new Set(await browserBoundFiles(repository, launching));
   const undeclared = launching.filter(file => !declared.has(file));
   assert.deepEqual(undeclared, [], `make the first line of each ${BROWSER_MARKER}`);
-  for (const file of ['apps/cli/journeys/shout/journeys/auth.test.js', 'apps/cli/journeys/relay/relay-pairing.test.js', 'packages/gate/tests/stable.test.js', 'packages/gate/tests/fixtures/cockpit/probe.mjs',
-    'packages/kernel/tests/logic/seal.test.js', 'docs/shots/shots.test.js', 'apps/cli/journeys/relay/hosted/shapes.test.js']) {
+  // The freeze deleted shout/journeys/auth, relay/relay-pairing and relay/hosted/shapes (#8151, #8154); the named files left are checked.
+  for (const file of ['packages/gate/tests/stable.test.js', 'packages/gate/tests/fixtures/cockpit/probe.mjs', 'packages/kernel/tests/logic/seal.test.js', 'docs/shots/shots.test.js']) {
     assert.equal(declaresBrowser(readFileSync(join(repository, file), 'utf8')), true, `${file} launches Chrome and declares it`);
   }
 });

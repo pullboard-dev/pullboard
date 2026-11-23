@@ -3,6 +3,7 @@ import { compositionSessionOptions } from '../io/review/composition.js';
 import { reviewCompanionOffer } from '../../../items/index.js';
 import { retryReviewCommit } from './verdict/retry.js';
 import { git } from '../../../git/index.js';
+import { mainCheckout } from '../../../git/index.js';
 import { isClean } from '../../../git/index.js';
 import { untracked } from '../../../git/index.js';
 import { committedItemAuthors } from '../io/review/independence.js';
@@ -57,10 +58,19 @@ async function noticeHolder(board, ordered, me, holder, item, merge) {
  */
 export async function returnUnmergeable(root, board, me, { ordered, trunkMerge, listItems, itemById, phase }) {
   const returned = [];
+  let trunkHead;
+  let trunkRead = false;
   for (const item of listItems(board).filter((entry) => entry.item_status === 'submitted' && entry.item_commit)) {
     phase?.('review merge check', item.item_id);
+    const head = effectiveItemHead(board, item) ?? item.item_commit;
+    if (!trunkRead) {
+      trunkHead = mainCheckout(root)?.commit;
+      trunkRead = true;
+    }
+    // A submitted head equal to the trunk tip cannot conflict with that same tip [N2].
+    if (head === trunkHead) continue;
     let merge;
-    try { merge = trunkMerge(root, effectiveItemHead(board, item) ?? item.item_commit); }
+    try { merge = trunkMerge(root, head); }
     catch (error) { if (error instanceof Refused) return returned; throw error; }
     if (!merge.files?.length) continue;
     const holder = heldByOther(board, item, me.id);
@@ -119,6 +129,24 @@ function composedReservation(ctx, board, found, getItem) {
 }
 
 /**
+ * The forced-landed items with no verdict, newest landing first: withdrawn with a merged commit, a forced `merged` event, and no verdict recorded.
+ * Why: the blitz lander merged about 1,600 items around review; a post-landing verdict is the only review they get (#4991).
+ *
+ * @param {any[]} items - every item on the board
+ * @param {(item: any) => { event_id: number, event_kind: string, event_detail?: string }[]} eventsOf - one item's events
+ * @returns {any[]} newest landing first
+ */
+export function forcedLandedUnreviewed(items, eventsOf) {
+  const rows = [];
+  for (const item of items) {
+    if (item.item_status !== 'withdrawn' || !item.item_merged_commit || item.item_verdict) continue;
+    const merge = eventsOf(item).findLast(event => event.event_kind === 'merged' && JSON.parse(event.event_detail || '{}').forced === true);
+    if (merge) rows.push({ item, at: merge.event_id });
+  }
+  return rows.sort((a, b) => b.at - a.at).map(row => row.item);
+}
+
+/**
  * The review half of one next loop: return heads that no longer merge, then reserve the named review or the next one.
  *
  * @param {any} ctx
@@ -127,7 +155,7 @@ function composedReservation(ctx, board, found, getItem) {
  * @param {any} values
  * @param {{ ordered: (operation: string, args: any[]) => Promise<any>, idArg: (value: any, what: string) => number, trunkMerge: Function, listItems: Function, itemById: Function, getItem: Function, mainRedReviewItems: Function }} deps
  */
-export async function nextReview(ctx, board, me, values, { ordered, idArg, trunkMerge, listItems, itemById, getItem, mainRedReviewItems, agentSessionDigest, nextFor }) {
+export async function nextReview(ctx, board, me, values, { ordered, idArg, trunkMerge, listItems, itemById, getItem, mainRedReviewItems, agentSessionDigest, nextFor, landedOffer }) {
   for (const { id, files } of await returnUnmergeable(ctx.info.root, board, me, { ordered, trunkMerge, listItems, itemById, phase: ctx.io.nextPhase })) {
     // Stderr in every mode, so a --json caller still sees why the queue shrank.
     const line = `returned #${id} to its builder unreviewed: it no longer merges onto the trunk (${files.map(shownPath).join(', ')})`;
@@ -154,6 +182,11 @@ export async function nextReview(ctx, board, me, values, { ordered, idArg, trunk
   // when a candidate exists, so a stale read can never reserve another reviewer's work.
   if (nextFor) {
     const preview = nextFor(board, { ...selection, verify: true, sessionIds: selection.skipIds });
+    // With verify.landedReviews on, an empty ordinary queue offers the newest forced landing that has no verdict; it takes no reservation, since a landed item takes one verdict [C7].
+    if (!preview.item && ctx.config.verify?.landedReviews === true && values.verifyId === undefined) {
+      const landed = landedOffer?.(board, me, { omitIds: values.omitIds, skipIds: selection.skipIds });
+      if (landed) return { item: landed, reasons: [], landed: true };
+    }
     if (!preview.item) return preview;
   }
   const { omitIds = [], ...reservationSelection } = selection;

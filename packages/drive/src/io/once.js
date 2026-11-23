@@ -224,8 +224,11 @@ function capture(rows, view, repo, now, ran = null) {
  */
 async function startOwed(rows, view, channel, owner, now) {
   const { runner } = stepPayload(view, 'running');
+  const { tree, base, tooling } = stepPayload(view, 'captured');
+  // Why: a pull runner signs these into its result, so the offer must carry the gate's own base, tooling pin and attempt [C7].
+  const bound = { tree, base: base ?? '', tooling: tooling ?? '', attempt: String(view.attempt) };
   for (const shard of owedShards(view)) {
-    await (await transportCell()).startShard(channel, { job: view.id, shard: shard.shard, command: shard.command, owner });
+    await (await transportCell()).startShard(channel, { job: view.id, shard: shard.shard, command: shard.command, owner, ...bound });
     rows.step(view.id, 'shard.started', { shard: shard.shard, runner: runner.host }, { seq: shard.seq, now });
   }
 }
@@ -479,7 +482,7 @@ async function runGate(rows, view, { gate, owner, now, stallMs = GATE_STALL_MS, 
 function decide(rows, view, { sections, failures, owner, now }) {
   const captured = stepPayload(view, 'captured');
   const collected = stepPayload(view, 'collected');
-  const receipt = receiptKey(captured.tree, captured.base ?? captured.tree);
+  const receipt = receiptKey(captured.tree, captured.base ?? captured.tree, captured.tooling ?? captured.tree);
   settle((sections ?? (collected.gate ? gateSections : shardSections))(collected), receipt, {
     record: step => rows.verdict(view.id, step, owner, now, flakeTargets(step, captured, collected, failures)),
   });
@@ -525,12 +528,13 @@ function flakeTargets(step, captured, collected, failures) {
  *   stallMs?: number, stallCheckMs?: number, stalled?: (error: Refused) => object, ran?: { toolsCommit?: string | null }, serving?: () => boolean | null, now?: () => number }} options - A whole gate that
  *   writes no step for stallMs (GATE_STALL_MS) is ended and rerun once, then recorded as stalled(error). `ran.toolsCommit`, the
  *   commit of the tools this driver runs, is recorded on `captured` with the source commit it proves. `serving`, when
- *   given, is asked at the start and every 30 s while a gate runs; false ends the gate stale (GATE_STALE).
+ *   given, is asked at the start and every 30 s while a gate runs; false ends the gate stale (GATE_STALE). `runs`: the board's
+ *   runs holder while runs_store is on (boardRunsHolder); the job's rows are read and written there, not on `db` [P7,#9080].
  * @returns {Promise<{ transition: string | null, phase: string, job: ReturnType<typeof jobView>, owed?: number, code?: string }>}
  */
-export async function driveOnce(db, job, { owner, repo, runner, plan, gate, transport, sections, failures, tooling, source, bundles, stallMs, stallCheckMs, stalled, ran, serving, now = Date.now } = {}) {
+export async function driveOnce(db, job, { owner, repo, runner, plan, gate, transport, sections, failures, tooling, source, bundles, stallMs, stallCheckMs, stalled, ran, serving, runs = null, now = Date.now } = {}) {
   if (!owner) throw new Refused('DRIVE_OWNER', 'driveOnce needs a driver id to hold the lease: pass { owner }.');
-  const rows = isJobRows(db) ? /** @type {JobRows} */ (db) : boardRows(/** @type {any} */ (db));
+  const rows = isJobRows(db) ? /** @type {JobRows} */ (db) : boardRows(/** @type {any} */ (runs?.db ?? db));
   const view = rows.view(job);
   if (!view) throw new Refused('JOB_MISSING', `No job ${job}: create it with createJob first.`);
   const before = phaseOf(view);

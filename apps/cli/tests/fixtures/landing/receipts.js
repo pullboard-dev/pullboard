@@ -1,6 +1,6 @@
 /** @pullboard-test-input apps/cli/src/io/landing/audit.js apps/lib/src/logic/native.js packages/codemap/data/plan/cells.json packages/landing/index.js packages/runners/index.js */
 /** Shared private-fixture helpers for the native train receipt journeys [C7]. */
-import { receiptBinds } from '../../../../../packages/gate/index.js';
+import { receiptBinds } from '../../../../../packages/gate/heavy.js';
 import { gateRuns } from '../../../../../packages/flakes/index.js';
 import { COORDINATOR } from '../../../../../packages/config/index.js';
 import { policyAt } from '../../../../../packages/sandbox/index.js';
@@ -20,14 +20,14 @@ import {
   openBoard,
   recordGateRun,
 } from '../../../../lib/index.js';
-import { boardReceiptStore } from '../../../../../packages/gate/index.js';
-import { readGateReceipt } from '../../../../../packages/gate/index.js';
-import { receiptStore } from '../../../../../packages/gate/index.js';
+import { boardReceiptStore } from '../../../../../packages/gate/heavy.js';
+import { readGateReceipt } from '../../../../../packages/gate/heavy.js';
+import { receiptStore } from '../../../../../packages/gate/heavy.js';
 import { nativePushReceiptProblems as evaluateNativePushReceipts } from '../../../../../packages/git/index.js';
 import { runFixtureChild } from '../child.js';
 import { createE2eHelpers } from '../e2e.js';
 import { submitFixture } from '../board/submit.js';
-import { mainAuditKey } from '../../../../../packages/gate/index.js';
+import { mainAuditKey } from '../../../../../packages/gate/heavy.js';
 
 
 /** Exercise the production evaluator with its genuine native store, policy and receipt providers. */
@@ -116,6 +116,8 @@ export function fixture(t, required = true) {
   mkdirSync(join(box.repo, 'web'), { recursive: true });
   writeFileSync(join(box.repo, 'web/train.test.js'), "import { test } from 'node:test'; import assert from 'node:assert/strict'; test('the actual train body [C7]',()=>assert.notEqual(process.env.TRAIN_RED,'1'));\n");
   const config = JSON.parse(readFileSync(join(box.repo, 'pullboard.json'), 'utf8'));
+  // The copied config names the plan; the project has none here, so the key goes with the file.
+  if (config.cells) delete config.cells.plan;
   writeFileSync(join(box.repo, 'pullboard.json'), JSON.stringify({ ...config,
     landing: { perItem: false, manualOverride: true, publish: 'separate', requireReceipts: required }, pushReceiptCheck: { smoke: 'node -e ""' } }));
   box.git(box.repo, 'add', '--', 'package.json', 'pullboard.json', 'web/train.test.js', 'packages/codemap/data/plan/cells.json');

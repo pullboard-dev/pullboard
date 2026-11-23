@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "files": {
+    "apps/cli/src/io/init.js": 2,
+    "apps/cli/src/io/resident/board.js": 7,
+    "apps/runner/src/io/sweep.js": 1,
+    "apps/view/src/io/background.js": 1,
+    "apps/view/src/io/serve.js": 1,
+    "packages/codemap/src/logic/allowlist.js": 1,
+    "packages/commits/src/io/contribution-clauses.js": 1,
+    "packages/commits/src/io/hooks.js": 2,
+    "packages/config/src/io/main.js": 2,
+    "packages/gate/src/io/journal/source.js": 1,
+    "packages/git/src/io/trunk/guard.js": 1,
+    "packages/resources/src/io/home.js": 1,
+    "packages/seats/src/io/agent/events.js": 1,
+    "packages/stats/src/io/cost/checkpoint.js": 1,
+    "packages/stats/src/io/cost/due.js": 2,
+    "packages/stats/src/io/cost/ledger.js": 1,
+    "packages/stats/src/io/cost/session.js": 2,
+    "packages/transport/src/io/ssh.js": 3
+  }
+}

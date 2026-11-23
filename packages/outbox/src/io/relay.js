@@ -1,17 +1,11 @@
+import { environmentAdapter } from '../../../env/index.js';
 import { operationIntent } from '../../../state/index.js';
 /**
  * The ordered outbox (#922): board moves made on an accepted relay link while the relay is unavailable, sealed on
  * this machine with the board as the relay last ordered it, until they replay in relay order.
  */
 import { randomUUID } from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { fileSystemAdapter } from '../../../fs/index.js';
 import {
   dirname,
   join,
@@ -22,6 +16,7 @@ import {
 } from 'node:zlib';
 import * as store from '../../../store/index.js';
 import {
+  bindLocalIdentity,
   engineReceipt,
   executableArgs,
   prepareEngineMove,
@@ -33,6 +28,7 @@ import {
 import { readBoardKey } from '../../../keys/index.js';
 import { leaveConflictNotice } from './relay/conflicts.js';
 import { withOutboxGuard } from './relay/guard.js';
+import { behindDeviceOptions } from '../../../link/index.js';
 import { transientRelayFailure } from '../../../link/index.js';
 import {
   RECOVER_COMMAND,
@@ -50,6 +46,16 @@ import {
 } from '../../../kernel/index.js';
 import { captureBoardChanges } from '../../../store/index.js';
 import { undoQueued } from './relay/undo.js';
+import {
+  clearRebuild,
+  markRebuild,
+  readRebuildMark,
+  readRemade,
+  rebuildStep,
+  remadeJournal,
+} from './relay/rebuild-journal.js';
+import { shadowOutbox } from './relay/shadow.js';
+import { liveDecision } from './relay/shadow.js';
 import {
   requireKnownCoordinatorHold,
   stampCoordinatorHolder,
@@ -71,6 +77,10 @@ import {
   entryCreatedItems,
   rememberCreatedItems,
 } from '../../../link/index.js';
+const fileSystem = fileSystemAdapter();
+
+/** The environment this file reads, through the one adapter [C7]. */
+const environment = environmentAdapter();
 
 /** How many replay refusals the link keeps for pullboard status; older ones stay in the relay's own receipts. */
 const KEPT_REFUSALS = 20;
@@ -88,8 +98,8 @@ export function outboxAhead(state) {
  * Why: the board image and the queued moves are as private as the relay's own sealed records, so they stay sealed at rest.
  */
 export async function readOutbox(file, key, boardId) {
-  if (!existsSync(file)) return null;
-  const plain = await unseal(key, readFileSync(file), { boardId, kind: 'outbox', sequence: 0 });
+  if (!fileSystem.exists(file)) return null;
+  const plain = await unseal(key, fileSystem.readFile(file, null), { boardId, kind: 'outbox', sequence: 0 });
   const document = JSON.parse(gunzipSync(plain).toString('utf8'));
   // Version 3 (#1013) keeps no board image: each move carries the rows it changed, to be taken back by them.
   if (![1, 2, 3].includes(document?.version) || !Array.isArray(document.moves) || !(document.base || document.version === 3) || !Number.isSafeInteger(document.baseSequence)) {
@@ -113,17 +123,17 @@ export async function writeOutbox(file, key, boardId, document) {
       || entry.created?.some(row => row.resultPath.length)
       || entry.refs?.some(ref => ref.resultPath?.length))) document.version = 2;
   const sealed = await seal(key, gzipSync(Buffer.from(JSON.stringify(document))), { boardId, kind: 'outbox', sequence: 0 });
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  fileSystem.mkdir(dirname(file), { recursive: true, mode: 0o700 });
   const temporary = file + '.' + randomUUID() + '.tmp';
   try {
-    writeFileSync(temporary, Buffer.from(sealed), { flag: 'wx', mode: 0o600 });
-    renameSync(temporary, file);
-  } finally { rmSync(temporary, { force: true }); }
+    fileSystem.writeFile(temporary, Buffer.from(sealed), { flag: 'wx', mode: 0o600 });
+    fileSystem.rename(temporary, file);
+  } finally { fileSystem.rm(temporary, { force: true }); }
 }
 
 /** Remove the outbox once every move in it has been ordered. */
 export function removeOutbox(file) {
-  rmSync(file, { force: true });
+  fileSystem.rm(file, { force: true });
 }
 
 /** The item a move acts on, when its first argument names one. */
@@ -198,7 +208,7 @@ export function refusalLine(kept) {
 
 /** The ordered operations whose first argument is an item number; a decision's answer names a shout instead. */
 const FIRST_ITEM = ['approveOutside', 'signBar', 'editItem', 'completeCheckBaseline', 'escalate', 'recordAttempt', 'claim', 'release', 'submit', 'reserveReview', 'verify',
-  'merged', 'withdraw', 'refreeze', 'reopen', 'holdItem', 'releaseItemHold', 'appendFact', 'acceptCheck'];
+  'merged', 'withdraw', 'refreeze', 'reopen', 'holdItem', 'releaseItemHold', 'reserveItem', 'clearReservation', 'clearReviewReservation', 'appendFact', 'acceptCheck'];
 
 /**
  * Where each ordered operation names an item, as paths into its arguments: `*` is every element of a list. Every
@@ -210,16 +220,18 @@ export const ITEM_SLOTS = Object.freeze({
   recordSelectorGap: [[0, 'itemId']], closeLandingTestDefect: [[0, 'item']],
   createItemSlice: [[0, 'parentId']],
   completeSubmitHandoff: [[0]], deferOwnership: [[0]], objectItemPatch: [[0]],
-  queueSubmitHandoff: [[0]], relandAccepted: [[0]], startSubmitHandoff: [[0]],
+  queueSubmitHandoff: [[0]], recaptureSubmitHandoff: [[0]], relandAccepted: [[0]], startSubmitHandoff: [[0]],
   recordUsageBatch: [[0, 'items', '*', 'item'], [0, 'sharedSessions', '*', 'allocations', '*', 'item']],
   recordExitProgress: [[0, 'item']],
-  recordUsage: [[0, 'item']], recordSharedUsage: [[0, 'allocations', '*', 'item']],
+  recordCoordinatorUsage: [], recordUsage: [[0, 'item']], recordSharedUsage: [[0, 'allocations', '*', 'item']],
   requestCompanion: [[0, 'parentId']],
   fileTypedRequest: [[0, 'itemId']],
   // A rule scope names a board item, but the rule itself is the coordinator's record, not a delegated item reference.
   // Request and acted-on event IDs are native event identities, never item references.
   answerTypedRequests: [],
   recordPublishFinding: [[0, 'item']],
+  // A block names its member items in `ids`; a block claim names the block, and its members come from the stored record.
+  addBlock: [[0, 'ids', '*']], claimBlock: [],
   register: [], ensureCoordinator: [], shout: [], passDecision: [], holdLane: [], releaseLane: [],
   moveMilestone: [], editMilestone: [], removeMilestone: [], shipMilestone: [],
   recordRowDecisions: [], decideSpecRevisions: [], applyRowDecisions: [], draftSpecRow: [], recordSpecApprovalBaseline: [],
@@ -361,9 +373,22 @@ async function finishEntry(link, outbox, where, key) {
 
 export { outboxFields } from '../../light.js';
 
-/** Whether this command may queue a move in the ordered outbox: the board's relay.outbox setting, on unless opted out (#922,H21). */
+/**
+ * Whether this command may queue a move in the ordered outbox: the board's relay.outbox setting, on unless opted out (#922,H21),
+ * or the machine's relay.queueOnFailure, which queues a move on a down relay even with the outbox off (#9410).
+ */
 function outboxEnabled(io) {
-  try { return io?.relayOutbox?.() === true; } catch { return false; }
+  try { if (io?.relayOutbox?.() === true) return true; } catch { /* fall through to the machine setting */ }
+  try { return io?.relayQueueOnFailure?.() === true; } catch { return false; }
+}
+
+/** Codes of a stale or missing relay key and a needed sign-in: queueable only with the machine's relay.queueOnFailure on (#9892). */
+const KEY_FAILURE_CODES = ['SEAL_AUTH_FAILED', 'SEAL_KEY', 'RELAY_KEY_MISSING', 'RELAY_KEY_FILE_ENV_MISMATCH', 'AUTH_REQUIRED'];
+
+/** Whether relay.queueOnFailure is on and the error is a key or sign-in failure, which the user fixes later while the move waits. */
+function queueableKeyFailure(error, io) {
+  if (!KEY_FAILURE_CODES.includes(error?.code)) return false;
+  try { return io?.relayQueueOnFailure?.() === true; } catch { return false; }
 }
 
 /**
@@ -373,9 +398,9 @@ function outboxEnabled(io) {
  */
 export function outboxQueueable(state, error, operation, io, args = []) {
   return state.mode === 'ordered' && state.baselineAccepted === true && !state.baselineConflict && !state.environment
-    && process.env.PULLBOARD_RELAY_TOKEN === undefined && !io?.relayCanary && !io?.personRequest && !io?.personRequestMoveId
+    && environment.get('PULLBOARD_RELAY_TOKEN') === undefined && !io?.relayCanary && !io?.personRequest && !io?.personRequestMoveId
     && !ACKNOWLEDGED_OPERATIONS.includes(operation)
-    && !args.some(arg => arg?.landingFence !== undefined) && transientRelayFailure(error) && outboxEnabled(io);
+    && !args.some(arg => arg?.landingFence !== undefined) && (transientRelayFailure(error) && outboxEnabled(io) || queueableKeyFailure(error, io));
 }
 
 /** Keep the key-free outbox summary beside the link, or drop it once the outbox is empty. */
@@ -383,21 +408,21 @@ function saveOutboxSummary({ file, state }, outbox) {
   const where = outboxSummaryFile(file);
   if (outbox?.moves.length) {
     state.outbox = { restored: outbox.restored, moves: outbox.moves.map(outboxEntrySummary) };
-    mkdirSync(dirname(where), { recursive: true, mode: 0o700 });
+    fileSystem.mkdir(dirname(where), { recursive: true, mode: 0o700 });
     const temporary = where + '.' + randomUUID() + '.tmp';
     try {
-      writeFileSync(temporary, JSON.stringify(state.outbox) + '\n', { flag: 'wx', mode: 0o600 });
-      renameSync(temporary, where);
-    } finally { rmSync(temporary, { force: true }); }
+      fileSystem.writeFile(temporary, JSON.stringify(state.outbox) + '\n', { flag: 'wx', mode: 0o600 });
+      fileSystem.rename(temporary, where);
+    } finally { fileSystem.rm(temporary, { force: true }); }
   } else {
     delete state.outbox;
-    rmSync(where, { force: true });
+    fileSystem.rm(where, { force: true });
   }
 }
 
 /** Whether a move waits in the outbox now, read from disk rather than from a link loaded earlier. */
 export function outboxWaiting(linkFile) {
-  return existsSync(outboxFile(linkFile));
+  return fileSystem.exists(outboxFile(linkFile));
 }
 
 /** The file counting moves ever queued on this board, beside its link. */
@@ -411,12 +436,105 @@ function generationFile(linkFile) {
  * since a queued move shows on the board before the relay orders it (#1013).
  */
 export function outboxGeneration(linkFile) {
-  try { return Number(readFileSync(generationFile(linkFile), 'utf8')) || 0; } catch { return 0; }
+  try { return Number(fileSystem.readFile(generationFile(linkFile), 'utf8')) || 0; } catch { return 0; }
+}
+
+/**
+ * With moves.live.outbox on, let the outbox table decide a queue or park before the writer changes anything: it refuses with the table's
+ * code and next step, or the state it names is the one the outbox document keeps. Off, or with no table provided, it does nothing and returns false.
+ * Why before the write: the table reads the outbox as it stood, so a refused move leaves the document and its file untouched [C7,#8391].
+ *
+ * @param {'queue' | 'park'} name
+ * @param {object | null | undefined} before - The outbox document before the move.
+ * @param {object} document - The document the writer is about to write; the table's state is recorded on it as `state`.
+ * @returns {boolean} Whether the table decided this move.
+ */
+export function liveOutbox(name, before, document) {
+  const decided = liveDecision(name, before);
+  if (!decided) return false;
+  if (decided.refused) throw new Refused(decided.refused.code, decided.refused.message, decided.refused.next);
+  document.state = decided.state;
+  return true;
 }
 
 /** Count one more queued move. */
 function bumpGeneration(linkFile) {
-  writeFileSync(generationFile(linkFile), `${outboxGeneration(linkFile) + 1}\n`, { mode: 0o600 });
+  fileSystem.writeFile(generationFile(linkFile), `${outboxGeneration(linkFile) + 1}\n`, { mode: 0o600 });
+}
+
+/**
+ * The engine move a command prepared, built from the local board the way every queued move is: seat name, holder stamp and actor.
+ * Why one place: the sealed queue and the key-free queue must prepare the same move (#9893, #9411).
+ */
+async function preparedMove({ root, state, io, senderPolicy, localRecords }, operation, args, move) {
+  if (move) return move;
+  const sent = withSeatName(root, operation, args, io), behind = await behindDeviceOptions(state);
+  const prepared = stampCoordinatorHolder(localRecords(root, (board) => prepareEngineMove(board, operation, sent, behind)), state.machine, state.computerName, senderPolicy);
+  prepared.actor = senderPolicy.relayMoveActor(prepared) ?? senderPolicy.credentialActor(prepared);
+  return prepared;
+}
+
+/** The key-free outbox beside the link: one JSON array of queued entries, owner-only (#9893). */
+function unsealedOutboxFile(linkFile) {
+  return join(dirname(linkFile), 'relay-outbox.unsealed.json');
+}
+
+/** Write the key-free outbox: a new file by exclusive create, then an atomic replace; an empty list removes it. */
+function writeUnsealedOutbox(where, entries) {
+  if (!entries.length) { fileSystem.rm(where, { force: true }); return; }
+  fileSystem.mkdir(dirname(where), { recursive: true, mode: 0o700 });
+  const temporary = where + '.' + randomUUID() + '.tmp';
+  try {
+    fileSystem.writeFile(temporary, JSON.stringify(entries), { flag: 'wx', mode: 0o600 });
+    fileSystem.rename(temporary, where);
+  } finally { fileSystem.rm(temporary, { force: true }); }
+}
+
+/**
+ * Keep a move whose board key cannot be read in a key-free file and apply it locally, so the local command commits and exits 0 (#9893, #9411).
+ * It holds only what the local board already holds in the clear; nothing flushes it yet. A move this board refuses is taken back out.
+ */
+async function queueUnsealed(link, { operation, args, command, move, applyLocally }) {
+  const { root, file, state, senderPolicy, localRecords } = link;
+  move = await preparedMove(link, operation, args, move);
+  refuseRevokedSeat(state, senderPolicy.credentialActor(move));
+  localRecords(root, (board) => requireKnownCoordinatorHold(board, move));
+  const where = unsealedOutboxFile(file);
+  const before = fileSystem.exists(where) ? JSON.parse(fileSystem.readFile(where, 'utf8')) : [];
+  const entry = { move, intent: operationIntent(operation, args), queuedAt: new Date().toISOString(), after: state.sequence ?? 0,
+    ...(command ? { command, commandIntent: operationIntent('cli:' + command.cliOperation, command) } : {}) };
+  writeUnsealedOutbox(where, [...before, entry]);
+  // The local write takes the ids the move's replay writes, so an id it returns stays valid once the relay orders it (GitHub #30).
+  bindLocalIdentity(move, args);
+  try { return await applyLocally(); } catch (refusal) {
+    writeUnsealedOutbox(where, before);
+    throw refusal;
+  }
+}
+
+/**
+ * Fold the key-free outbox into the sealed outbox once the board key reads again: every entry in file order, and the file removed only after the sealed write (#9894, #9411).
+ * Behind relay.queueOnFailure. A key that still cannot be read leaves the file untouched and the moves keep waiting; an entry already sealed is not sealed twice.
+ */
+async function foldUnsealed(link) {
+  const { root, file, state, io, localRecords } = link;
+  const where = unsealedOutboxFile(file);
+  if (!fileSystem.exists(where)) return;
+  try { if (io?.relayQueueOnFailure?.() !== true) return; } catch { return; }
+  let key;
+  try { key = readBoardKey(state.board); } catch { return; }
+  await withOutboxGuard(file, async () => {
+    const sealed = outboxFile(file);
+    const outbox = await readOutbox(sealed, key, state.board) ?? { version: 3, baseSequence: localRecords(root, appliedSequence), restored: false, moves: [] };
+    const known = new Set(outbox.moves.map(row => row.move.id));
+    for (const entry of JSON.parse(fileSystem.readFile(where, 'utf8'))) {
+      if (!known.has(entry.move.id)) outbox.moves.push({ ...entry, refs: bindRefs(outbox, entry.move) });
+    }
+    bumpGeneration(file);
+    await writeOutbox(sealed, key, state.board, outbox);
+    saveOutboxSummary(link, outbox);
+    fileSystem.rm(where, { force: true });
+  });
 }
 
 /**
@@ -430,16 +548,17 @@ export async function queueMove(link, { operation, args, command, move, error, a
   if (ACKNOWLEDGED_OPERATIONS.includes(operation)) {
     throw new Refused('RELAY_OUTBOX_UNBOUND', 'this move needs the relay to acknowledge its IDs and result; retry it when the relay answers');
   }
-  const key = readBoardKey(state.board);
+  let key;
+  try { key = readBoardKey(state.board); } catch (keyError) {
+    // relay.queueOnFailure (default off): a key that cannot be read must not stop a local command; keep the move key-free and apply it (#9893, #9411).
+    if (!queueableKeyFailure(keyError, io)) throw keyError;
+    return queueUnsealed(link, { operation, args, command, move, applyLocally });
+  }
   const where = outboxFile(file);
   // A new outbox holds no board image: the moves are taken back by their own rows, so queuing costs no export.
   const outbox = await readOutbox(where, key, state.board)
     ?? { version: 3, baseSequence: localRecords(root, appliedSequence), restored: false, moves: [] };
-  if (!move) {
-    const sent = withSeatName(root, operation, args, io);
-    move = stampCoordinatorHolder(localRecords(root, (board) => prepareEngineMove(board, operation, sent)), state.machine, state.computerName, senderPolicy);
-    move.actor = senderPolicy.relayMoveActor(move) ?? senderPolicy.credentialActor(move);
-  }
+  move = await preparedMove(link, operation, args, move);
   refuseRevokedSeat(state, senderPolicy.credentialActor(move));
   localRecords(root, (board) => requireKnownCoordinatorHold(board, move));
   const stray = strayItemRefs(outbox, move);
@@ -447,6 +566,10 @@ export async function queueMove(link, { operation, args, command, move, error, a
     throw new Refused('RELAY_OUTBOX_UNBOUND', `this move names #${stray[0]}, which this machine added while the relay was down, in a field the outbox cannot follow if the relay renumbers it; run it again once the relay answers`);
   }
   // `after` is the relay sequence this machine had seen: a refusal at replay names the moves ordered since.
+  const wasQueued = outbox.moves.map(row => ({ parked: row.parked }));
+  // With moves.live.outbox on, the outbox table decides this queue before anything is written, and its state is the one kept [C7,#8391].
+  const priorState = outbox.state;
+  const live = liveOutbox('queue', { baseSequence: outbox.baseSequence, moves: wasQueued }, outbox);
   const entry = { move, refs: bindRefs(outbox, move), intent: operationIntent(operation, args), queuedAt: new Date().toISOString(),
     after: Math.max(state.sequence, outbox.baseSequence),
     ...(command ? { command, commandIntent: operationIntent('cli:' + command.cliOperation, command) } : {}) };
@@ -463,12 +586,15 @@ export async function queueMove(link, { operation, args, command, move, error, a
   }
   saveOutboxSummary(link, outbox);
   let result;
+  // The local write takes the ids the move's replay writes, so an id it returns stays valid once the relay orders it (GitHub #30).
+  bindLocalIdentity(move, args);
   try {
     const applied = await captureBoardChanges(() => applyLocally());
     result = applied.result;
     entry.changes = encodeChanges(applied.changes);
   } catch (refusal) {
     outbox.moves.pop();
+    if (live) { if (priorState === undefined) delete outbox.state; else outbox.state = priorState; }
     if (outbox.moves.length) await writeOutbox(where, key, state.board, outbox);
     else removeOutbox(where);
     saveOutboxSummary(link, outbox);
@@ -476,6 +602,7 @@ export async function queueMove(link, { operation, args, command, move, error, a
   }
   rememberCreatedItems(entry, result);
   await writeOutbox(where, key, state.board, outbox);
+  if (!live) shadowOutbox(link, 'queue', { baseSequence: outbox.baseSequence, moves: wasQueued }, outbox, move.id);
   if (!quiet && !OUTBOX_NOTICES.has(io)) {
     OUTBOX_NOTICES.add(io);
     io.err(`pullboard: [${safePauseCode(error)}] ${error.transportFailure ? `the relay did not answer (${error.transportFailure})` : safePauseMessage(error)}; the move is saved on this machine and waits in the relay outbox (${outbox.moves.length} pending); it goes up in order when the relay answers, and pullboard status lists it`);
@@ -505,11 +632,15 @@ function encodeChanges(changes) {
 async function reapply(link, outbox, entry) {
   const { root, localRecords } = link;
   const { move } = resolveMove(entry, outbox, { local: true });
+  // A stop after this move was made leaves its rows and result on the board, so a restart takes them instead of making it twice (#6728).
+  const done = localRecords(root, (board) => readRemade(board, move.id));
+  if (done) { entry.changes = done.changes; entry.sequences = done.sequences; return done.result ?? null; }
   entry.sequences = localRecords(root, rowCounters);
+  const made = { result: null };
   const applied = await captureBoardChanges(() => localRecords(root, (board) => {
-    try { return store.atomic(board, () => board.enginePorts.store[move.operation](board, ...executableArgs(move, board))); }
+    try { return store.atomic(board, () => { made.result = board.enginePorts.store[move.operation](board, ...executableArgs(move, board)); return made.result; }); }
     catch (error) { if (!(error instanceof Refused)) throw error; return null; }
-  }));
+  }), remadeJournal(move.id, entry, made));
   entry.changes = encodeChanges(applied.changes);
   return applied.result;
 }
@@ -527,17 +658,33 @@ function takeBack(link, outbox) {
   }
   return localRecords(root, (board) => {
     const cursors = board.db.prepare('SELECT agent_id, agent_last_shout_id FROM agent').all();
-    const problem = undoQueued(board, outbox.moves);
+    const problem = undoQueued(board, outbox.moves, (inside) => markRebuild(inside, outbox));
     if (problem) {
       link.io.err(`pullboard: the queued moves cannot be taken back row for row (${problem}); the board is rebuilt from the relay checkpoint`);
       return false;
     }
     if (appliedSequence(board) !== outbox.baseSequence) {
       link.io.err(`pullboard: taking the queued moves back left the board at relay sequence ${appliedSequence(board)}, not ${outbox.baseSequence}; the board is rebuilt from the relay checkpoint`);
+      clearRebuild(board);
       return false;
     }
     keepNewerCursors(board, cursors);
     return true;
+  });
+}
+
+/**
+ * Reconcile an outbox whose base is behind the receipts its own board holds: a rebuild by an older version stopped after
+ * applying the relay's records. Moves with receipts were ordered, so the settle step answers them; the rest are taken
+ * back if the board still holds them, and left as they are if it does not, then made again like any rebuild's tail.
+ * The undo is all or nothing, so a board that lost them changes nothing; a part-made tail is for the recovery script.
+ */
+function reconcileBehind(link, outbox) {
+  link.localRecords(link.root, (board) => {
+    const cursors = board.db.prepare('SELECT agent_id, agent_last_shout_id FROM agent').all();
+    const tail = outbox.moves.filter((entry) => !engineReceipt(board, entry.move.id) && Array.isArray(entry.changes) && Array.isArray(entry.sequences));
+    if (undoQueued(board, tail, (inside) => markRebuild(inside, outbox)) !== null) markRebuild(board, outbox);
+    keepNewerCursors(board, cursors);
   });
 }
 
@@ -646,6 +793,7 @@ async function rebuild(link, key, pulled) {
   const outbox = await readOutbox(where, key, state.board);
   if (!outbox?.moves.length) {
     removeOutbox(where);
+    localRecords(root, clearRebuild);
     saveOutboxSummary(link, null);
     return false;
   }
@@ -653,10 +801,22 @@ async function rebuild(link, key, pulled) {
   // Nothing new from the relay: the board already shows the base and every queued move on top.
   if (!pulled.checkpoint && !pulled.events.length && outbox.restored !== true) return true;
   // Back to the relay's order: the relay's checkpoint, an older outbox's image, or the queued moves taken back.
-  if (pulled.checkpoint) restoreBase(link, pulled.checkpoint.native, pulled.checkpoint.sequence);
-  else if (outbox.base) restoreBase(link, outbox.base, outbox.baseSequence);
-  else if (!takeBack(link, outbox)) return 'checkpoint';
-  await link.applyRecords(root, key, state, pulled.events);
+  // Each step leaves its record on the board, so a stop at any step resumes where it was (#6728).
+  const mark = localRecords(root, readRebuildMark);
+  const behind = localRecords(root, appliedSequence) > outbox.baseSequence;
+  if (mark && mark.from !== outbox.baseSequence) { // The outbox was rewritten, then the stop came before the marker cleared.
+    localRecords(root, clearRebuild);
+    return true;
+  }
+  if (pulled.checkpoint) { restoreBase(link, pulled.checkpoint.native, pulled.checkpoint.sequence); localRecords(root, clearRebuild); }
+  else if (outbox.base) { restoreBase(link, outbox.base, outbox.baseSequence); localRecords(root, clearRebuild); }
+  // A board whose receipts run past the outbox's base is reconciled from them, not refused (#6728).
+  else if (!mark && behind) reconcileBehind(link, outbox);
+  else if (!mark && !takeBack(link, outbox)) return 'checkpoint';
+  rebuildStep('undo');
+  const applied = localRecords(root, appliedSequence);
+  await link.applyRecords(root, key, state, pulled.events.filter((event) => event.event_id > applied));
+  rebuildStep('apply');
   state.sequence = localRecords(root, appliedSequence);
   outbox.results ??= {};
   const waiting = [];
@@ -668,6 +828,7 @@ async function rebuild(link, key, pulled) {
     settle(link, outbox, entry, receipt);
   }
   outbox.moves = [];
+  rebuildStep('settle');
   for (const entry of waiting) {
     const { lost } = resolveMove(entry, { ...outbox, moves: waiting });
     // A move on an item whose add was refused is refused itself; sent, it would act on another item.
@@ -685,6 +846,7 @@ async function rebuild(link, key, pulled) {
   outbox.restored = false;
   if (!outbox.moves.length) {
     removeOutbox(where);
+    localRecords(root, clearRebuild);
     saveOutboxSummary(link, null);
     saveLink(file, state);
     return false;
@@ -697,8 +859,11 @@ async function rebuild(link, key, pulled) {
     for (const { item: was, resultPath } of shown) {
       noteRenumbered(link, was, entryCreatedItems(entry).find((row) => JSON.stringify(row.resultPath) === JSON.stringify(resultPath))?.item);
     }
+    rebuildStep('reapply');
   }
   await writeOutbox(where, key, state.board, outbox);
+  rebuildStep('write');
+  localRecords(root, clearRebuild);
   saveOutboxSummary(link, outbox);
   saveLink(file, state);
   return true;
@@ -760,9 +925,12 @@ async function park(link, key, entry, error) {
     const outbox = await readOutbox(where, key, state.board);
     const held = outbox?.moves.find((row) => row.move.id === entry.move.id);
     if (!held) return;
+    const wasParked = { baseSequence: outbox.baseSequence, moves: outbox.moves.map(row => ({ parked: row.parked })) };
+    const live = liveOutbox('park', wasParked, outbox);
     held.parked = parked;
     await writeOutbox(where, key, state.board, outbox);
     saveOutboxSummary(link, outbox);
+    if (!live) shadowOutbox(link, 'park', wasParked, outbox, entry.move.id);
   });
   entry.parked = parked;
   link.saveLink(file, state);
@@ -780,7 +948,7 @@ async function park(link, key, entry, error) {
 async function recoverParked(link) {
   const { root, file, state, io } = link;
   const where = outboxFile(file);
-  if (!state.token?.startsWith('pm_') || process.env.PULLBOARD_RELAY_TOKEN) {
+  if (!state.token?.startsWith('pm_') || environment.get('PULLBOARD_RELAY_TOKEN')) {
     throw new Refused('RELAY_RECOVER_CREDENTIAL', 'run pullboard relay recover on the computer you signed in on; only its machine credential publishes a board checkpoint');
   }
   const key = readBoardKey(state.board);
@@ -816,6 +984,7 @@ async function recoverParked(link) {
  * `recover`, once only parked moves remain, the board's checkpoint is published over them and they are resolved (#6693).
  */
 export async function flushOutbox(link, { recover = false } = {}) {
+  await foldUnsealed(link);
   await flushRounds(link);
   if (recover) return recoverParked(link);
 }
@@ -824,7 +993,7 @@ export async function flushOutbox(link, { recover = false } = {}) {
 async function flushRounds(link) {
   const { file, state } = link;
   const where = outboxFile(file);
-  if (!state.outbox && !existsSync(where)) return;
+  if (!state.outbox && !fileSystem.exists(where)) return;
   const key = readBoardKey(state.board);
   let fromCheckpoint = false;
   for (let round = 0; round < FLUSH_ROUNDS; round += 1) {

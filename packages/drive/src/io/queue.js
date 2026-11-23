@@ -3,15 +3,12 @@
  * a job lease, and `pullboard next` hands the result back [C7].
  *
  * Why: since gate.runnersOnly a test run queues on runners for minutes, and seats sat 16-54 min in sleep-and-pgrep
- * loops. Corey, 9 Nov: "waiting is an error". The board holds the run; the seat takes other work.
+ * loops. A seat never waits on a test run: the board holds the run and the seat takes other work.
  */
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { closeSync } from 'node:fs';
-import { mkdirSync } from 'node:fs';
-import { fstatSync } from 'node:fs';
-import { readSync } from 'node:fs';
-import { openSync } from 'node:fs';
+import { fileSystemAdapter } from '../../../fs/index.js';
+const disk = fileSystemAdapter();
 import { dirname } from 'node:path';
 import { join } from 'node:path';
 import { AGENT_SHELL_MARKERS } from '../../../kernel/index.js';
@@ -24,6 +21,7 @@ import { takeJob } from '../../../jobs/index.js';
 import { createJob } from '../../../jobs/index.js';
 import { jobView } from '../../../jobs/index.js';
 import { writeStep } from '../../../jobs/index.js';
+import { environmentAdapter } from '../../../env/index.js';
 
 /** The job kind of a queued test run; the drive cell's gate reclaim never touches it. */
 export const TEST_RUN_KIND = 'test-run';
@@ -67,7 +65,7 @@ const RENEW_MS = 30_000;
  *   at least one live build claim.
  * @returns {boolean}
  */
-export function queuesTestRun(ctx, agent, values, environment = process.env, { alive = pidAlive, pid = process.pid, claimed = false } = {}) {
+export function queuesTestRun(ctx, agent, values, environment = environmentAdapter().all(), { alive = pidAlive, pid = process.pid, claimed = false } = {}) {
   if (values['test-run'] !== undefined || ctx.info.isMain || agent === undefined) return false;
   if (machineContext(environment, { alive, pid }) !== null) return false;
   if (claimed) return true;
@@ -135,30 +133,30 @@ export function testRunItem({ named, folder = null, claims = [] }) {
  *
  * @param {any} ctx
  * @param {(work: (board: any) => any) => any} withBoard - Runs `work` on a writable board handle.
- * @param {{ agent: string, item?: number, items?: number[], named?: boolean, head?: string, files: string[], affected?: boolean, compareMain?: boolean, noFileLimit?: boolean }} run
- * @param {{ launch?: typeof spawn, now?: number, bin?: string }} [options] - `bin`: the CLI entry the worker runs, the build
+ * @param {{ agent: string, item?: number, items?: number[], named?: boolean, head?: string, files: string[], affected?: boolean, diagnose?: boolean, compareMain?: boolean, noFileLimit?: boolean }} run
+ * @param {{ launch?: typeof spawn, now?: number, bin?: string, runs?: { db: import('node:sqlite').DatabaseSync } | null }} [options] - runs: the board's runs holder while runs_store is on (boardRunsHolder); the run's job rows go to its handle and not to the board [P7,#9080]. `bin`: the CLI entry the worker runs, the build
  *   that queued it; the caller names it so this package names no app [C7].
  * @returns {{ id: string, status: 'queued', log: string, files: string[] }}
  */
-export function queueTestRun(ctx, withBoard, run, { launch = spawn, now = Date.now(), bin } = {}) {
+export function queueTestRun(ctx, withBoard, run, { launch = spawn, now = Date.now(), bin, runs = null } = {}) {
   if (launch === spawn && (typeof bin !== 'string' || !bin)) throw new Refused('NO_CLI_ENTRY', 'name the CLI entry the run worker launches: queueTestRun(..., { bin: <path to the pullboard entry> })');
   const id = randomUUID();
   const log = workerLog(ctx, id);
   withBoard(board => {
-    createJob(board.db, { id, kind: TEST_RUN_KIND, item: run.item ?? null, now });
-    writeStep(board.db, id, 'queued', { agent: run.agent, items: run.items ?? [], head: run.head ?? null, files: run.files, affected: run.affected === true,
+    createJob(runs?.db ?? board.db, { id, kind: TEST_RUN_KIND, item: run.item ?? null, now });
+    writeStep(runs?.db ?? board.db, id, 'queued', { agent: run.agent, items: run.items ?? [], head: run.head ?? null, files: run.files, affected: run.affected === true, diagnose: run.diagnose === true,
       compareMain: run.compareMain === true, noFileLimit: run.noFileLimit === true, root: ctx.info.root, log }, { now });
   });
-  mkdirSync(dirname(log), { recursive: true, mode: 0o700 });
-  const out = openSync(log, 'a', 0o600);
+  disk.mkdir(dirname(log), { recursive: true, mode: 0o700 });
+  const out = disk.open(log, 'a', 0o600);
   try {
     const args = [bin, 'test', '--test-run', id, ...run.files, ...(run.named && run.item !== undefined ? ['--item', String(run.item)] : []),
-      ...(run.affected ? ['--affected'] : []), ...(run.compareMain ? ['--compare-main'] : []), ...(run.noFileLimit ? ['--no-file-limit'] : [])];
+      ...(run.affected ? ['--affected'] : []), ...(run.diagnose ? ['--diagnose'] : []), ...(run.compareMain ? ['--compare-main'] : []), ...(run.noFileLimit ? ['--no-file-limit'] : [])];
     const child = launch(process.execPath, args, { cwd: ctx.info.root, detached: true, stdio: ['ignore', out, out],
       // The worker runs the build that queued it, never a main-checkout hand-off that may predate --test-run.
-      env: { ...process.env, PULLBOARD_TEST_WAIT: '1', PULLBOARD_OWN_CLI: '1' } });
+      env: { ...environmentAdapter().all(), PULLBOARD_TEST_WAIT: '1', PULLBOARD_OWN_CLI: '1' } });
     child.unref();
-  } finally { closeSync(out); }
+  } finally { disk.close(out); }
   return { id, status: 'queued', log, files: run.files };
 }
 
@@ -173,21 +171,22 @@ export function queueTestRun(ctx, withBoard, run, { launch = spawn, now = Date.n
  * its own machine runs no test process; the stale sweep would otherwise free the claim after 2 quiet minutes [B28].
  * The caller injects it because the drive cell does not import the store.
  *
- * @param {{ renewMs?: number, beatSeat?: (board: any) => void }} [options]
+ * @param {{ renewMs?: number, beatSeat?: (board: any) => void, runs?: { db: import('node:sqlite').DatabaseSync } | null }} [options] - runs: the board's runs holder while runs_store is on (boardRunsHolder); the run's job rows go to its handle and not to the board [P7,#9080].
  * @returns {Promise<object>} The recorded result.
  */
-export async function workTestRun(withBoard, id, work, { renewMs = RENEW_MS, beatSeat = null } = {}) {
+export async function workTestRun(withBoard, id, work, { renewMs = RENEW_MS, beatSeat = null, runs = null } = {}) {
   const owner = `test-run:${process.pid}`;
-  if (withBoard(board => jobView(board.db, id))?.steps.some(row => row.name === CANCELLED)) throw new Refused('TEST_RUN_CANCELLED', `test run ${id} was cancelled; queue it again with pullboard test`);
-  const taken = withBoard(board => takeJob(board.db, id, owner, { leaseMs: LEASE_MS }));
+  const held = board => runs?.db ?? board.db;
+  if (withBoard(board => jobView(held(board), id))?.steps.some(row => row.name === CANCELLED)) throw new Refused('TEST_RUN_CANCELLED', `test run ${id} was cancelled; queue it again with pullboard test`);
+  const taken = withBoard(board => takeJob(held(board), id, owner, { leaseMs: LEASE_MS }));
   if (!taken.taken) throw new Refused('TEST_RUN_TAKEN', `test run ${id} already has a live worker; read it with pullboard test --status ${id}`);
-  withBoard(board => { writeStep(board.db, id, 'running', { pid: process.pid }); beatSeat?.(board); });
-  const beat = setInterval(() => { try { withBoard(board => { renewLease(board.db, id, owner); beatSeat?.(board); }); } catch { /* the next beat retries */ } }, renewMs);
+  withBoard(board => { writeStep(held(board), id, 'running', { pid: process.pid }); beatSeat?.(board); });
+  const beat = setInterval(() => { try { withBoard(board => { renewLease(held(board), id, owner); beatSeat?.(board); }); } catch { /* the next beat retries */ } }, renewMs);
   let result;
   try { result = await work(); }
   catch (error) { result = { green: false, error: { code: error?.code ?? 'TEST_RUN_FAILED', message: String(error?.message ?? error) } }; }
   finally { clearInterval(beat); }
-  withBoard(board => { writeStep(board.db, id, 'result', result); finishJob(board.db, id, owner); });
+  withBoard(board => { writeStep(held(board), id, 'result', result); finishJob(held(board), id, owner); });
   return result;
 }
 
@@ -208,7 +207,10 @@ export function testRunState(view, now = Date.now(), { finalLine = null, pulled 
   if (!result && finalLine) result = { green: finalLine.green, runner: finalLine.runner, seconds: finalLine.seconds, counts: null,
     failures: [], logPath: queued.log ?? null, files: queued.files ?? [], notices: ['result read from the log: the worker did not record it on the board'] };
   // A pulled run's runner receipt outlives its worker: it wins over a lost worker (#7574).
-  if (!result && pulled?.receipt) result = pulledResult(pulled, queued);
+  if (!result && pulled?.receipt) {
+    const recording = Boolean(view.leaseOwner) && view.leaseUntil >= now;
+    result = pulledResult(pulled, queued, { recording });
+  }
   let status;
   let refusal = null;
   if (view.steps.some(row => row.name === CANCELLED)) status = 'cancelled';
@@ -248,15 +250,37 @@ export function pulledJobState(db, view, now = Date.now()) {
   return held || now < Number(offered.until ?? 0) ? { job: job.id, pending: true } : null;
 }
 
-/** A pulled job's receipt as a run result, read the way the worker reads it: green only when every layer says so. */
-function pulledResult(pulled, queued) {
+/**
+ * A pulled job's receipt as a run result, read the way the worker reads it: green only when every layer says so.
+ * `recording` is true while the run's worker still holds a live lease: it is comparing with main, not stopped (#8851).
+ */
+function pulledResult(pulled, queued, { recording = false } = {}) {
   const { receipt } = pulled;
   const gate = receipt.gate ?? {};
   const phase = gate.phases?.[0] ?? null;
-  return { green: receipt.status === 0 && gate.green === true && phase?.status === 0, runner: pulled.runner ?? 'a pulled runner',
+  const green = receipt.status === 0 && gate.green === true && phase?.status === 0;
+  const failures = Array.isArray(phase?.failures) ? phase.failures : [];
+  return { green, runner: pulled.runner ?? 'a pulled runner',
     seconds: Number.isFinite(receipt.durationMs) ? Math.round(receipt.durationMs / 1000) : null, counts: null,
-    failures: Array.isArray(phase?.failures) ? phase.failures : [], logPath: queued.log ?? null, files: queued.files ?? [],
-    notices: [`result read from the runner receipt of test job ${pulled.job}: the worker stopped before recording it`] };
+    failures, logPath: queued.log ?? null, files: queued.files ?? [],
+    notices: [`result read from the runner receipt of test job ${pulled.job}: ${recording ? 'the worker is still recording it' : 'the worker stopped before recording it'}`,
+      ...(green || failures.length ? [] : receiptVerdictLines(gate.verdicts))] };
+}
+
+/**
+ * One line per file a red receipt's verdicts name, with its first case, for a receipt whose phase lists no failures.
+ * Why: 37 red runs on 17 Nov were read from the receipt with no failing file printed, so builders reran or opened the log;
+ * these are notices only, so the main comparison that reads `failures` is unchanged (#10678).
+ *
+ * @param {unknown} verdicts - The receipt's gate.verdicts: test file -> its failing case names.
+ * @returns {string[]}
+ */
+function receiptVerdictLines(verdicts) {
+  if (!verdicts || typeof verdicts !== 'object' || Array.isArray(verdicts)) return [];
+  return Object.entries(verdicts).map(([file, cases]) => {
+    const first = Array.isArray(cases) && typeof cases[0] === 'string' ? cases[0] : null;
+    return `failing (from the receipt): ${file}${first && first !== file && !first.endsWith(`/${file}`) ? `: ${first}` : ''}`;
+  });
 }
 
 /**
@@ -269,13 +293,13 @@ export function readFinalLine(path) {
   if (!path) return null;
   let fd;
   try {
-    fd = openSync(path, 'r');
-    const size = fstatSync(fd).size;
+    fd = disk.open(path, 'r');
+    const size = disk.fstat(fd).size;
     const buffer = Buffer.alloc(Math.min(size, 8192));
-    readSync(fd, buffer, 0, buffer.length, size - buffer.length);
+    disk.read(fd, buffer, 0, buffer.length, size - buffer.length);
     const match = FINAL_LINE.exec(buffer.toString('utf8'));
     return match ? { green: match[1] === 'green', runner: match[2], seconds: Number(match[3]) } : null;
-  } catch { return null; } finally { if (fd !== undefined) closeSync(fd); }
+  } catch { return null; } finally { if (fd !== undefined) disk.close(fd); }
 }
 
 /**
@@ -286,28 +310,29 @@ export function readFinalLine(path) {
  * hours; the liveness rule is that every hold heartbeats or is reclaimed within 2 minutes (`waits record` runs this each minute).
  *
  * @param {import('node:sqlite').DatabaseSync} db - A board handle opened for writing.
- * @param {{ now?: number, alive?: (pid: number) => boolean }} [options]
+ * @param {{ now?: number, alive?: (pid: number) => boolean, runs?: { db: import('node:sqlite').DatabaseSync } | null }} [options] - runs: the board's runs holder while runs_store is on (boardRunsHolder); the run's job rows go to its handle and not to the board [P7,#9080].
  * @returns {{ id: string, lapsedMs: number, pid: number | null }[]} The runs ended.
  */
-export function endLostTestRuns(db, { now = Date.now(), alive = pidAlive } = {}) {
+export function endLostTestRuns(db, { now = Date.now(), alive = pidAlive, runs = null } = {}) {
+  const jobs = runs?.db ?? db;
   const ended = [];
-  for (const job of reclaimLapsed(db, { now })) {
+  for (const job of reclaimLapsed(jobs, { now })) {
     if (job.kind !== TEST_RUN_KIND) continue;
-    const view = jobView(db, job.id);
+    const view = jobView(jobs, job.id);
     if (!view || view.steps.some(row => row.name === 'result' || row.name === LOST)) continue;
     const pid = Number(/^test-run:(\d+)$/u.exec(job.leaseOwner)?.[1]);
     const known = Number.isSafeInteger(pid) && pid > 0 ? pid : null;
     if (known !== null && alive(known)) continue;
     // A runner still holds or may claim the run's pulled job, or posted it: the receipt settles the run, never lost (#7574).
-    const pulled = pulledJobState(db, view, now);
+    const pulled = pulledJobState(jobs, view, now);
     if (pulled?.pending) continue;
     if (pulled?.receipt) {
-      writeStep(db, job.id, 'result', pulledResult(pulled, view.steps.find(row => row.name === 'queued')?.payload ?? {}), { now });
-      finishJob(db, job.id, job.leaseOwner, { now });
+      writeStep(jobs, job.id, 'result', pulledResult(pulled, view.steps.find(row => row.name === 'queued')?.payload ?? {}), { now });
+      finishJob(jobs, job.id, job.leaseOwner, { now });
       continue;
     }
-    writeStep(db, job.id, LOST, { pid: known, lapsedMs: job.lapsedMs }, { now });
-    finishJob(db, job.id, job.leaseOwner, { now });
+    writeStep(jobs, job.id, LOST, { pid: known, lapsedMs: job.lapsedMs }, { now });
+    finishJob(jobs, job.id, job.leaseOwner, { now });
     ended.push({ id: job.id, lapsedMs: job.lapsedMs, pid: known });
   }
   return ended;
@@ -318,12 +343,14 @@ export function endLostTestRuns(db, { now = Date.now(), alive = pidAlive } = {})
  *
  * @param {any} board
  * @param {string} id
+ * @param {{ runs?: { db: import('node:sqlite').DatabaseSync } | null }} [options] - runs: the board's runs holder while runs_store is on; the run is read from its handle [P7,#9080].
  * @returns {ReturnType<typeof testRunState>}
  */
-export function readTestRun(board, id) {
-  const rows = board.db.prepare('SELECT job_id FROM job WHERE job_kind = ? AND job_id LIKE ? LIMIT 2').all(TEST_RUN_KIND, `${String(id).replace(/[%_]/gu, '')}%`);
+export function readTestRun(board, id, { runs = null } = {}) {
+  const jobs = runs?.db ?? board.db;
+  const rows = jobs.prepare('SELECT job_id FROM job WHERE job_kind = ? AND job_id LIKE ? LIMIT 2').all(TEST_RUN_KIND, `${String(id).replace(/[%_]/gu, '')}%`);
   if (rows.length !== 1) throw new Refused('NO_TEST_RUN', `${rows.length ? 'more than one' : 'no'} test run matches ${id}; pass the full run id that pullboard test printed`);
-  return viewState(board.db, jobView(board.db, rows[0].job_id), board.clock?.now?.().getTime?.() ?? Date.now());
+  return viewState(jobs, jobView(jobs, rows[0].job_id), board.clock?.now?.().getTime?.() ?? Date.now());
 }
 
 /**
@@ -335,19 +362,20 @@ export function readTestRun(board, id) {
  * @param {any} board - A writable board handle.
  * @param {string} id - A run id or unique prefix.
  * @param {string} agent - The calling seat; only the run's owner may cancel it.
- * @param {{ kill?: (pid: number, signal: string) => void }} [options]
+ * @param {{ kill?: (pid: number, signal: string) => void, runs?: { db: import('node:sqlite').DatabaseSync } | null }} [options] - runs: the board's runs holder while runs_store is on [P7,#9080].
  * @returns {NonNullable<ReturnType<typeof testRunState>>} The run, now cancelled.
  */
-export function cancelTestRun(board, id, agent, { kill = process.kill } = {}) {
-  const run = readTestRun(board, id);
+export function cancelTestRun(board, id, agent, { kill = process.kill, runs = null } = {}) {
+  const jobs = runs?.db ?? board.db;
+  const run = readTestRun(board, id, { runs });
   if (run.agent !== agent) throw new Refused('NOT_YOURS', `test run ${run.id} belongs to ${run.agent ?? 'another seat'}; only its owner cancels it; read it with pullboard test --status ${run.id}`);
   if (!['queued', 'running'].includes(run.status)) throw new Refused('TEST_RUN_FINISHED', `test run ${run.id} already ${run.status}; nothing to cancel; queue a new one with pullboard test`);
-  const view = jobView(board.db, run.id);
+  const view = jobView(jobs, run.id);
   const pid = view.steps.find(row => row.name === 'running')?.payload?.pid;
-  writeStep(board.db, run.id, CANCELLED, { pid: Number.isSafeInteger(pid) ? pid : null });
-  finishJob(board.db, run.id, view.leaseOwner);
+  writeStep(jobs, run.id, CANCELLED, { pid: Number.isSafeInteger(pid) ? pid : null });
+  finishJob(jobs, run.id, view.leaseOwner);
   if (Number.isSafeInteger(pid) && pid > 1) for (const target of [-pid, pid]) { try { kill(target, 'SIGTERM'); break; } catch { /* the worker is already gone */ } }
-  return readTestRun(board, run.id);
+  return readTestRun(board, run.id, { runs });
 }
 
 /** A job view as a run state, reading the worker's log and its pulled job only for a run that has no recorded result. */
@@ -363,16 +391,25 @@ function viewState(db, view, now) {
  * @param {any} board
  * @param {string} agent
  * @param {number} [now]
+ * @param {{ runs?: { db: import('node:sqlite').DatabaseSync } | null }} [options] - runs: the board's runs holder while runs_store is on [P7,#9080].
  * @returns {NonNullable<ReturnType<typeof testRunState>>[]}
  */
-export function ownTestRuns(board, agent, now = Date.now()) {
-  return board.db.prepare('SELECT job_id FROM job WHERE job_kind = ? AND job_step <> ? ORDER BY job_created, job_id').all(TEST_RUN_KIND, DELIVERED)
-    .map(row => viewState(board.db, jobView(board.db, row.job_id), now)).filter(run => run && run.agent === agent);
+export function ownTestRuns(board, agent, now = Date.now(), { runs = null } = {}) {
+  const jobs = runs?.db ?? board.db;
+  // Why the agent filter in SQL: a board holds tens of thousands of finished runs of seats that never called next again,
+  // and reading each one's steps before filtering cost every next about 2 s (20 Nov). A queued payload kept in the blob
+  // store shows no agent to SQL, so it still goes through the agent check below.
+  return jobs.prepare(`SELECT job.job_id FROM job LEFT JOIN job_step queued ON queued.job_step_job = job.job_id
+    AND queued.job_step_name = 'queued' AND queued.job_step_seq = 0
+    WHERE job.job_kind = ? AND job.job_step <> ?
+      AND (json_extract(queued.job_step_payload, '$.agent') = ? OR json_extract(queued.job_step_payload, '$.agent') IS NULL)
+    ORDER BY job.job_created, job.job_id`).all(TEST_RUN_KIND, DELIVERED, agent)
+    .map(row => viewState(jobs, jobView(jobs, row.job_id), now)).filter(run => run && run.agent === agent);
 }
 
 /** Mark a run handed back, so `next` tells its seat once. */
-export function deliverTestRun(board, id) {
-  writeStep(board.db, id, DELIVERED, {});
+export function deliverTestRun(board, id, { runs = null } = {}) {
+  writeStep(runs?.db ?? board.db, id, DELIVERED, {});
 }
 
 /**

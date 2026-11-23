@@ -6,14 +6,13 @@
  * agent, and a repo's own override in `.pullboard/prompts/<role>.md`.
  */
 import { createHash } from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs';
+import { fileSystemAdapter } from '../../../../packages/fs/index.js';
+import { dirname } from 'node:path';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CODEX_AUTOMATION_FILE } from '../../../../packages/config/index.js';
+import { renderCodexAutomation } from '../../../../packages/config/index.js';
+import { renderWorkerSkill } from '../../../../packages/config/index.js';
 import { Refused } from '../../../../packages/kernel/index.js';
 
 const SKILL_VERSIONS = [
@@ -60,7 +59,7 @@ const CURRENT_SKILL_TEXT = Object.freeze({
 });
 
 const SKILLS_DIR = fileURLToPath(new URL('../../../../skills/', import.meta.url));
-const PACKAGE_VERSION = JSON.parse(readFileSync(new URL('../../../../package.json', import.meta.url), 'utf8')).version;
+const PACKAGE_VERSION = JSON.parse(fileSystemAdapter().readFile(new URL('../../../../package.json', import.meta.url))).version;
 
 /**
  * Each role and the skill that carries it.
@@ -73,6 +72,7 @@ export const ROLES = {
   verify: 'pullboard-verify',
   run: 'pullboard-run',
   triage: 'pullboard-triage',
+  worker: 'pullboard-worker',
 };
 
 /**
@@ -86,7 +86,9 @@ function shippedSkill(role) {
   if (!name) {
     throw new Refused('NO_ROLE', `no role "${role}"; roles: ${Object.keys(ROLES).join(', ')}`);
   }
-  return readFileSync(join(SKILLS_DIR, name, 'SKILL.md'), 'utf8');
+  // The worker loop has no file to drift: it is generated from the one shared seat-loop source (#8550).
+  if (role === 'worker') return renderWorkerSkill();
+  return fileSystemAdapter().readFile(join(SKILLS_DIR, name, 'SKILL.md'));
 }
 
 /** Hash skill bytes so an update can distinguish a released file from a local edit. */
@@ -116,8 +118,8 @@ export function skillProblems(root) {
   for (const [role, name] of Object.entries(ROLES)) {
     const relativePath = `.claude/skills/${name}/SKILL.md`;
     const file = join(root, relativePath);
-    if (!existsSync(file)) continue;
-    const text = readFileSync(file, 'utf8');
+    if (!fileSystemAdapter().exists(file)) continue;
+    const text = fileSystemAdapter().readFile(file);
     const digest = skillDigest(text);
     const currentDigest = skillDigest(shippedSkill(role));
     if (digest === currentDigest) continue;
@@ -148,8 +150,8 @@ export function updateSkills(root) {
   for (const [role, name] of Object.entries(ROLES)) {
     const relativePath = `.claude/skills/${name}/SKILL.md`;
     const file = join(root, relativePath);
-    if (!existsSync(file)) continue;
-    const text = readFileSync(file, 'utf8');
+    if (!fileSystemAdapter().exists(file)) continue;
+    const text = fileSystemAdapter().readFile(file);
     const digest = skillDigest(text);
     const currentText = shippedSkill(role);
     if (digest === skillDigest(currentText)) {
@@ -157,7 +159,7 @@ export function updateSkills(root) {
       continue;
     }
     if (shippedVersion(role, digest)) {
-      writeFileSync(file, currentText);
+      fileSystemAdapter().writeFile(file, currentText);
       updated.push(relativePath);
       continue;
     }
@@ -185,29 +187,73 @@ export function withoutFrontMatter(text) {
  */
 export function promptFor(root, role) {
   const override = join(root, '.pullboard', 'prompts', `${role}.md`);
-  if (ROLES[role] && existsSync(override)) return readFileSync(override, 'utf8');
+  if (ROLES[role] && fileSystemAdapter().exists(override)) return fileSystemAdapter().readFile(override);
   return withoutFrontMatter(shippedSkill(role));
 }
 
+/** Where each agent tool reads a project's skills; the same shipped bytes go to every tool the project declares. */
+const SKILL_HOMES = Object.freeze({
+  claude: { dir: ['.claude', 'skills'], label: 'Claude Code' },
+  codex: { dir: ['.agents', 'skills'], label: 'Codex' },
+});
+
 /**
- * Install the role guides as Claude Code skills under `.claude/skills/`, never replacing a file
- * that is already there (I2).
+ * The agent tools a project declares by the folders and files it already has before init writes anything:
+ * `.claude`, `CLAUDE.md` or `.mcp.json` mean Claude Code; `.codex` or `.agents` mean Codex. A project that
+ * declares neither, or both, is set up for both.
+ *
+ * @param {string} root
+ * @returns {Array<'claude'|'codex'>}
+ */
+export function declaredAgentTools(root) {
+  const claude = ['.claude', 'CLAUDE.md', '.mcp.json'].some(name => fileSystemAdapter().exists(join(root, name)));
+  const codex = ['.codex', '.agents'].some(name => fileSystemAdapter().exists(join(root, name)));
+  if (claude && !codex) return ['claude'];
+  if (codex && !claude) return ['codex'];
+  return ['claude', 'codex'];
+}
+
+/**
+ * Install the role guides as skills where each declared agent tool reads them (Claude Code under
+ * `.claude/skills/`, Codex under `.agents/skills/`), never replacing a file that is already there (I2).
  *
  * @param {string} root
  * @param {(path: string) => void} [onWrite] Observe only newly written skill files.
+ * @param {Array<'claude'|'codex'>} [tools] The agent tools to write for; Claude Code alone by default.
  * @returns {string[]} What happened.
  */
-export function installSkills(root, onWrite = () => {}) {
-  const written = [];
-  for (const [role, name] of Object.entries(ROLES)) {
-    const file = join(root, '.claude', 'skills', name, 'SKILL.md');
-    if (existsSync(file)) continue;
-    mkdirSync(join(root, '.claude', 'skills', name), { recursive: true });
-    writeFileSync(file, shippedSkill(role));
-    onWrite(`.claude/skills/${name}/SKILL.md`);
-    written.push(name);
+export function installSkills(root, onWrite = () => {}, tools = ['claude']) {
+  const notes = [];
+  for (const tool of tools) {
+    const { dir, label } = SKILL_HOMES[tool];
+    const written = [];
+    for (const [role, name] of Object.entries(ROLES)) {
+      const file = join(root, ...dir, name, 'SKILL.md');
+      if (fileSystemAdapter().exists(file)) continue;
+      fileSystemAdapter().mkdir(join(root, ...dir, name), { recursive: true });
+      fileSystemAdapter().writeFile(file, shippedSkill(role));
+      onWrite(`${dir.join('/')}/${name}/SKILL.md`);
+      written.push(name);
+    }
+    notes.push(written.length ? `wrote ${label} skills: ${written.join(', ')}` : `kept the ${label} skills`);
   }
-  return written.length
-    ? [`wrote Claude Code skills: ${written.join(', ')}`]
-    : ['kept the Claude Code skills'];
+  return notes;
+}
+
+/**
+ * Write the paused Codex automation template for a project that declares Codex, never replacing one that is there.
+ *
+ * @param {string} root
+ * @param {(path: string) => void} [onWrite]
+ * @param {Array<'claude'|'codex'>} [tools]
+ * @returns {string[]} What happened.
+ */
+export function installCodexAutomation(root, onWrite = () => {}, tools = ['claude']) {
+  if (!tools.includes('codex')) return [];
+  const file = join(root, CODEX_AUTOMATION_FILE);
+  if (fileSystemAdapter().exists(file)) return ['kept the Codex automation template'];
+  fileSystemAdapter().mkdir(dirname(file), { recursive: true });
+  fileSystemAdapter().writeFile(file, renderCodexAutomation());
+  onWrite(CODEX_AUTOMATION_FILE);
+  return [`wrote the paused Codex automation template ${CODEX_AUTOMATION_FILE}`];
 }

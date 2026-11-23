@@ -35,6 +35,7 @@ import {
 import { closeBoard } from '../../../../../packages/store/index.js';
 import { openBoard } from '../../../../lib/index.js';
 import { fetchFresh } from '../http.js';
+import { main as viewMain } from '../native.js';
 import {
   guardChromeGroup,
   requireBrowserSlot,
@@ -77,7 +78,7 @@ function build(box, p, id, file) {
  * The in-process twin of build: the same claim, commit and submit, with the CLI calls awaited in this process instead of launched.
  * Why: a journey's before() seeds a whole board, and a launch per call ran it past the wall limit.
  */
-async function buildLocal(box, p, id, file) {
+async function buildLocal(box, p, id, file, { queued = false } = {}) {
   const key = `${p.baseBranch}:${id}`;
   let branch = p.itemBranches.get(key);
   if (!branch) {
@@ -92,8 +93,10 @@ async function buildLocal(box, p, id, file) {
   mkdirSync(join(p.web, 'web'), { recursive: true });
   writeFileSync(join(p.web, 'web', file), `${file}\n`);
   box.git(p.web, 'add', '-A');
-  box.git(p.web, 'commit', '-q', '-m', `feat(web): ${file} [G1]`);
-  await box.inProcess(p.web, 'submit', String(id), '--no-next');
+  // With test.inProcessHooks on, the commit's hooks run in this process; otherwise the real hooks run as child processes [C7,#10412].
+  const committed = await box.tryGitInProcess(p.web, 'commit', '-q', '-m', `feat(web): ${file} [G1]`);
+  assert.equal(committed.status, 0, committed.stderr);
+  await (queued ? box.inProcessQueued : box.inProcess)(p.web, 'submit', String(id), '--no-next');
 }
 
 /**
@@ -104,6 +107,18 @@ function sendBack(box, p, id, note) {
   const item = JSON.parse(box.run(p.repo, 'show', String(id), '--json'));
   const clause = JSON.parse(item.item_frozen).criterion;
   box.run(p.repo, 'verify', String(id), 'reject', '--reason', 'BEHAVIOR_MISMATCH', '--clause', clause, '--note', note, '--as', 'coordinator');
+  box.git(p.repo, 'switch', '-q', 'main');
+}
+
+/**
+ * The in-process twin of sendBack: the item's show read and the reject are awaited in this process instead of launched.
+ * Why: a journey's setup sends several items back, and each launch cost a node start-up; the parity test holds the two paths equal [C7,U149].
+ */
+async function sendBackLocal(box, p, id, note) {
+  box.git(p.repo, 'switch', '-q', '--detach', p.itemBranches.get(`${p.baseBranch}:${id}`) ?? p.branch);
+  const item = JSON.parse(await box.inProcess(p.repo, 'show', String(id), '--json'));
+  const clause = JSON.parse(item.item_frozen).criterion;
+  await box.inProcess(p.repo, 'verify', String(id), 'reject', '--reason', 'BEHAVIOR_MISMATCH', '--clause', clause, '--note', note, '--as', 'coordinator');
   box.git(p.repo, 'switch', '-q', 'main');
 }
 
@@ -150,8 +165,69 @@ function throwIfFixtureAborted(signal) {
   if (signal?.aborted) throw fixtureAbortError(signal);
 }
 
-/** Start the real view and wait for a complete HTTP answer, rather than just its printed link. */
-async function startView(box, { bin = BIN, signal, onOwned } = {}) {
+/**
+ * Start the production view in this process on a free loopback port, giving this process the machine's environment until stop() is called.
+ * Why: the view child cost seconds to start, and the view reads its board registry from the environment on every request, so a
+ * browser that reaches it directly needs that environment in place for as long as the view runs [C7,#8362].
+ */
+async function startViewInProcess(box) {
+  const saved = { ...process.env };
+  const restore = () => { for (const key of Object.keys(process.env)) delete process.env[key]; Object.assign(process.env, saved); };
+  for (const key of Object.keys(process.env)) delete process.env[key];
+  Object.assign(process.env, box.env, { PULLBOARD_VIEW_FOREGROUND: '1' });
+  let stdout = '';
+  let stderr = '';
+  let pending;
+  let timer;
+  let link;
+  try {
+    const ready = new Promise((found, fail) => {
+      timer = setTimeout(() => fail(new Error(`view readiness deadline (30000ms) expired; stderr:\n${stderr}`)), 30_000); // budget: hang ceiling for view readiness; no throughput claim.
+      pending = viewMain(['view', '--no-open', '--port', '0', '--json'], {
+        cwd: box.dir,
+        stdin: process.stdin,
+        stdout: { isTTY: false, write(text) {
+          stdout += String(text);
+          try { found(JSON.parse(stdout)); } catch { /* Wait until the one JSON document is complete. */ }
+          return true;
+        } },
+        stderr: { isTTY: false, write(text) { stderr += String(text); return true; } },
+      }).then((code) => { fail(new Error(`view exited before readiness with code ${code}; stderr:\n${stderr}`)); return code; }, (error) => { fail(error); });
+    });
+    link = new URL((await ready).url);
+  } catch (error) {
+    clearTimeout(timer);
+    process.emit('SIGTERM');
+    await pending;
+    restore();
+    throw error;
+  }
+  clearTimeout(timer);
+  let stopped;
+  /** Stop this view once and put the previous environment back. */
+  const stop = () => {
+    stopped ??= (async () => { process.emit('SIGTERM'); await pending; restore(); })();
+    return stopped;
+  };
+  let cookie;
+  try {
+    const opened = await fetchLive(link, { redirect: 'manual', signal: AbortSignal.timeout(30_000) });
+    assert.equal(opened.status, 303, 'the printed link exchanges its key');
+    cookie = (opened.headers.get('set-cookie') ?? '').split(';')[0];
+    await opened.arrayBuffer();
+    const ready = await fetchLive(new URL(opened.headers.get('location') ?? '/', link), { headers: { cookie }, signal: AbortSignal.timeout(30_000) });
+    assert.equal(ready.status, 200, 'the view answers before the test fetches its page');
+    await ready.arrayBuffer();
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+  return { link, key: link.searchParams.get('k'), cookie, base: `http://127.0.0.1:${link.port}`, stop };
+}
+
+/** Start the real view and wait for a complete HTTP answer, rather than just its printed link; inProcess runs it in this process instead of a child [C7]. */
+async function startView(box, { bin = BIN, signal, onOwned, inProcess = false } = {}) {
+  if (inProcess) return startViewInProcess(box);
   throwIfFixtureAborted(signal);
   const child = spawn(process.execPath, [bin, 'view', '--no-open', '--port', '0'], { cwd: box.dir, env: { ...box.env, PULLBOARD_VIEW_FOREGROUND: '1' } });
   let stopPromise;
@@ -286,6 +362,7 @@ function element(id) {
     querySelectorAll: () => [],
     querySelector: () => null,
     prepend() {},
+    after() {},
     // The notch preview appends its veil and panel to the body and listens on the element and its document [#6651].
     append() {},
     contains: () => false,
@@ -1103,7 +1180,8 @@ function earlier(repo, at, write) {
 }
 
 /** Visit a real conversation using its native controls before checking complete messages. */
-async function openShoutConversation(chrome, key = 'none') {
+/** A shout with no item has one thread per sender (5084b13705), so the default is web-1's, the seat the fixtures shout from [N26]. */
+async function openShoutConversation(chrome, key = 'from:web-1') {
   if (await chrome.stable("!!document.querySelector('#feed .conversation-heading')")) {
     await press(chrome, "document.querySelector('#feed [data-shout-thread=\"\"]')");
   }
@@ -1156,7 +1234,7 @@ async function pressedInto(chrome, expression, timeoutMs = 10_000) {
   try {
     await chrome.waitFor(expression, timeoutMs);
   } catch (error) {
-    const shows = await chrome.stable(`JSON.stringify({ panes: [...document.querySelectorAll('[data-pane]')].filter((each) => !each.hidden).map((each) => each.dataset.pane), address: location.pathname + location.search + location.hash, lit: document.querySelector('.tab.on')?.dataset.tab ?? null, viewTab: typeof view === 'object' ? view.tab : null, item: typeof view === 'object' ? view.item : null, scrollY: Math.round(scrollY), pressed: window.__pressed ?? null, entries: history.length })`).catch((failure) => 'an unreadable page: ' + failure.message);
+    const shows = await chrome.stable(`JSON.stringify({ panes: [...document.querySelectorAll('[data-pane]')].filter((each) => !each.hidden).map((each) => each.dataset.pane), address: location.pathname + location.search + location.hash, lit: document.querySelector('.tab.on')?.dataset.tab ?? null, viewTab: typeof view === 'object' ? view.tab : null, item: typeof view === 'object' ? view.item : null, state: typeof view === 'object' ? view.state : null, needsHidden: document.querySelector('#needs')?.hidden ?? null, scrollY: Math.round(scrollY), pressed: window.__pressed ?? null, entries: history.length })`).catch((failure) => 'an unreadable page: ' + failure.message);
     throw new Error(`${error.message}; the page shows ${shows}`, { cause: error });
   }
 }
@@ -1341,4 +1419,4 @@ async function searchFor(chrome, words, timeoutMs) {
   }
 }
 
-export { BIN, scratch, chooseFilter, tapTarget, SPEC, machine, project, build, buildLocal, acceptLocal, sendBack, fetchReason, fetchView, fetchLive, fetchPage, startView, styleOf, element, ageNodes, target, settle, storage, daysOn, openPage, projectRows, productEntries, timelineRows, agentEntries, drawing, textBoxes, meet, accept, needEntries, openItemsNeeds, itemRow, boardId, boardOf, assertObservationAges, withoutObservationAges, assertObservationsEqual, shoutNameText, chromeExecutable, browserPause, startSnapshotChrome, openSnapshotChrome, stopOwnedChrome, closeSnapshotChrome, watchSpecDecisionWait, earlier, openShoutConversation, shoutsAt, press, tapTouch, pickProject, travel, pressedInto, settled, roadmapRow, showing, readRoadmap, openRoadmapParts, tabBar, serveFolder, proofShot, searchFor, allowLiveHold, holdLive, pressTab };
+export { BIN, scratch, chooseFilter, tapTarget, SPEC, machine, project, build, buildLocal, acceptLocal, sendBack, sendBackLocal, fetchReason, fetchView, fetchLive, fetchPage, startView, styleOf, element, ageNodes, target, settle, storage, daysOn, openPage, projectRows, productEntries, timelineRows, agentEntries, drawing, textBoxes, meet, accept, needEntries, openItemsNeeds, itemRow, boardId, boardOf, assertObservationAges, withoutObservationAges, assertObservationsEqual, shoutNameText, chromeExecutable, browserPause, startSnapshotChrome, openSnapshotChrome, stopOwnedChrome, closeSnapshotChrome, watchSpecDecisionWait, earlier, openShoutConversation, shoutsAt, press, tapTouch, pickProject, travel, pressedInto, settled, roadmapRow, showing, readRoadmap, openRoadmapParts, tabBar, serveFolder, proofShot, searchFor, allowLiveHold, holdLive, pressTab };

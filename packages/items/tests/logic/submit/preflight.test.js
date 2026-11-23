@@ -8,8 +8,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { requirePlannedSource } from '../../../index.js';
+import { submitPreflight } from '../../../index.js';
 import { readTrunkEntry } from '../../../src/logic/submit/preflight.js';
-import { runFixtureGit } from '../../../../../apps/cli/tests/fixtures/child.js';
+import { runFixtureGit } from '../../../../git/tests/fixtures/child.js';
 
 const IDENTITY = ['-c', 'user.name=Trunk Test', '-c', 'user.email=trunk@example.test', '-c', 'commit.gpgsign=false'];
 const PLAN = 'packages/codemap/data/plan/cells.json';
@@ -43,7 +44,7 @@ function fixture(t, { recordSource = true } = {}) {
   return { main, job, older, newest };
 }
 
-test('a runner clone lacking the newest main commit reads it after one fetch, with no infrastructure error [C7]', t => {
+test('items.preflight.fetch-once: a runner clone lacking the newest main commit reads it after one fetch, with no infrastructure error [C7]', t => {
   const { job, older, newest } = fixture(t);
   assert.throws(() => runFixtureGit(['cat-file', '-e', newest], { cwd: job }), 'the clone starts without the newest commit');
   const entry = readTrunkEntry(job, newest, PLAN);
@@ -52,7 +53,18 @@ test('a runner clone lacking the newest main commit reads it after one fetch, wi
   assert.doesNotThrow(() => requirePlannedSource(job, newest, older, { deferUnplaced: true }), 'placement reads the fetched trunk');
 });
 
-test('a trunk commit no source can supply is an infrastructure retry, never a builder refusal [C7]', t => {
+test('items.preflight.infra-retry: a trunk commit no source can supply is an infrastructure retry, never a builder refusal [C7]', t => {
   const { job, newest } = fixture(t, { recordSource: false });
   assert.throws(() => readTrunkEntry(job, newest, PLAN), error => error.code === 'GIT_READ_INFRASTRUCTURE' && error.retryable === true && error.name !== 'Refused');
+});
+
+test('items.logic-submit-preflight.no-plan-placement: clause 3: the submit preflight passes a new unplaced source file, since placement no longer reads the plan index [C7]', t => {
+  const { main, job, older, newest } = fixture(t);
+  const unplaced = commit(main, 'packages/brand-new/src/unplaced.js', 'export const unplaced = true;\n');
+  assert.doesNotThrow(() => requirePlannedSource(job, unplaced, older, { deferUnplaced: false }), 'an unplaced source file is not refused');
+  assert.notEqual(newest, unplaced);
+  const board = { db: { prepare: () => ({ get: () => ({}) }) } };
+  const ran = [];
+  assert.doesNotThrow(() => submitPreflight(board, 1, { agentId: 'a', commit: unplaced, tree: 't'.repeat(40) },
+    { atomic: (_board, run) => run(), submit: () => ran.push('submit'), prepareSubmit: undefined }));
 });

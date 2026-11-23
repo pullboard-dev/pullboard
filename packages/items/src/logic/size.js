@@ -20,8 +20,15 @@ export function criterionSize(criterion = '', catalog = []) {
       if (catalog.some(cell => cell.name === name)) cells.add(name);
     }
   }
-  const labels = [...String(criterion).matchAll(/\((\d+)\)|^\s*(\d+)\.\s+/gmu)];
-  const clauses = labels.length || (String(criterion).trim() ? 1 : 0);
+  // A parenthesised number is a clause label only with no word character before it and only when the labels run 1, 2, 3 in order,
+  // so a quoted count "(312)" or a call "get(1)" is prose; numbered line labels count as they always did.
+  let nextLabel = 1;
+  let labels = 0;
+  for (const match of String(criterion).matchAll(/(?<![\w])\((\d+)\)|^\s*(\d+)\.\s+/gmu)) {
+    if (match[2] !== undefined) labels += 1;
+    else if (Number(match[1]) === nextLabel) { labels += 1; nextLabel += 1; }
+  }
+  const clauses = labels || (String(criterion).trim() ? 1 : 0);
   return { version: 1, score: files.length + cells.size + clauses, files, cells: [...cells].sort(), clauses,
     oversized: cells.size > 1 || clauses > 3 };
 }
@@ -33,4 +40,22 @@ export function criterionSize(criterion = '', catalog = []) {
  */
 export function defaultItemRoute() {
   return 'mid';
+}
+
+/** The most tagged clauses and files an item may carry and still route light [C7]. */
+export const LIGHT_SHAPE_LIMIT = 3;
+
+/**
+ * The route an item's shape earns when it is filed without --route: light when it has a check, a brief, at most three
+ * tagged clauses and at most three files, otherwise strong. Why: small, proven, briefed work is what a light seat can
+ * build, and everything else needs a strong one; a pure function keeps `add` and `route --suggest` agreeing [C7,#3081].
+ *
+ * @param {{ criterion?: string, check?: string, brief?: string }} item
+ * @returns {'light'|'strong'}
+ */
+export function shapeRoute({ criterion = '', check = '', brief = '' } = {}) {
+  if (!String(check ?? '').trim() || !String(brief ?? '').trim()) return 'strong';
+  const tagged = String(criterion ?? '').match(/\[(?:test|command|measurement|reasoning|manual|check)\b[^\]]*\]/gu)?.length ?? 0;
+  const size = criterionSize(criterion);
+  return Math.max(tagged, size.clauses) <= LIGHT_SHAPE_LIMIT && size.files.length <= LIGHT_SHAPE_LIMIT ? 'light' : 'strong';
 }

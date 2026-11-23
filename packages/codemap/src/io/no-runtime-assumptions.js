@@ -10,8 +10,8 @@
  *
  * @file-local Reads the config and the sources under the root, through `read` when a caller supplies one.
  */
-import { readFileSync } from 'node:fs';
-import { writeFileSync } from 'node:fs';
+import { fileSystemAdapter } from '../../../fs/index.js';
+const disk = fileSystemAdapter();
 import { join } from 'node:path';
 import { lex } from '../../../kernel/index.js';
 import { lineAt } from '../../../kernel/index.js';
@@ -97,14 +97,17 @@ function assumptionReport(root, { files = walk(root, SOURCE), read = path => rea
  * One problem per site of each kind a file names more often than its baseline allows.
  *
  * @param {string} root
- * @param {{ files?: string[], read?: (path: string) => string }} [options]
+ * @param {{ files?: string[], only?: string[], read?: (path: string) => string }} [options] only: the changed files to judge instead of the tree
  * @returns {{ path: string, line: number, text: string }[]}
  */
 export function assumptionProblems(root, options = {}) {
   const read = options.read ?? (path => readText(root, path));
   const { baseline } = assumptionConfig(read);
   const problems = [];
-  for (const [path, sites] of Object.entries(assumptionReport(root, { ...options, read }))) {
+  // A commit or submit passes its changed files: a file's problems depend on its own text and the config alone, so an
+  // unchanged file keeps main's clean result and the whole tree is read only when the config itself changed (the gate still judges the whole tree) [#8152].
+  const scoped = options.only && !options.only.includes(CONFIG) ? { files: options.only } : {};
+  for (const [path, sites] of Object.entries(assumptionReport(root, { ...options, ...scoped, read }))) {
     for (const [kind, { name }] of Object.entries(ASSUMPTIONS)) {
       const own = sites.filter(site => site.kind === kind);
       const allowed = baseline[path]?.[kind] ?? 0;
@@ -126,7 +129,7 @@ export function assumptionProblems(root, options = {}) {
  */
 export function writeAssumptionBaseline(root) {
   const file = join(root, CONFIG);
-  const config = JSON.parse(readFileSync(file, 'utf8'));
+  const config = JSON.parse(disk.readFile(file, 'utf8'));
   const today = assumptionReport(root);
   const lowered = {};
   for (const [path, kinds] of Object.entries(config.baseline)) {
@@ -137,7 +140,7 @@ export function writeAssumptionBaseline(root) {
     }
     if (Object.keys(row).length) lowered[path] = row;
   }
-  writeFileSync(file, `${JSON.stringify({ ...config, baseline: lowered }, null, 2)}\n`);
+  disk.writeFile(file, `${JSON.stringify({ ...config, baseline: lowered }, null, 2)}\n`);
   return assumptionProblems(root);
 }
 

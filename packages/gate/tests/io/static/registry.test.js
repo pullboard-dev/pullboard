@@ -3,11 +3,12 @@
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
 import { test } from 'node:test';
+import { runShell } from '../../../heavy.js';
 import { STATIC_TREE_CHECKS } from '../../../src/io/static/registry.js';
 import {
   privateFixtureFiles,
   runFixtureGit,
-} from '../../../../../apps/cli/tests/fixtures/child.js';
+} from '../../fixtures/child.js';
 
 /** The app paths the CLI static entry hands the registry, as that entry declares them. */
 const STATIC_APPS = { cliCell: 'apps/cli', cliIndex: 'apps/cli/index.js', cliHelp: 'apps/cli/src/logic/help.js' };
@@ -37,7 +38,7 @@ function git(cwd, args) {
   runFixtureGit(['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], { cwd });
 }
 
-test('clause 1: a catalog fix red at main and green at the item head passes the prose-commands check at the head [C7,#3827]', t => {
+test('gate.io-static-registry.a-catalog-fix-red-at-main: clause 1: a catalog fix red at main and green at the item head passes the prose-commands check at the head [C7,#3827]', t => {
   const tree = privateFixtureFiles('pb-prose-');
   const repo = tree.root;
   t.after(() => rmSync(repo, { recursive: true, force: true }));
@@ -54,7 +55,7 @@ test('clause 1: a catalog fix red at main and green at the item head passes the 
   assert.match(proseCheck.run(repo, [], { apps: STATIC_APPS })[0], /prose command declaration differs/u, 'main stays red');
 });
 
-test('clause 2: the prose-commands check reads HELP and PULLBOARD_COMMANDS from the tree it checks, not from its own import [C7,#3827]', t => {
+test('gate.io-static-registry.the-prose-commands-check-reads-help: clause 2: the prose-commands check reads HELP and PULLBOARD_COMMANDS from the tree it checks, not from its own import [C7,#3827]', t => {
   const brokenTree = privateFixtureFiles('pb-prose-broken-');
   const soundTree = privateFixtureFiles('pb-prose-sound-');
   const broken = brokenTree.root;
@@ -67,20 +68,24 @@ test('clause 2: the prose-commands check reads HELP and PULLBOARD_COMMANDS from 
   assert.match(proseCheck.run(broken, [], { apps: STATIC_APPS })[0], /^apps\/cli\/src\/logic\/help\.js:1: /u);
 });
 
-test('#4140 clause 2: the worker-bundle check fails when the measured raw bundle rises above its record, and passes at or below it [C7]', t => {
+test('gate.io-static-registry.case-8460-clause-1-the-worker-bundle: #8460 clause 1: the worker-bundle check reports the measured size and its change against the record, and never refuses a bundle over it [C7]', t => {
   const bundleCheck = STATIC_TREE_CHECKS.find(check => check.name === 'worker-bundle');
   assert.ok(bundleCheck, 'the worker-bundle check is registered');
   const tree = privateFixtureFiles('pb-worker-bundle-');
   t.after(() => rmSync(tree.root, { recursive: true, force: true }));
   tree.write('packages/runners/index.js', 'export const workerBundleBytes = () => 1000;\n');
   tree.write('package.json', '{}\n'); // the check's cache key reads the tree's manifest
+  const reported = [];
+  const context = { cache: () => ({ get: (name, scope, compute) => compute(), save() {} }), report: line => reported.push(line) };
   tree.write('packages/gate/data/ceilings/worker-bundle.json', JSON.stringify({ bytes: 999 }) + '\n');
-  assert.match(bundleCheck.run(tree.root)[0] ?? '', /runner worker bundle is 1000 raw bytes, over its recorded 999/u);
+  assert.deepEqual(bundleCheck.run(tree.root, [], context), [], 'over the record is no finding');
+  assert.match(reported.at(-1), /1000 raw bytes, \+1 against the recorded 999/u);
   tree.write('packages/gate/data/ceilings/worker-bundle.json', JSON.stringify({ bytes: 1000 }) + '\n');
-  assert.deepEqual(bundleCheck.run(tree.root), [], 'at the record it passes');
+  assert.deepEqual(bundleCheck.run(tree.root, [], context), [], 'at the record it passes');
+  assert.match(reported.at(-1), /1000 raw bytes, unchanged from the recorded 1000/u);
 });
 
-test('5642 clause 1: a worker-bundle measurement that fails names the step it reached and its error [C7]', t => {
+test('gate.io-static-registry.case-5642-clause-1-a-worker-bundle: 5642 clause 1: a worker-bundle measurement that fails names the step it reached and its error [C7]', t => {
   const bundleCheck = STATIC_TREE_CHECKS.find(check => check.name === 'worker-bundle');
   const tree = privateFixtureFiles('pb-worker-bundle-step-');
   t.after(() => rmSync(tree.root, { recursive: true, force: true }));
@@ -88,4 +93,12 @@ test('5642 clause 1: a worker-bundle measurement that fails names the step it re
   tree.write('package.json', '{}\n');
   tree.write('packages/gate/data/ceilings/worker-bundle.json', JSON.stringify({ bytes: 1001 }) + '\n');
   assert.match(bundleCheck.run(tree.root)[0] ?? '', /could not be measured at the step: list the package files: Error: walk failed$/u);
+});
+
+test('gate.io-static-registry.case-8469-clause-1-a-static-run: #8469 clause 1: a static run whose only output is the worker size report line is green [C7]', t => {
+  const tree = privateFixtureFiles('pb-static-report-');
+  t.after(() => rmSync(tree.root, { recursive: true, force: true }));
+  const run = runShell(tree.root, "echo 'runner worker bundle: 840493 raw bytes, -73 against the recorded 840566 (reported, not enforced)' >&2");
+  assert.equal(run.isGreen, true, 'a report line is not a finding');
+  assert.match(run.output, /reported, not enforced/u, 'the line is still printed');
 });

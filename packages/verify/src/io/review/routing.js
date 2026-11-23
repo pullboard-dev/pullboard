@@ -10,6 +10,7 @@ export { seatFamily };
 import { ENGINE_VERSION } from '../../../../state/index.js';
 import { FAMILY_ALIAS_ENGINE } from '../../../../state/light.js';
 import { REVIEW_INDEPENDENCE_ENGINE } from '../../../../state/light.js';
+import { REVIEW_RELEASE_REASON_ENGINE } from '../../../../state/light.js';
 import { familyName } from '../../logic/review/policy.js';
 import { sameFamilyProblem } from '../../logic/review/policy.js';
 import { familyAliasesOf } from '../../logic/review/policy.js';
@@ -109,11 +110,13 @@ export function requireStrictBuilderFamily(board, id, agentId) {
   if (!canonicalFamily(board, declared)) throw new Refused('UNDECLARED_BUILDER_FAMILY', `#${id} is strict and ${agentId} declared no vendor family; rejoin with: pullboard join <lane> --family <vendor>, then resubmit`);
 }
 
-/** Preserve the native release cooldown and its historical floor through explicit board readers [V1,R1]. */
+/** Preserve the native release cooldown and its historical floor through explicit board readers [V1,R1]. Returns the time the cooldown ends, 'a new submission' when only a resubmit lifts it, or null. */
 export function reviewReleaseCooldown(board, itemId, agentId, { engineVersion, reviewReleasesSinceSubmit, cooldownMs }) {
   if ((board.executionEngineVersion ?? engineVersion) < 5) return null;
   const event = reviewReleasesSinceSubmit(board, itemId, agentId).find((release) => !release.legacy);
   if (!event) return null;
+  // A review dropped for family or size cannot become right by waiting: it stays out of this reviewer's offers until the item is resubmitted (#8922).
+  if ((board.executionEngineVersion ?? engineVersion) >= REVIEW_RELEASE_REASON_ENGINE && ['FAMILY', 'TOO_LARGE'].includes(event.code)) return 'a new submission';
   const until = Date.parse(event.event_at) + cooldownMs;
   return until > board.clock.now().getTime() ? new Date(until).toISOString() : null;
 }
@@ -129,4 +132,27 @@ export function builderFamilyOf(board, item) {
   if (typeof recorded === 'string' && recorded.trim() !== '') return recorded;
   if ((board.executionEngineVersion ?? Infinity) < FAMILY_DECLARE_ENGINE || !item.item_built_by) return recorded ?? null;
   return seatFamily(board, item.item_built_by) ?? recorded ?? null;
+}
+
+/**
+ * The review limits a seat declared on joining (`--review-limit not-same-family`), read from its join events.
+ * Why: a seat under standing instructions that forbid reviewing its own vendor's work must never be offered such a review (#2039).
+ */
+function declaredReviewLimits(board, id) {
+  const limits = new Set();
+  for (const row of board.db.prepare("SELECT event_detail FROM event WHERE event_by = ? AND event_kind = 'join' AND event_detail LIKE '%\"reviewLimits\"%' ORDER BY event_id").all(id)) {
+    for (const limit of JSON.parse(row.event_detail).reviewLimits ?? []) limits.add(limit);
+  }
+  return limits;
+}
+
+/**
+ * A seat that declared not-same-family is refused a review built by its own declared family, so next --verify never offers it.
+ * Why: such seats decline these reviews themselves, so offering them stalls the queue (#2039).
+ */
+export function declaredLimitProblem(board, found, agentId) {
+  if (!declaredReviewLimits(board, agentId).has('not-same-family')) return null;
+  const family = canonicalFamily(board, seatFamily(board, agentId)), builder = canonicalFamily(board, builderFamilyOf(board, found));
+  return family && builder && family === builder
+    ? sameFamilyProblem(board, `#${found.item_id} was built by your declared family ${family}, and this seat declared --review-limit not-same-family; ask a verifier from another family`) : null;
 }

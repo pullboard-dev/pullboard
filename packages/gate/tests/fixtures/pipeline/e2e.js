@@ -1,42 +1,30 @@
 /**
  * End to end, one trivial item from claim to merged on a scratch project [C7]: claim, a queued submit, the real gate
- * dispatcher and driver, the receipt, review, accept and the landing batch, each hop's state change asserted on the
+ * pulled gate job, the receipt, review, accept and the landing batch, each hop's state change asserted on the
  * real board and timed. Run alone with `node packages/gate/tests/fixtures/pipeline/e2e.js`, or through `node packages/gate/src/io/matrix.js`.
  */
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
-import {
-  basename,
-  join,
-} from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import {
-  ROOT,
   from,
-  gone,
   guardProcesses,
   hopCheck,
   waitUntil,
   within,
 } from './kit.js';
 import {
-  dispatchers,
   handoffProject,
   json,
-  mainTooling,
 } from './project.js';
 
-const { joinFixtureSeat } = await from('apps/cli/tests/fixtures/testkit.js');
+const { joinFixtureSeat } = await from('packages/gate/tests/fixtures/testkit.js');
 const { gateSpanFolder, readGateSpans } = await from('packages/jobs/index.js');
 
 /** The widest stretch of a gate no recorded phase may leave uncovered, on the local runner stand-in [C7]. */
 const PHASE_GAP_MS = 10_000;
 
-/**
- * How long a lease may go unrenewed while its gate runs: half the 2-minute lease (DJ12-DJ14). The drive renews every
- * 5 s; a wider gap is reported, and only one that puts the lease at risk fails the hop.
- */
-const RENEW_GAP_MS = 60_000;
 /** The board command latency target, per command, from Corey's 2 Nov speed rule. */
 const COMMAND_TARGET_MS = 200;
 
@@ -86,47 +74,10 @@ test('one item goes from claim to merged through every hop, each state change on
     return { ms: submitted.ms, measured: `returned queued:true; job ${queuedJob.state}` };
   }));
 
-  let running;
-  await t.test('dispatcher-launch', () => hopCheck('dispatcher-launch', async () => {
-    let most = 0;
-    const seen = new Map();
-    running = await waitUntil(() => {
-      const live = dispatchers(home);
-      most = Math.max(most, live.length);
-      for (const entry of live) seen.set(entry.pid, entry);
-      const job = box.state(id).job;
-      return job?.state === 'running' && box.driver(job.id)?.pid ? job : null;
-    }, 'the dispatcher starts the gate driver', 60_000, 150);
-    const ms = Date.now() - submittedAt;
-    for (const entry of dispatchers(home)) seen.set(entry.pid, entry);
-    const live = [...seen.values()];
-    assert.ok(live.length >= 1, 'a dispatcher process was seen launching the gate');
-    assert.ok(most <= 1, `one dispatcher runs the machine at a time; saw ${most} at once`);
-    const current = mainTooling(ROOT);
-    for (const { tools } of live) {
-      const snapshot = /^pullboard-handoff-tools-([0-9a-f]{40})$/u.exec(basename(tools))?.[1];
-      assert.ok(tools === ROOT || !current || snapshot === current, `the dispatcher runs the tool root's committed tooling (${current?.slice(0, 12)}), not ${basename(tools)}`);
-    }
-    return { ms, measured: `submit to driver running; ${live.length} dispatcher (at most ${most} at once), on ${basename(live[0].tools).replace(/^pullboard-handoff-tools-/u, 'tools ').slice(0, 18)}` };
-  }));
-
-  await t.test('worker-lease', () => hopCheck('worker-lease', async () => {
-    const leases = [];
-    let lastAt = Date.now(), widest = 0;
-    await waitUntil(() => {
-      const record = box.driver(running.id);
-      assert.ok(!gone(record.pid), 'the gate driver process is alive while its gate runs');
-      assert.ok(record.leaseUntil > Date.now(), 'the running driver holds a live lease');
-      if (leases.at(-1) !== record.leaseUntil) {
-        if (leases.length) widest = Math.max(widest, Date.now() - lastAt);
-        leases.push(record.leaseUntil);
-        lastAt = Date.now();
-      }
-      return leases.length >= 3;
-    }, 'two lease renewals', 30_000, 200);
-    assert.ok(widest <= RENEW_GAP_MS, `the driver renewed within ${RENEW_GAP_MS} ms; widest gap ${widest} ms`);
-    return { ms: widest, measured: `${leases.length - 1} renewals seen, widest gap ${widest} ms` };
-  }));
+  const running = await waitUntil(() => {
+    const job = box.state(id).job;
+    return job?.state === 'running' ? job : null;
+  }, 'the gate job starts', 60_000, 150);
 
   writeFileSync(box.release, 'release\n');
   await t.test('test-receipt', () => hopCheck('test-receipt', async () => {

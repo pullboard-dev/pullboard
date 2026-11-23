@@ -1,0 +1,3 @@
+{
+  "stats.timeline.gate-wait-reasons": {"proves":{"specs":["C7"],"claim":"A fixture gate-queued stretch with snapshots showing 3 jobs ahead, then 0 ahead with every runner in runnersSeen leased, then an empty runnersSeen, then a serveStartedAt change splits into QUEUE_DEPTH(3), NO_RUNNER_SLOT, RUNNER_DOWN and SERVE_RESTART with exact lengths."},"why":"Gate queue snapshots need to explain how long a submitted item waits for a runner.","kind":"cell unit","inputs":["packages/stats/src/logic/timeline.js"]}
+}

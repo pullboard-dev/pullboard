@@ -9,7 +9,7 @@ import { delimiter } from 'node:path';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runCommitCliSmoke } from '../../../index.js';
-import { temporaryDirectory } from '../../../../../apps/cli/tests/fixtures/board.js';
+import { temporaryDirectory } from '../../../../board/tests/fixtures/board.js';
 import { temporaryRepository } from '../../../../store/tests/fixtures/submit.js';
 
 /** Commit a trivial CLI entry so the smoke tries to extract the tree. */
@@ -21,7 +21,7 @@ function commitCli(repo) {
   return spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repo, env, encoding: 'utf8' }).stdout.trim();
 }
 
-test('clause 1: a failed archive read names the failing tool and its error [C7]', t => {
+test('landing.error.a-failed-archive-read-names-the: clause 1: a failed archive read names the failing tool and its error [C7]', t => {
   const repo = temporaryRepository(t, 'pullboard-smoke-error-');
   const commit = commitCli(repo);
   const stubs = temporaryDirectory('pullboard-smoke-tar-');

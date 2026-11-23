@@ -2,10 +2,11 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { cellsInventoryJob } from '../../../../../packages/drive/index.js';
-import { readAcceptedCells } from '../../../../../packages/gate/index.js';
-import { recordAcceptedCellsFailure } from '../../../../../packages/gate/index.js';
-import { toolingIsPinned } from '../../../../../packages/gate/index.js';
-import { warmAcceptedCells } from '../../../../../packages/gate/index.js';
+import { environmentAdapter } from '../../../../../packages/env/index.js';
+import { readAcceptedCells } from '../../../../../packages/gate/heavy.js';
+import { recordAcceptedCellsFailure } from '../../../../../packages/gate/heavy.js';
+import { toolingIsPinned } from '../../../../../packages/gate/heavy.js';
+import { warmAcceptedCells } from '../../../../../packages/gate/heavy.js';
 import { withMainCheckout } from '../../../../../packages/landing/index.js';
 import { withFileLock } from '../../../../../packages/outbox/index.js';
 
@@ -23,7 +24,7 @@ import { withFileLock } from '../../../../../packages/outbox/index.js';
 function runPinnedProducer(checkout, root, token, commit) {
   return new Promise(done => {
     const child = spawn(process.execPath, [join(checkout, 'apps/cli/src/io/landing/audit.js'), root, token, '--cells-only', commit],
-      { cwd: checkout, env: { ...process.env, PULLBOARD_CELLS_PINNED: commit }, stdio: ['ignore', 'ignore', 'pipe'] });
+      { cwd: checkout, env: { ...environmentAdapter().all(), PULLBOARD_CELLS_PINNED: commit }, stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-8192); });
@@ -44,7 +45,7 @@ function runPinnedProducer(checkout, root, token, commit) {
  */
 export async function produceAcceptedCells(root, token, commit) {
   if (toolingIsPinned(root, commit)) return warmAcceptedCells(root, commit, { withCheckout: withMainCheckout, withLock: withFileLock });
-  if (process.env.PULLBOARD_CELLS_PINNED === commit) throw new Error('the pinned checkout did not carry the pinned tooling');
+  if (environmentAdapter().get('PULLBOARD_CELLS_PINNED') === commit) throw new Error('the pinned checkout did not carry the pinned tooling');
   const ran = await withMainCheckout(root, commit, checkout => runPinnedProducer(checkout, root, token, commit));
   if (ran?.unavailable || ran?.status !== 0) throw new Error(ran?.unavailable ?? `accepted cells producer failed in the pinned checkout: ${String(ran?.stderr ?? '').split('\n').filter(line => /Error/u.test(line)).slice(0, 2).join(' ').slice(0, 600)}`);
   return ran;
@@ -76,16 +77,18 @@ function inventoryPending(commit, message) {
  * file; a killed producer stalled every gate on that tree (CELLS_INVENTORY_PENDING, 6 Nov). The job row now holds
  * who produces and what was produced, so any driver resumes it. The drive cell never imports the gate cell, so
  * the producer is passed in as `produce` from here.
+ * `runs` is the board's runs holder (boardRunsHolder) while runs_store is on: the inventory job's rows then live in the
+ * runs file and are read from it; null (the default, flag off) keeps them on the board [P7,#9112].
  *
  * @param {import('node:sqlite').DatabaseSync} db - The board's SQLite handle.
  * @param {string} root - Absolute repository root.
  * @param {string} commit - The pinned main commit whose inventory the gate needs.
- * @param {{ owner?: string, read?: (root: string, commit: string) => any, produce?: (root: string, commit: string) => Promise<unknown>,
+ * @param {{ runs?: { db: import('node:sqlite').DatabaseSync } | null, owner?: string, read?: (root: string, commit: string) => any, produce?: (root: string, commit: string) => Promise<unknown>,
  *   beat?: (line: string) => void, waitMs?: number, now?: () => number, sleep?: (ms: number) => Promise<unknown>, pollMs?: number, renewMs?: number }} [options]
  * @returns {Promise<{ available: true, waited: number, job?: string, state?: string }>}
  */
 export async function acceptedCellsFromJob(db, root, commit, { owner = `gate:${process.pid}:${randomUUID()}`, read = readAcceptedCells,
-  produce = (repo, pinned) => produceAcceptedCells(repo, randomUUID(), pinned), beat = () => {}, waitMs = INVENTORY_WAIT_MS, sleep, ...options } = {}) {
+  produce = (repo, pinned) => produceAcceptedCells(repo, randomUUID(), pinned), beat = () => {}, waitMs = INVENTORY_WAIT_MS, sleep, runs = null, ...options } = {}) {
   const ready = read(root, commit);
   if (ready.available) return { ...ready, waited: 0 };
   /** Produce the artifact unless another driver already published it, and return the job's small JSON result. */
@@ -101,7 +104,7 @@ export async function acceptedCellsFromJob(db, root, commit, { owner = `gate:${p
   /** Each wait on another driver's lease beats, so the job log shows the gate is alive. */
   const pause = sleep ?? (ms => new Promise(done => setTimeout(done, ms)));
   const waitBeat = async ms => { beat(`accepted cells inventory for ${commit.slice(0, 12)} is being produced by another driver's cells-inventory job; waiting on its lease`); return pause(ms); };
-  const job = await cellsInventoryJob(db, { ...options, repo: root, commit, owner, produce: make, waitMs, sleep: waitBeat });
+  const job = await cellsInventoryJob(db, { ...options, runs, repo: root, commit, owner, produce: make, waitMs, sleep: waitBeat });
   if (job.state === 'pending') throw inventoryPending(commit, `is still being produced by ${job.holder ?? 'another driver'} after ${Math.round(waitMs / 1000)} s (job ${job.job}); requeue after its cells-inventory job finishes`);
   const found = read(root, commit);
   if (found.available) return { ...found, waited: 1, job: job.job, state: job.state };

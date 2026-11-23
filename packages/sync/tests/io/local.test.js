@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
-import { runFixtureChild } from "../../../../apps/cli/tests/fixtures/child.js";
+import { runFixtureChild } from "../../../git/tests/fixtures/child.js";
 import { fetchLocal } from "../../index.js";
 
 /** Run one isolated real-socket fault without installing a global handler in the product or parent. */
@@ -19,7 +19,7 @@ function socketChild(mode, home) {
     import { channel } from 'node:diagnostics_channel';
     import { Socket } from 'node:net';
     import { fetchLocal } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, '../../index.js')).href)};
-    import { fetchFresh } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, '../../../../apps/cli/tests/fixtures/http.js')).href)};
+    import { fetchFresh } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, '../fixtures/http.js')).href)};
     import { rememberView, runningView } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, '../../../../apps/view/index.js')).href)};
     const mode = ${JSON.stringify(mode)};
     const server = createServer((_request, response) => response.end('ok'));
@@ -80,7 +80,7 @@ function socketChild(mode, home) {
   });
 }
 
-test('a socket closed before the first write fails the request, not the process [C7,N26]', t => {
+test('sync.local.closed-socket-fails-request: a socket closed before the first write fails the request, not the process [C7,N26]', t => {
   const home = mkdtempSync(join(tmpdir(), 'pullboard-local-fetch-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   // The control deliberately injects the known failure class. It does not claim to explain
@@ -100,7 +100,7 @@ test('a socket closed before the first write fails the request, not the process 
   }
 });
 
-test('local HTTP keeps response streams, request bodies, redirects and abort reasons [C7,N26]', async t => {
+test('sync.local.keeps-streams-and-redirects: local HTTP keeps response streams, request bodies, redirects and abort reasons [C7,N26]', async t => {
   const observed = [];
   const server = createServer(async (request, response) => {
     if (request.url === '/hang') return;

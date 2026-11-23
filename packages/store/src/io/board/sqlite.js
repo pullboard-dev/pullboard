@@ -1,17 +1,21 @@
 /** Physical SQLite opening accepts explicit runtime ports before migration or proof warming [C7]. */
 import { randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync } from 'node:fs';
-import { mkdirSync } from 'node:fs';
+import { fileSystemAdapter } from '../../../../fs/index.js';
 import { dirname } from 'node:path';
 import { join } from 'node:path';
 import { Refused } from "../../../../kernel/index.js";
 import { JOB_SCHEMA_SQL } from "./jobs.js";
+import { PROGRAM_SCHEMA_SQL } from "../../../../jobs/index.js";
 import { RUN_SCHEMA_SQL } from "./jobs.js";
 import { LEDGER_SCHEMA_SQL } from "./ledger.js";
+import { GATE_HOP_SCHEMA_SQL } from "./hop.js";
+import { FIELD_SCHEMA_SQL } from "./item/fields.js";
+import { RELATED_SCHEMA_SQL } from "./item/related.js";
 import { BOARD_WAL_LIMIT_BYTES } from "./checkpoint.js";
 import { jobBlobsPending } from "./blobs.js";
 import { migrateJobBlobs } from "./blobs.js";
+import { ADDITIVE_COLUMNS_SQL } from "./indexes.js";
 import { compactBoard } from "./blobs.js";
 import { sharedColumnsAhead } from "./schema.js";
 import { runsPort } from "./runs.js";
@@ -24,6 +28,8 @@ import {
   EVENT_LOG_VERSION,
   BOARD_BUSY_TIMEOUT_MS,
 } from "./schema/source.js";
+
+const fs = fileSystemAdapter();
 
 /** Require connection-local dependencies before creating or touching any SQLite file; never infer a global root. */
 export function requireRuntimePorts(ports) {
@@ -128,6 +134,8 @@ export function openRunsStore(file, { boardId }) {
     if (file !== ':memory:') db.exec('PRAGMA journal_mode = WAL');
     db.exec('CREATE TABLE IF NOT EXISTS runs_meta (meta_key TEXT PRIMARY KEY, meta_value TEXT NOT NULL)');
     db.exec(JOB_SCHEMA_SQL);
+    // Offered program text, stored once by its sha256; an offer holds only the hash (S14).
+    db.exec(PROGRAM_SCHEMA_SQL);
     // The inbox mark lives only in the runs file: set once the board has applied the job's receipt (S5).
     if (!db.prepare('PRAGMA table_info(job)').all().some(column => column.name === 'job_applied')) db.exec('ALTER TABLE job ADD COLUMN job_applied INTEGER');
     db.exec('BEGIN IMMEDIATE');
@@ -157,11 +165,41 @@ export function openRunsStore(file, { boardId }) {
  * @returns {ReturnType<typeof runsPort> | null}
  */
 export function boardRunsPort(board, boardFile) {
+  const holder = boardRunsHolder(board, boardFile);
+  return holder ? runsPort(holder) : null;
+}
+
+/**
+ * The holder of the board's runs handle, or null while the flag is off: `holder.db` opens the runs file on first use and is
+ * the same handle after. Why: a machine-local driver keeps the board db for item reads and sends its job rows to this handle [P7,#9080].
+ *
+ * @param {{ db: import('node:sqlite').DatabaseSync }} board - An open board.
+ * @param {string} boardFile - The board's file path.
+ * @returns {{ readonly db: import('node:sqlite').DatabaseSync } | null}
+ */
+export function boardRunsHolder(board, boardFile) {
   if (!runsStoreOn(board.db)) return null;
   const boardId = board.db.prepare("SELECT meta_value FROM board_meta WHERE meta_key = 'board_id'").get()?.meta_value;
   let runs = null;
   const open = () => (runs ??= openRunsStore(runsFilePath(boardFile), { boardId }));
-  return runsPort({ get db() { return open(); } });
+  return { get db() { return open(); } };
+}
+
+/**
+ * The holder of a read-only view of the board's runs file, or null while the flag is off: `holder.db` opens the file on first
+ * use and is null when no runs file exists yet. Why: show, trace, stats and the pulled-runner view read runner state without
+ * ever creating or writing the runs file, so a reader never takes its write lock or a board write's place [B2,#9013].
+ *
+ * @param {{ db: import('node:sqlite').DatabaseSync }} board - An open board.
+ * @param {string} boardFile - The board's file path.
+ * @returns {{ readonly db: import('node:sqlite').DatabaseSync | null } | null}
+ */
+export function boardRunsReader(board, boardFile) {
+  if (!runsStoreOn(board.db)) return null;
+  const file = runsFilePath(boardFile);
+  let runs;
+  const open = () => (runs === undefined ? (runs = fs.exists(file) ? new DatabaseSync(file, { readOnly: true }) : null) : runs);
+  return { get db() { return open(); } };
 }
 
 /**
@@ -172,7 +210,7 @@ export function boardRunsPort(board, boardFile) {
  * @param {{ query: { openBoardReadOnly: Function } }} runtimePorts
  */
 function refuseBoardBeyondOneRelease(file, runtimePorts) {
-  if (file === ':memory:' || !existsSync(file)) return;
+  if (file === ':memory:' || !fs.exists(file)) return;
   let version = 0;
   let current;
   try {
@@ -214,7 +252,7 @@ export function openBoardStore(file, clock, { isMain, onDiagnostic, writeContext
   if (file !== ':memory:' && isMain === false) {
     let boardVersion = 0;
     let logVersion = 0;
-    if (existsSync(file)) {
+    if (fs.exists(file)) {
       const startedAt = Date.now();
       let current;
       try {
@@ -237,7 +275,7 @@ export function openBoardStore(file, clock, { isMain, onDiagnostic, writeContext
       }
     }
   }
-  if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
+  if (file !== ':memory:') fs.mkdir(dirname(file), { recursive: true });
   const startedAt = Date.now();
   let db;
   try {
@@ -274,7 +312,9 @@ export function openBoardStore(file, clock, { isMain, onDiagnostic, writeContext
     } else {
       // Read compatibility before any local effect; persistent schema belongs to trunk alone.
       readEventLogVersion(db);
-      const expected = expectedBoardSchema(SCHEMA + JOB_SCHEMA_SQL + RUN_SCHEMA_SQL + LEDGER_SCHEMA_SQL, migrate, storeTriggers);
+      // The opt-in item-field tables count as known too, so a board with typed fields is not newer than this code [C7,#9351].
+      // The opt-in hop table counts as known: a board whose gate took a fenced hop is not newer than this code [C7,#8327].
+      const expected = expectedBoardSchema(`${SCHEMA}${JOB_SCHEMA_SQL}${RUN_SCHEMA_SQL}${LEDGER_SCHEMA_SQL};${GATE_HOP_SCHEMA_SQL};${FIELD_SCHEMA_SQL};${RELATED_SCHEMA_SQL};${ADDITIVE_COLUMNS_SQL}`, migrate, storeTriggers);
       // Code behind trunk refuses before any write: carrying on replayed newer caches under the lock for minutes (#5899).
       const ahead = sharedColumnsAhead(db, expected);
       if (ahead.length) {

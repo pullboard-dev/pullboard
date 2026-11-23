@@ -2,11 +2,11 @@
   "version": 2,
   "metrics": {
     "boundaries": {
-      "count": 7272,
+      "count": 7248,
       "shards": [
         {
           "file": "packages/codemap/data/baselines/lints/boundaries-001.json",
-          "sha256": "76098067ea87af4d8253a77d6c12a15c54eed42604833861d0d3e0ff8e243a42"
+          "sha256": "d3b4ff1276f959a647065286b9f6eab119ee90b561fb91c06cb92b90476d0a1e"
         },
         {
           "file": "packages/codemap/data/baselines/lints/boundaries-002.json",
@@ -46,23 +46,23 @@
         },
         {
           "file": "packages/codemap/data/baselines/lints/boundaries-011.json",
-          "sha256": "6d77abc9006740414c4ede3d8f25d1b0f95750beed91c2951510a45e3576bef4"
+          "sha256": "702473ab45f18f49fa628404326658af5e8b19826235b916983d15693f463c4e"
         },
         {
           "file": "packages/codemap/data/baselines/lints/boundaries-012.json",
-          "sha256": "6a580da348f5eff7084d4c9aeb8083e2ca57d3715c899cdb87dbf98b82c7dc79"
+          "sha256": "c85ce7f5fdc7664c4cfcd6a02486f90d2ab274317e1a7e710ae3c15b02c4f256"
         },
         {
           "file": "packages/codemap/data/baselines/lints/boundaries-013.json",
-          "sha256": "313b6986f75140f20e30f17c244dfcfb2852856d0ed01c3095f64c741be8787e"
+          "sha256": "5374a03be3023366ff3319fa78fe2f74c2ce909765db31fc8404637eadd8cb0d"
         },
         {
           "file": "packages/codemap/data/baselines/lints/boundaries-014.json",
-          "sha256": "ac61e2a7da6ce78f0aecba68cbff904c746ffb6ebfb7b094e3fabc4c4c783b8c"
+          "sha256": "b5bfa2bff92c4d2a43dcf0bbb7ad663cc2a9d7e3720b6c176c26243aac7fe886"
         },
         {
           "file": "packages/codemap/data/baselines/lints/boundaries-015.json",
-          "sha256": "04ab88e9f5d4a1fdd2a9219cc3be2100234544f9be47f9c010b276e4362b2cb3"
+          "sha256": "e58b598f22b2c55a7444990f9c7a2b7c36898a49d28b8fa66b6289a21b6d6d57"
         },
         {
           "file": "packages/codemap/data/baselines/lints/boundaries-016.json",
@@ -70,15 +70,15 @@
         },
         {
           "file": "packages/codemap/data/baselines/lints/boundaries-017.json",
-          "sha256": "eff3d1cafff27eaa9775c7cc11d152de6355c35470365f628d1f3d190468eb73"
+          "sha256": "c4e053d7c03bdad12f491eb22db66743e178e6153ee7940f0148e61c66adbecc"
         },
         {
           "file": "packages/codemap/data/baselines/lints/boundaries-018.json",
-          "sha256": "cbc3e189b34e235f74aa0e90bbf1e3f84198521b66e419691f66cf653fe367b8"
+          "sha256": "23f23cd0b3588bd53cbcc3f0ece6f498dc0502128b61abe46791f92785d211ed"
         },
         {
           "file": "packages/codemap/data/baselines/lints/boundaries-019.json",
-          "sha256": "be217cbe597de948eb2b74b8738a086089b211ce09483d72d0dba2a61b2cfd99"
+          "sha256": "85235d1f9ff696b004b3c9dcffa34b88068bc0a25e7beb1658f7fbd917e704b2"
         }
       ]
     },
@@ -113,28 +113,28 @@
       ]
     },
     "fileSize": {
-      "count": 65234,
+      "count": 64258,
       "shards": [
         {
           "file": "packages/codemap/data/baselines/lints/fileSize-001.json",
-          "sha256": "409fefdb62f5b9417555e64525dc8fda80088b73490254e4dc347612ef320ebb"
+          "sha256": "acacb016581601c7abc4272034df829ff3d471077445a9482d29ed87b84d4788"
         }
       ]
     },
     "strays": {
-      "count": 906,
+      "count": 903,
       "shards": [
         {
           "file": "packages/codemap/data/baselines/lints/strays-001.json",
-          "sha256": "f1fee1190988b34297aee517ca46afb0028e4387f601f832eb70692def13e233"
+          "sha256": "634d139d548909a5977b3bb3885f8a62a3206ed0375c6990acb9980a6ba2e2e9"
         },
         {
           "file": "packages/codemap/data/baselines/lints/strays-002.json",
-          "sha256": "808804525f98adf3c23bf50ac7b22834f56c25f88604f659c006406c94a1d1df"
+          "sha256": "0ee510e62da1acd6cd27b495ad264c97b680e0cebcc4dc0057d6a9149c36118c"
         },
         {
           "file": "packages/codemap/data/baselines/lints/strays-003.json",
-          "sha256": "97f0e59a7222fbfcfe68f60d1c212613e17c2fd087ec66edb0208d165e3bb225"
+          "sha256": "03b31b02c8a5b506b42cebda6ef4a8732c4f3a95de0d44931865a69f0c1984e3"
         }
       ]
     },

@@ -1,6 +1,6 @@
 /** Row evidence and stage precedence (S15, S16). */
 import assert from 'node:assert/strict';
-import { runFixtureChild } from '../../../../apps/cli/tests/fixtures/child.js';
+import { runFixtureChild } from '../../../git/tests/fixtures/child.js';
 import { mkdirSync } from 'node:fs';
 import { mkdtempSync } from 'node:fs';
 import { rmSync } from 'node:fs';
@@ -28,7 +28,7 @@ function trackedFile(root, path, text) {
   assert.equal(staged.status, 0, staged.failure);
 }
 
-test('evidence uses exact citations in tracked visible tests and stage precedence follows sign-offs [S15, S16]', () => {
+test('verify.evidence.citations: evidence uses exact citations in tracked visible tests and stage precedence follows sign-offs [S15, S16]', () => {
   const sandbox = mkdtempSync(join(tmpdir(), 'pullboard-evidence-'));
   const priorHome = process.env.PULLBOARD_HOME;
   process.env.PULLBOARD_HOME = join(sandbox, 'private-home');

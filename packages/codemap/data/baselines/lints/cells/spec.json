@@ -1,7 +1,7 @@
 {
   "version": 1,
   "cell": "spec",
-  "baseSha256": "06922d09dccf5580c8f6aaf5176313702ab95a82a7ddc6db5ee2f3a449ed788a",
+  "baseSha256": "0dd7a8819d9a165880ffd924605a5f9a8b8b981ae7062d95ecbe9eb1a1a7e777",
   "metrics": {
     "boundaries": {
       "remove": [],
@@ -10,5 +10,5 @@
       }
     }
   },
-  "sha256": "95630a3a4e42f47d92fc9d98989c9880803cfc500560221c8c2814073092226b"
+  "sha256": "fc43568ab8b3688942aa9be7daf34871090bb38b20e04fa63630224cd5d732f8"
 }

@@ -6,13 +6,13 @@ import { fileURLToPath } from 'node:url';
 import { cellInventory } from '../../../../codemap/index.js';
 import { mappedPath } from '../../../../codemap/index.js';
 import { readPathMap } from '../../../../codemap/index.js';
-import { commonJsIn } from '../../../index.js';
-import { importsIn } from '../../../index.js';
+import { commonJsIn } from '../../../heavy.js';
+import { importsIn } from '../../../heavy.js';
 import { readPlan } from '../../../../codemap/index.js';
 
 const ROOT = fileURLToPath(new URL('../../../../../', import.meta.url));
 
-test('the actual store, sandbox and items graphs have no native quarantine imports [C7,CD64]', () => {
+test('gate.io-edges-lower.the-actual-store-sandbox-and-items: the actual store, sandbox and items graphs have no native quarantine imports [C7,CD64]', () => {
   const plan = readPlan(ROOT), map = readPathMap(ROOT);
   const provider = plan.cells.flatMap(cell => cell.paths).find(([from]) => from === 'src/quarantine.js');
   assert.ok(provider, 'quarantine retains its actual higher provider placement');

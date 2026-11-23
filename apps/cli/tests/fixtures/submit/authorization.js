@@ -38,6 +38,7 @@ export function fixture(t, { sandbox = 'owned' } = {}) {
   git(controller, 'config', 'pullboard.trunk', 'refs/heads/main');
   put('package.json', '{"type":"module"}\n');
   put('packages/items/index.js', 'export function requireSubmitComposition() {}\n');
+  put('packages/gate/heavy.js', "export * from './index.js';\n");
   put('packages/gate/index.js', `export function importsIn() {} export function commonJsIn() {} export function withImportParseCache() {}
 export function foreignNodeOptions() { return false; }
 export async function submitGatePlan(root, config, options) { ${mark('selection')} return { proofFiles: ['test/a.test.js'], check: options.check }; }
@@ -45,7 +46,7 @@ export async function submitGateAdmission() { return { browser: false, gui: fals
 `);
   put('packages/landing/index.js', 'export function withMainCheckout() {}\n');
   put('bin/cells-submit-checks.js', 'export async function requireSubmitCells(root, main, source) { return { acceptedMain: main, source, cells: [], existingCuts: [] }; }\n');
-  put('packages/codemap/src/io/cells/scripts/cache.js', 'export function transferredCellsInventories() { return null; }\n');
+  put('apps/cli/src/io/cells/cache.js', 'export function transferredCellsInventories() { return null; }\n');
   put('packages/doctrine/index.js', `export async function holdDoctrineAsync(root, options) { ${mark('doctrine')} return [{ rule: 'fixture', commit: options.commit }]; }\n`);
   const outcome = sandbox === 'foreign'
     ? "throw Object.assign(new Error('[OUTSIDE_LANE] outside the web lane: docs/x.md'), { name: 'Refused', code: 'OUTSIDE_LANE', paths: ['docs/x.md'], policy: 'p' });"

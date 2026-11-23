@@ -15,6 +15,7 @@ import { quarantineRunVerdict } from './quarantine.js';
 import { sourcePreparationFields } from '../../light.js';
 import { gateRunnerAdmission } from '../../../config/index.js';
 import { loadMachineSettings } from '../../../config/index.js';
+import { receiptCounts } from './junit-receipt.js';
 import { gitChildEnv } from '../../../git/index.js';
 import { invalidateGitFacts } from '../../../git/index.js';
 import { commandFact } from '../../../git/index.js';
@@ -57,15 +58,6 @@ import {
   createHash,
   randomUUID,
 } from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from 'node:fs';
 import {
   dirname,
   isAbsolute,
@@ -115,8 +107,8 @@ import {
   mainPolicy,
 } from '../../../sandbox/index.js';
 import {
-  proofCounts,
   observedFailureSignatures,
+  proofCounts,
 } from '../../../verify/index.js';
 import {
   logLines,
@@ -158,6 +150,8 @@ import {
   sandboxBlockedOperation,
 } from '../../../sandbox/index.js';
 import { storeName } from './store-names.js';
+import { fileSystemAdapter } from '../../../fs/index.js';
+const fs = fileSystemAdapter();
 const STAMP = 'pullboard-gate-green';
 const LOG = 'pullboard-gate.log';
 const LANDING_RUN_ENV = 'PULLBOARD_LANDING_RUN';
@@ -190,7 +184,7 @@ export function committedTree(root) {
  */
 export function stampGreen(root, tree) {
   if (committedTree(root) !== tree) return false;
-  writeFileSync(gitPath(root, STAMP), `${tree}\n`);
+  fs.writeFile(gitPath(root, STAMP), `${tree}\n`);
   return true;
 }
 
@@ -203,7 +197,7 @@ export function stampGreen(root, tree) {
 export function isStampedGreen(root) {
   const tree = committedTree(root);
   const file = gitPath(root, STAMP);
-  return tree !== null && existsSync(file) && readFileSync(file, 'utf8').trim() === tree;
+  return tree !== null && fs.exists(file) && fs.readFile(file, 'utf8').trim() === tree;
 }
 
 
@@ -232,7 +226,7 @@ function* profiledExecution(root, command, { waitMs = 0, artifactDirectory, arti
   // A pinned runner source is the exact commit the runner received, never this checkout's HEAD [C7,#3323].
   const timingSourceBefore = stages ? pinnedSource ?? timingSourceForReceipt(root) : null;
   const directory = artifactDirectory ?? dirname(gitPath(root, LOG));
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  fs.mkdir(directory, { recursive: true, mode: 0o700 });
   const id = randomUUID();
   const profilePath = profileFile ?? join(directory, `${artifactPrefix}-${id}.profile.json`);
   const logPath = persistLog ? join(directory, `${artifactPrefix}-${id}.log`) : null;
@@ -279,7 +273,7 @@ function* profiledExecution(root, command, { waitMs = 0, artifactDirectory, arti
   const testOutcomes = committedTestOutcomes(root, proofSource?.head ?? pinnedSource?.head ?? headCommit(root),
     readTestOutcomes(safeLog(run.output ?? ''), id) ?? singleFileTapOutcomes(command, safeLog(run.output ?? '')), tryGit);
   const profiledRun = { ...run, sandboxBlocked, ...(testOutcomes ? { testOutcomes } : {}) };
-  if (logPath) writeFileSync(logPath, safeLog(run.output), { mode: 0o600 });
+  if (logPath) fs.writeFile(logPath, safeLog(run.output), { mode: 0o600 });
   const profile = writeTimingProfile(profilePath, {
     ...runTiming(profiledRun, command, root), ...(testOutcomes ? { testOutcomes } : {}), ...cacheProfile(run.output),
     waitMs: Math.max(0, Math.round(waitMs)), wallMs: Math.max(0, Date.now() - started), receipt: settleReceipt(gateLease),
@@ -363,7 +357,7 @@ function leaveProofReceipt(root, command, run, before, context, lease, observedC
       proof: { item: context.item, frozenDigest: context.frozenDigest ?? null, seat: context.seat,
         environment, testRuntimes, runner: remote ?? (lease?.runner ? null
           : run.profile?.receipt?.runner?.id ?? lease?.receipt?.runner?.id ?? lease?.localDescriptor?.id ?? null), exitCode: run.exitCode,
-        counts: run.proofCounts ?? proofCounts(run.outputPath ? logLines(run.outputPath) : run.output ?? ''),
+        counts: receiptCounts(run.executionRoot ?? root, run.proofCounts ?? proofCounts(run.outputPath ? logLines(run.outputPath) : run.output ?? '')),
         durationMs: Math.max(0, Math.round(run.remoteWallMs ?? run.profile?.wallMs ?? run.seconds * 1000)), sourceClean,
         ...(context.submitPhase ? { submitPhase: context.submitPhase } : {}),
         ...(context.submitAdmission ? { submitAdmission: context.submitAdmission } : {}),
@@ -371,8 +365,8 @@ function leaveProofReceipt(root, command, run, before, context, lease, observedC
         ...(context.diagnosticAdmission ? { diagnosticAdmission: context.diagnosticAdmission } : {}),
         ...(Array.isArray(run.shards) ? { shards: run.shards } : {}) } });
     if (!receipt) return null;
-    mkdirSync(store, { recursive: true, mode: 0o700 });
-    writeFileSync(join(store, storeName(receipt.id)), receiptBody(receipt), { flag: 'wx', mode: 0o600 });
+    fs.mkdir(store, { recursive: true, mode: 0o700 });
+    fs.writeFile(join(store, storeName(receipt.id)), receiptBody(receipt), { flag: 'wx', mode: 0o600 });
     retainTestValueTimings(store, receipt.id, testValueProfile(root, run));
     if (lease) {
       lease.proofReceiptIds ??= [];
@@ -383,7 +377,7 @@ function leaveProofReceipt(root, command, run, before, context, lease, observedC
 }
 
 /** Execute a private immutable check before the gate writes its provenance. */
-export function runFrozenProof(root, item, { gateLease, waitMs = 0, diagnostic = false } = {}, { checkAtCommit }) {
+export async function runFrozenProof(root, item, { gateLease, waitMs = 0, diagnostic = false } = {}, { checkAtCommit, appendFact }) {
   if (diagnostic && (gateLease?.proof?.kind !== 'submit' || !gateLease.proof.diagnosticAdmission || item.item_id !== gateLease.proof.item)) throw new Refused('PROOF_RUN_UNBOUND', 'a diagnostic needs its actual admitted Submit item');
   const context = diagnostic
     ? { item: item.item_id, frozenDigest: null, seat: gateLease.proof.seat, kind: 'check', commit: item.item_commit, submitPhase: 'diagnostic', diagnosticAdmission: gateLease.proof.diagnosticAdmission }
@@ -392,7 +386,8 @@ export function runFrozenProof(root, item, { gateLease, waitMs = 0, diagnostic =
   const before = proofSourceAt(root, item.item_commit, committedTree);
   const outcomeId = randomUUID();
   if (gateLease) gateLease.testOutcomeRunId = outcomeId;
-  let result = checkAtCommit(root, item, { gateLease, waitMs });
+  // A check on a runner lease returns its pulled run as a promise (#8504).
+  let result = await checkAtCommit(root, item, { gateLease, waitMs });
   const testOutcomes = result.executed && result.executionSourceUnchanged !== false
     ? committedTestOutcomes(root, item.item_commit, readTestOutcomes(result.outputPath ? logLines(result.outputPath) : result.output ?? '', outcomeId)
       ?? singleFileTapOutcomes(result.executionCommand ?? frozenCheck(item), result.outputPath ? [...logLines(result.outputPath)].join('\n') : result.output ?? ''), tryGit) : null;
@@ -406,7 +401,19 @@ export function runFrozenProof(root, item, { gateLease, waitMs = 0, diagnostic =
     sourceClean: cleanProofSource(root, before, result, gateLease, true), privateCommand: result.executionCommand ?? frozenCheck(item), outcomeId,
     source: { head: before.head, tree: before.tree } });
   const id = result.executed ? leaveProofReceipt(root, result.executionCommand ?? frozenCheck(item), result, before, context, gateLease) : null;
+  if (!diagnostic && appendFact) await recordFollowedRenames(item, result.renames, appendFact);
   return { ...result, ...(id ? { proofReceiptId: id } : {}) };
+}
+
+/**
+ * Record each test-file rename a frozen check followed as one fact on its item, never refreezing the criterion.
+ * Why: the item shows which path ran in place of the frozen one while its digest stays what the author froze [C7,#2969].
+ * A fact that cannot be written never changes the verdict.
+ */
+async function recordFollowedRenames(item, renames, appendFact) {
+  for (const { from, to } of renames ?? []) {
+    try { await appendFact(item.item_id, { kind: 'note', text: `The frozen check followed a rename: ${from} is now ${to}.` }); } catch { /* the check result stands without the note */ }
+  }
 }
 
 /** Execute the shared profiled plan synchronously, preserving every existing receipt field. */
@@ -418,11 +425,9 @@ export function runProfiledShell(root, command, options) {
     // The blocked loop cannot fire the lease's heartbeat timer; a helper keeps it until the run's own timeout (#3130).
     const stopHeartbeat = keepHeartbeatWhileBlocked(gateLease, { timeoutMs: plan.localOptions?.timeoutMs });
     let run;
-    try {
-      run = gateLease?.runner
-        ? gateLease.executionServices.runners.runOnRunner(root, plan.remoteCommand, plan.remoteOptions)
-        : runShell(root, command, plan.localOptions);
-    } finally { stopHeartbeat(); }
+    // A runner run is a pulled job the caller awaits (#8503): the synchronous bridge is gone from this path.
+    if (gateLease?.runner) throw new Refused('RUNNER_RUN_SYNC', 'a run on a runner is awaited; call runProfiledShellAsync');
+    try { run = runShell(root, command, plan.localOptions); } finally { stopHeartbeat(); }
     return execution.next(run).value;
   } finally { execution.return(); }
 }
@@ -464,7 +469,7 @@ function runTiming(run, command, root) {
   const profile = { ...timingFromOutput(run.output, timingRunner(command)), ...(shards ? { landingShards: shards } : {}) };
   if (!run.executionRunner) {
     // Node names a crashed file by the absolute path it ran; a local profile names files from the repository root.
-    const bases = [root, (() => { try { return realpathSync(root); } catch { return root; } })()];
+    const bases = [root, (() => { try { return fs.realpath(root); } catch { return root; } })()];
     const repoPath = path => {
       if (typeof path !== 'string' || !isAbsolute(path)) return path;
       const inside = bases.map(base => relative(base, path)).find(suffix => suffix && suffix !== '..' && !suffix.startsWith(`..${sep}`) && !isAbsolute(suffix));
@@ -584,7 +589,7 @@ export async function runGate(root, config, { trustStamp = true, onWait, landing
       ? await fullGateRunWith(root, config, trustStamp, options, plan => landingShardExecution(root, shard, slotOptions, { say: shard.say, settings: loadMachineSettings })(plan))
       // A landing awaits its run: a synchronous runner call blocked the lander's event loop, its landing lease heartbeat
       // stopped, and a 1-file rerun of 333 s lost the lease and ended in LAND_LEASE_LOST (9 Nov) [C7].
-      : landing ? await fullGateRunAsync(root, config, trustStamp, options) : fullGateRun(root, config, trustStamp, options);
+      : await fullGateRunAsync(root, config, trustStamp, options);
     if (!run.isGreen && !run.timedOut && onFailure) await onFailure(run, { root, command: config.gate, lease });
     await recordRun(onFailure, run);
     return run;
@@ -592,11 +597,27 @@ export async function runGate(root, config, { trustStamp = true, onWait, landing
 }
 
 /**
+ * The focused command of a main comparison. A case list adds an exact, anchored `--test-name-pattern`, so only those
+ * cases run; the pattern is part of the command, so the receipt, the signature and the runner's stored result of a
+ * filtered run are never those of a whole-file run [C7,#3066].
+ *
+ * @param {string} affectedTests - The accepted focused test command.
+ * @param {string} path - The repository-relative test file.
+ * @param {string[]} [cases] - Case names to run; omitted runs the whole file.
+ * @returns {string}
+ */
+export function mainComparisonCommand(affectedTests, path, cases) {
+  const quote = text => "'" + text.replaceAll("'", "'\\''") + "'";
+  const pattern = cases ? ` --test-name-pattern ${quote('^(?:' + cases.map(name => name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('|') + ')$')}` : '';
+  return `PULLBOARD_TEST_REUSE=record ${affectedTests.trimEnd()}${pattern} ${quote('./' + path)}`;
+}
+
+/**
  * Run the accepted exact-file main comparison and seal only its own observed execution duration. A `source` of
  * `{head, tree}` runs that exact commit on the admitted runner from this repository's objects, so `root` may be any
  * checkout of the repository and its HEAD is never read [C7,#3323].
  */
-export async function runMainComparison(root, path, { detailed = false, gateLease, waitMs = 0, signatureCapture, source } = {}) {
+export async function runMainComparison(root, path, { detailed = false, gateLease, waitMs = 0, signatureCapture, source, cases } = {}) {
   if (gateLease && signatureCapture) gateLease.signatureCapture = signatureCapture;
   // A pinned source is main's exact commit, sent to a runner from the object store; only a runner can run it [C7,#3323].
   if (source && (!gateLease?.runner || gateLease.source?.pinned !== true || gateLease.source.commit !== source.head || gateLease.source.tree !== source.tree)) {
@@ -609,8 +630,10 @@ export async function runMainComparison(root, path, { detailed = false, gateLeas
     || typeof path !== 'string' || !path || path.startsWith('/') || path.split('/').includes('..')) {
     throw new Refused('NO_POLICY', 'an exact main comparison needs clean source and its accepted focused test command');
   }
-  const word = "'" + ('./' + path).replaceAll("'", "'\\''") + "'";
-  const command = `PULLBOARD_TEST_REUSE=record ${policy.config.affectedTests.trimEnd()} ${word}`;
+  if (cases !== undefined && (!Array.isArray(cases) || !cases.length || cases.some(name => typeof name !== 'string' || !name))) {
+    throw new Refused('USAGE', 'a filtered main comparison needs one or more case names; name the failing cases or run the whole file');
+  }
+  const command = mainComparisonCommand(policy.config.affectedTests, path, cases);
   const started = performance.now();
   // Always awaited: a landing's failure diagnostics run this, and a blocking run stopped the landing lease's heartbeat [C7].
   const run = detailed ? await runProfiledShellAsync(root, command, { gateLease, waitMs, stages: true, pinnedSource })
@@ -619,7 +642,7 @@ export async function runMainComparison(root, path, { detailed = false, gateLeas
   const after = pinnedSource ?? timingSourceForReceipt(root);
   const receiptId = sameTimingSource(before, after) && !run.sandboxBlocked
     ? leaveRunReceipt(root, { gate: command }, run, { before: before.tree, kind: 'main-red',
-      comparison: { path, source: before, compareMs, pinned: Boolean(pinnedSource) }, gateLease, receiptAt: new Date().toISOString() }) : null;
+      comparison: { path, source: before, compareMs, pinned: Boolean(pinnedSource), ...(cases ? { cases } : {}) }, gateLease, receiptAt: new Date().toISOString() }) : null;
   return { ...run, ...(receiptId ? { receiptId } : {}) };
 }
 
@@ -648,8 +671,7 @@ function leaveRunReceipt(root, config, run, { before, kind, auditBatchId, auditF
     const policy = kind === 'main-red' ? policyAt(root, head)
       : auditBatchId === undefined && !releaseRequest ? mainPolicy(root) : policyAt(root, head);
     const store = receiptStore(root);
-    const focusedWord = comparison && "'" + ('./' + comparison.path).replaceAll("'", "'\\''") + "'";
-    const expected = kind === 'main-red' ? comparison && `PULLBOARD_TEST_REUSE=record ${policy.config.affectedTests.trimEnd()} ${focusedWord}`
+    const expected = kind === 'main-red' ? comparison && mainComparisonCommand(policy.config.affectedTests, comparison.path, comparison.cases)
       : kind === 'suite' ? 'node apps/cli/src/io/run/tests.js --all'
       : auditFiles === undefined ? policy.config.gate : valueGateCommand(root, policy.config.gate, [...new Set(auditFiles)].sort());
     if (expected !== config.gate || !head || !store
@@ -683,29 +705,34 @@ function leaveRunReceipt(root, config, run, { before, kind, auditBatchId, auditF
         : observedRunTiming(run, run.suiteTiming),
       ...(releaseRequest ? { participationDigest: releaseParticipationDigest(run.releaseParticipation) } : {}) });
     if (!receipt) return null;
-    mkdirSync(store, { recursive: true, mode: 0o700 });
-    writeFileSync(join(store, storeName(receipt.id)), receiptBody(receipt), { flag: 'wx', mode: 0o600 });
+    fs.mkdir(store, { recursive: true, mode: 0o700 });
+    fs.writeFile(join(store, storeName(receipt.id)), receiptBody(receipt), { flag: 'wx', mode: 0o600 });
     if (!run.proofReceiptId) retainTestValueTimings(store, receipt.id, testValueProfile(root, run));
     return receipt.id;
   } catch { return null; }
 }
 
 /** Run a full gate while its caller owns the queue lease; only a full run may stamp its tree. */
-function* fullGateExecution(root, config, trustStamp = false, { waitMs = 0, log = gitPath(root, LOG), gateLease, landing = false, collectAll = false, auditBatchId, auditFiles, auditCoverage = false, releaseRequest, releaseStartedAt, stages = false, waivers = [], kind = 'gate', signal } = {}) {
+function* fullGateExecution(root, config, trustStamp = false, { waitMs = 0, log = gitPath(root, LOG), gateLease, landing = false, collectAll = false, auditBatchId, auditFiles, auditCoverage = false, releaseRequest, releaseStartedAt, stages = false, waivers = [], kind = 'gate', signal, timedShell } = {}) {
   if (trustStamp && !config[VALUE_GATE] && isStampedGreen(root)) return { isGreen: true, isCached: true, output: '', seconds: 0, log: '' };
   const before = committedTree(root);
-  const run = yield [root, config.gate, { waitMs, pipefail: true, profileFile: `${log}.profile.json`, gateLease, landing, collectAll, releaseRequest, stages, waivers, auditCoverage, timeoutMs: landing ? config.landing?.timeoutMs : undefined, signal }];
+  const run = yield [root, config.gate, { waitMs, pipefail: true, profileFile: `${log}.profile.json`, gateLease, landing, collectAll, releaseRequest, stages, waivers, auditCoverage, timeoutMs: landing ? config.landing?.timeoutMs : undefined, timedShell, signal }];
   const { isGreen, output, seconds, profile, profilePath } = run;
-  writeFileSync(log, output);
+  fs.writeFile(log, output);
   // The environment refusing a run says nothing about the gate, so only a real result is recorded (U41).
-  if (!run.sandboxBlocked && kind !== 'suite') recordGateRun(root, gateRunRecord(root, config, rawRunGreen(run), gateLease));
+  if (!run.sandboxBlocked && kind !== 'suite') {
+    // The positive control is a second run the caller executes the way it ran the gate, so it is awaited on a runner too.
+    const positiveControl = config.positiveControl?.trim() ? config.positiveControl : null;
+    const control = positiveControl ? yield [root, positiveControl, { gateLease, artifactPrefix: 'pullboard-gate-control', persistLog: true }] : null;
+    recordGateRun(root, gateRunRecord(config, rawRunGreen(run), gateLease, control));
+  }
   const receiptAt = new Date().toISOString();
   if (releaseRequest) run.releaseParticipation = releaseParticipationFields({ ...run.releaseParticipation,
     command: createHash('sha256').update(config.gate).digest('hex'), startedAt: releaseStartedAt, finishedAt: receiptAt });
   const receiptId = run.sandboxBlocked ? null : leaveRunReceipt(root, config, run, { before, kind, auditBatchId, auditFiles, releaseRequest, receiptAt, gateLease });
   refuseSandboxBlocked(run);
   // The release producer validates full collection and every executor before it may stamp this tree.
-  if (kind !== 'suite' && !releaseRequest && rawRunGreen(run) && !config[VALUE_GATE] && before !== null && committedTree(root) === before) writeFileSync(gitPath(root, STAMP), `${before}\n`);
+  if (kind !== 'suite' && !releaseRequest && rawRunGreen(run) && !config[VALUE_GATE] && before !== null && committedTree(root) === before) fs.writeFile(gitPath(root, STAMP), `${before}\n`);
   return { isGreen, exitCode: run.exitCode, isCached: false, output, seconds, log, profile, profilePath, receiptId, environment: run.environment ?? null,
     ...(run.blockingVerdict ? { blockingVerdict: run.blockingVerdict, rawIsGreen: run.rawIsGreen, quarantineFailures: run.quarantineFailures } : {}),
     ...(releaseRequest ? { releaseParticipation: run.releaseParticipation ?? null } : {}),
@@ -713,6 +740,7 @@ function* fullGateExecution(root, config, trustStamp = false, { waitMs = 0, log 
       ...(run.cleanupVerified === undefined ? {} : { cleanupVerified: run.cleanupVerified }) } : {}),
     ...(run.cleanupUnverified ? { cleanupUnverified: true } : {}),
     ...(run.proofReceiptId ? { proofReceiptId: run.proofReceiptId } : {}), ...(run.timedOut ? { timedOut: true } : {}), ...(run.executionRoot ? { executionRoot: run.executionRoot } : {}),
+    ...(run.screenshotsPath ? { screenshotsPath: run.screenshotsPath } : {}),
     // A remote run's host load and pinned main reach the flake diagnostics with it (#925).
     ...(run.executionRunner ? { executionRunner: run.executionRunner, executionMain: run.executionMain ?? null, executionLoad: run.executionLoad ?? null } : {}), ...(stages ? { stages: run.stages } : {}) };
 }
@@ -721,8 +749,9 @@ function* fullGateExecution(root, config, trustStamp = false, { waitMs = 0, log 
 export function fullGateRun(root, config, trustStamp = false, options) {
   const execution = fullGateExecution(root, config, trustStamp, options);
   try {
-    const step = execution.next();
-    return step.done ? step.value : execution.next(runProfiledShell(...step.value)).value;
+    let step = execution.next();
+    while (!step.done) step = execution.next(runProfiledShell(...step.value));
+    return step.value;
   } finally { execution.return(); }
 }
 
@@ -735,8 +764,11 @@ export function fullGateRun(root, config, trustStamp = false, options) {
 export async function fullGateRunWith(root, config, trustStamp, options, execute) {
   const execution = fullGateExecution(root, config, trustStamp, options);
   try {
-    const step = execution.next();
-    return step.done ? step.value : execution.next(await runProfiledShardsAsync(...step.value, execute)).value;
+    let step = execution.next();
+    // Only the gate command itself fans out; its positive control, if any, is one plain awaited run.
+    let first = true;
+    while (!step.done) { step = execution.next(first ? await runProfiledShardsAsync(...step.value, execute) : await runProfiledShellAsync(...step.value)); first = false; }
+    return step.value;
   } finally { execution.return(); }
 }
 
@@ -744,8 +776,9 @@ export async function fullGateRunWith(root, config, trustStamp, options, execute
 export async function fullGateRunAsync(root, config, trustStamp = false, options) {
   const execution = fullGateExecution(root, config, trustStamp, options);
   try {
-    const step = execution.next();
-    return step.done ? step.value : execution.next(await runProfiledShellAsync(...step.value)).value;
+    let step = execution.next();
+    while (!step.done) step = execution.next(await runProfiledShellAsync(...step.value));
+    return step.value;
   } finally { execution.return(); }
 }
 
@@ -761,12 +794,11 @@ export async function fullGateRunAsync(root, config, trustStamp = false, options
  * @param {object} [gateLease] the lease the gate runs under
  * @returns {{ at: string, green: boolean, control: boolean | null, gate: string, positiveControl: string | null, controlLog?: string, controlProfile?: string }}
  */
-function gateRunRecord(root, config, isGreen, gateLease) {
+function gateRunRecord(config, isGreen, gateLease, control) {
   const at = new Date().toISOString();
   const environment = gateLease?.environment ?? null;
   const positiveControl = config.positiveControl?.trim() ? config.positiveControl : null;
   if (!positiveControl) return { at, green: isGreen, control: null, gate: config.gate, positiveControl, environment };
-  const control = runProfiledShell(root, positiveControl, { gateLease, artifactPrefix: 'pullboard-gate-control', persistLog: true });
   // A control the environment refused says nothing about the gate, the same rule that keeps a refused gate run out of the record.
   const result = control.sandboxBlocked ? null : control.isGreen;
   return { at, green: isGreen, control: result, gate: config.gate, positiveControl, environment, controlLog: control.logPath, controlProfile: control.profilePath };

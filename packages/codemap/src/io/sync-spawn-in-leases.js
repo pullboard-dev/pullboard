@@ -11,8 +11,7 @@
  *
  * @file-local Reads the config and the modules reached from its entries, through `read` when a caller supplies one.
  */
-import { readFileSync } from 'node:fs';
-import { writeFileSync } from 'node:fs';
+import { fileSystemAdapter } from '../../../fs/index.js';
 import { dirname } from 'node:path';
 import { join } from 'node:path';
 import { lex } from '../../../kernel/index.js';
@@ -122,16 +121,24 @@ export function syncSpawnReport(root, { files = walk(root, SOURCE), read = path 
   return out;
 }
 
+/** Whether a file calls a synchronous child more often than its baseline allows; a file that cannot be read calls none. */
+function callsOverBaseline(file, baseline, read) {
+  try { return syncCallsIn(read(file)).length > (baseline[file] ?? 0); } catch { return false; }
+}
+
 /**
  * One problem per call in each reached file that calls more than its baseline allows.
  *
  * @param {string} root
- * @param {{ files?: string[], read?: (path: string) => string }} [options]
+ * @param {{ files?: string[], only?: string[], read?: (path: string) => string }} [options] only: the changed files to judge instead of the tree
  * @returns {{ path: string, line: number, text: string }[]}
  */
 export function syncSpawnProblems(root, options = {}) {
   const read = options.read ?? (path => readText(root, path));
   const { baseline } = syncSpawnConfig(read);
+  // A commit or submit passes its changed files. A problem needs a file calling more than its baseline, so when no changed
+  // file does and the config is unchanged, main's clean result stands and the import graph is never walked; the gate still walks it [#8152].
+  if (options.only && !options.only.includes(CONFIG) && !options.only.some(file => SOURCE.test(file) && callsOverBaseline(file, baseline, read))) return [];
   const problems = [];
   for (const [path, { entry, lines }] of Object.entries(syncSpawnReport(root, { ...options, read }))) {
     const allowed = baseline[path] ?? 0;
@@ -151,13 +158,13 @@ export function syncSpawnProblems(root, options = {}) {
  */
 export function writeSyncSpawnBaseline(root) {
   const file = join(root, CONFIG);
-  const config = JSON.parse(readFileSync(file, 'utf8'));
+  const config = JSON.parse(fileSystemAdapter().readFile(file, 'utf8'));
   const today = syncSpawnReport(root);
   const lowered = {};
   for (const [path, allowed] of Object.entries(config.baseline)) {
     const actual = today[path]?.lines.length ?? 0;
     if (actual > 0) lowered[path] = Math.min(allowed, actual);
   }
-  writeFileSync(file, `${JSON.stringify({ ...config, baseline: lowered }, null, 2)}\n`);
+  fileSystemAdapter().writeFile(file, `${JSON.stringify({ ...config, baseline: lowered }, null, 2)}\n`);
   return syncSpawnProblems(root);
 }

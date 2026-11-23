@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as store from '../../../index.js';
-import { apiBoardOpeners } from '../../../../../apps/cli/tests/fixtures/board.js';
-import { fixtureBoard } from '../../../../../apps/cli/tests/fixtures/board.js';
+import { openBoard } from '../../../../board/tests/fixtures/board.js';
+import { fixtureBoard } from '../../../../board/tests/fixtures/board.js';
 import {
   addMilestone,
   orderMilestoneItems,
@@ -14,9 +14,7 @@ import { milestoneRoadmap } from '../../../../roadmap/index.js';
 import { workQueue } from '../../../../items/index.js';
 import { milestoneItemIds } from '../../../src/io/board/state.js';
 
-const { openBoard } = apiBoardOpeners;
-
-test('roadmap lists open items in queue order with pins applied and agrees with queue on every item [C7]', (t) => {
+test('store.io-board-order.roadmap-lists-open-items-in-queue: roadmap lists open items in queue order with pins applied and agrees with queue on every item [C7]', (t) => {
   const board = fixtureBoard(t);
   store.register(board, { lane: 'coordinator', path: '/coordinator' });
   store.register(board, { lane: 'core', path: '/strong', route: 'strong' });
@@ -36,7 +34,7 @@ test('roadmap lists open items in queue order with pins applied and agrees with 
 });
 
 // fixture-subject: addItem (a store unit test of the board state's milestone rows over seeded items)
-test('clause 1: the board state lists each local milestone item by id and leaves title, status and progress to the state items [C7]', (t) => {
+test('store.io-board-order.the-board-state-lists-each-local: clause 1: the board state lists each local milestone item by id and leaves title, status and progress to the state items [C7]', (t) => {
   const board = fixtureBoard(t);
   store.register(board, { lane: 'coordinator', path: '/coordinator' });
   store.register(board, { lane: 'core', path: '/strong', route: 'strong' });

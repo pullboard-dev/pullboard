@@ -1,6 +1,5 @@
 /** @pullboard-test-input apps/cli/src/io/commands/merged.js apps/cli/src/io/commands/land.js */
-/** Durable gate 18/20: the landing finish sequence's six steps are job steps; a resumed landing continues [C7].  * @pullboard-test-input source-tree
- */
+/** Durable gate 18/20: the landing finish sequence's six steps are job steps; a resumed landing continues [C7]. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { privateFixtureFiles } from '../../../cli/tests/fixtures/child.js';
@@ -73,7 +72,7 @@ function handlers({ repo, base, candidate }, { failAt = null, verdict = 'green' 
   return { steps, calls, seen };
 }
 
-test('clause 1: the six landing steps are job steps written in order, merge writes the tooling pin and prove reuses a keyed receipt [C7]', async () => {
+test('lib.durable-land.the-six-landing-steps-are-job: clause 1: the six landing steps are job steps written in order, merge writes the tooling pin and prove reuses a keyed receipt [C7]', async () => {
   const fixture = landingRepo();
   const { repo, base, candidate } = fixture;
   await withBoard(async db => {
@@ -88,7 +87,8 @@ test('clause 1: the six landing steps are job steps written in order, merge writ
     assert.equal(result.job.step, 'publish');
     const payload = name => result.job.steps.find(s => s.name === name).payload;
     assert.deepEqual(payload('compose'), { candidate, base, candidateTree: treeOf(repo, candidate), baseTree: treeOf(repo, base) });
-    assert.deepEqual(payload('prove'), { receipt: `${treeOf(repo, candidate)}@${treeOf(repo, base)}`, reused: true, verdict: 'green', code: null });
+    // The receipt key carries the tooling tree (1411384ebb); with no pin yet it is the candidate's own tree.
+    assert.deepEqual(payload('prove'), { receipt: `${treeOf(repo, candidate)}@${treeOf(repo, base)}@${treeOf(repo, candidate)}`, reused: true, verdict: 'green', code: null });
     assert.equal(calls.prove, 0, 'a green receipt at the composition trees is reused, not run');
     assert.deepEqual(payload('merge'), { commit: candidate, tooling: treeOf(repo, candidate) });
     assert.deepEqual(toolingPin(repo), { tree: treeOf(repo, candidate), commit: candidate }, 'merge writes the tooling pin for the landed commit');
@@ -103,7 +103,7 @@ test('clause 1: the six landing steps are job steps written in order, merge writ
   });
 });
 
-test('clause 1: a resumed landing continues from its last written step and never reruns a written one [C7]', async () => {
+test('lib.durable-land.a-resumed-landing-continues-from-its: clause 1: a resumed landing continues from its last written step and never reruns a written one [C7]', async () => {
   const fixture = landingRepo();
   const { repo, candidate } = fixture;
   await withBoard(async db => {
@@ -127,7 +127,7 @@ test('clause 1: a resumed landing continues from its last written step and never
   });
 });
 
-test('a proof that is not green stops the landing before merge, and a resumed landing stays stopped [C7]', async () => {
+test('lib.durable-land.a-proof-that-is-not-green: a proof that is not green stops the landing before merge, and a resumed landing stays stopped [C7]', async () => {
   const fixture = landingRepo();
   const { repo, base } = fixture;
   await withBoard(async db => {
@@ -171,7 +171,7 @@ async function withBoardPart2(body) {
   try { return await body(board.db); } finally { closeBoard(board); }
 }
 
-test('clause 1: a hand landing runs the six finish steps once, and a repeat answers the same commit without recording again [C7]', async () => {
+test('lib.durable-land.a-hand-landing-runs-the-six: clause 1: a hand landing runs the six finish steps once, and a repeat answers the same commit without recording again [C7]', async () => {
   const { repo, base, commit } = landedRepo();
   await withBoardPart2(async db => {
     const records = [];
@@ -191,7 +191,7 @@ test('clause 1: a hand landing runs the six finish steps once, and a repeat answ
   });
 });
 
-test('clause 1: a hand landing killed in record resumes from its saved steps and merge answers the same commit [C7]', async () => {
+test('lib.durable-land.a-hand-landing-killed-in-record: clause 1: a hand landing killed in record resumes from its saved steps and merge answers the same commit [C7]', async () => {
   const { repo, base, commit } = landedRepo();
   await withBoardPart2(async db => {
     const checks = [];
@@ -206,7 +206,7 @@ test('clause 1: a hand landing killed in record resumes from its saved steps and
   });
 });
 
-test('clause 1: land writes a landed batch through the same finish sequence; a repeat or an unlanded batch writes nothing [C7]', async () => {
+test('lib.durable-land.land-writes-a-landed-batch-through: clause 1: land writes a landed batch through the same finish sequence; a repeat or an unlanded batch writes nothing [C7]', async () => {
   const { repo, base, commit } = landedRepo();
   await withBoardPart2(async db => {
     const batch = { id: 'batch-19', state: 'landed', tip: commit, base, items: [{ id: 3 }, { id: 4 }] };
@@ -222,7 +222,7 @@ test('clause 1: land writes a landed batch through the same finish sequence; a r
   });
 });
 
-test('clause 1: pullboard merged and pullboard land merged calls the land cell, land only offers the land job, and merged records only inside its record step [C7]', () => {
+test('lib.durable-land.pullboard-merged-and-pullboard-land-merged: clause 1: pullboard merged and pullboard land merged calls the land cell, land only offers the land job, and merged records only inside its record step [C7]', () => {
   const source = name => readFileSync(new URL(`../../../cli/src/io/commands/${name}.js`, import.meta.url), 'utf8');
   const merged = source('merged');
   const land = source('land');

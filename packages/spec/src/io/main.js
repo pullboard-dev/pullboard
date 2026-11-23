@@ -10,13 +10,8 @@
 import { posix } from 'node:path';
 import { createHash } from 'node:crypto';
 import { gitSpawnSync } from '../../../git/light.js';
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs';
+import { fileSystemAdapter } from '../../../fs/index.js';
+const disk = fileSystemAdapter();
 import {
   dirname,
   join,
@@ -30,6 +25,11 @@ import { loadSpecBoards } from './boards.js';
 import { qualifiedId } from './boards.js';
 import { qualifiedIdProblems } from './boards.js';
 import { Refused } from '../../../kernel/light.js';
+import { CHOICES } from '../logic/questions.js';
+import { MOST_CHOICE_PARTS } from '../logic/questions.js';
+import { positions } from '../logic/questions.js';
+import { answerQuestion as answerQuestionPure } from '../logic/questions.js';
+import { answerFromText as answerFromTextPure } from '../logic/questions.js';
 import {
   CHECK_FIELDS,
   FIELD_NAMES,
@@ -77,8 +77,8 @@ export function loadSpec(root, config) {
   const file = join(root, config.spec);
   const name = config.spec;
   const boards = loadSpecBoards(root, config.specBoards);
-  if (!existsSync(file)) return { ...parseSpec(''), file, name, exists: false, boards };
-  return { ...parseSpec(readFileSync(file, 'utf8')), file, name, exists: true, boards };
+  if (!disk.exists(file)) return { ...parseSpec(''), file, name, exists: false, boards };
+  return { ...parseSpec(disk.readFile(file, 'utf8')), file, name, exists: true, boards };
 }
 
 /**
@@ -117,13 +117,29 @@ export function legacyDoctrineRenameBase(root, name) {
 }
 
 /**
+ * Problems with the quote under an approved row that names a source: the quote exists and holds every figure
+ * the row's text states, so a fact cannot rest on words that never said it (#9551, #1124). Rows without a source
+ * or not approved are not facts of this kind and are never reported; a quote with no figures to match only has to exist.
+ *
+ * @param {any} row
+ * @returns {string[]}
+ */
+function factQuoteProblems(row) {
+  if (row.status !== 'approved' || row.source === undefined || !row.source.trim()) return [];
+  if (row.quote === undefined || !row.quote.trim()) return ['an approved row with a source needs the words it rests on: | quote: <the source text>'];
+  const missing = (row.text.match(/\d[\d,.]*\d|\d/gu) ?? []).map(figure => figure.replace(/[.,]+$/u, '')).filter(figure => !row.quote.includes(figure));
+  return missing.length ? [`quote does not contain ${missing.join(', ')}, which the row states; quote the source words that hold it`] : [];
+}
+
+/**
  * Findings for one row on its own: status, tier, text, gate, fields.
  *
  * @param {any} row
  * @param {number} maxWords
+ * @param {boolean} [requireFactQuote] - Whether an approved source-backed row must carry a quote holding its figures (#9551).
  * @returns {any[]}
  */
-function rowFindings(row, maxWords) {
+function rowFindings(row, maxWords, requireFactQuote = false) {
   const findings = [];
   const add = (level, message) => findings.push({ level, line: row.line, id: row.id, message });
   if (!STATUSES.includes(row.status)) add('error', `status "${row.status}" is one of ${STATUSES.join(', ')}`);
@@ -138,8 +154,10 @@ function rowFindings(row, maxWords) {
   // are not counted: the limit keeps the requirement itself short (blueprint rows carry both).
   const words = row.text.split(/ (?:Why|Choices): /u)[0].split(/\s+/).filter(Boolean).length;
   if (words > maxWords) add('warning', `${words} words; rows stay under ${maxWords}, the why goes elsewhere`);
-  for (const part of row.unknown) add('error', `unknown field "${part}"; fields are gate, serves, signers, count, runs, mode, files, source and verify`);
+  for (const part of row.unknown) add('error', `unknown field "${part}"; fields are gate, serves, signers, count, runs, mode, files, source, quote, verify and stakes`);
   if (row.source !== undefined && !row.source.trim()) add('error', 'source names where the row came from; leave it out when the row has none');
+  if (row.quote !== undefined && !row.quote.trim()) add('error', 'quote holds the words the fact rests on; leave it out when there is none');
+  if (requireFactQuote) for (const message of factQuoteProblems(row)) add('error', message);
   for (const message of rowVerificationFormatProblems(row.verify)) add('error', message);
   findings.push(...checkFieldFindings(row).map((message) => ({ level: 'error', line: row.line, id: row.id, message })));
   return findings;
@@ -211,7 +229,7 @@ export function missingGateFindings(spec, root) {
   const findings = [];
   for (const row of spec.rows) {
     for (const file of gateFiles(row.gate)) {
-      if (existsSync(join(root, file))) continue;
+      if (disk.exists(join(root, file))) continue;
       const lost = lastCommitOf(root, file);
       if (row.status === 'approved' && row.tier === 'must' && lost) {
         const renamed = renamedGatePath(root, file);
@@ -250,7 +268,7 @@ export function repointLandingGates(root, config, base, tip) {
   }
   const spec = loadSpec(root, config);
   if (!spec.exists || !renames.size) return [];
-  const source = readFileSync(spec.file, 'utf8'), lines = source.split('\n'), changes = [];
+  const source = disk.readFile(spec.file, 'utf8'), lines = source.split('\n'), changes = [];
   for (const row of spec.rows) {
     if (!row.gate) continue;
     const gate = row.gate.replace(GATE_FILE_RE, (match, path) => {
@@ -261,7 +279,7 @@ export function repointLandingGates(root, config, base, tip) {
     });
     if (gate !== row.gate) lines[row.line - 1] = replaceRowGate(lines[row.line - 1], gate);
   }
-  if (changes.length) writeFileSync(spec.file, lines.join('\n'));
+  if (changes.length) disk.writeFile(spec.file, lines.join('\n'));
   return changes;
 }
 
@@ -300,17 +318,17 @@ function firstCycle(graph) {
  * warnings are advice.
  *
  * @param {ReturnType<typeof parseSpec>} spec
- * @param {{ maxWords?: number }} [options]
+ * @param {{ maxWords?: number, requireFactQuote?: boolean }} [options]
  * @returns {{ level: string, line: number, id?: string, message: string }[]}
  */
-export function lintSpec(spec, { maxWords = 20 } = {}) {
+export function lintSpec(spec, { maxWords = 20, requireFactQuote = false } = {}) {
   const findings = spec.problems.map((problem) => ({ level: 'error', ...problem }));
   const seen = new Map();
   for (const row of spec.rows) {
     if (seen.has(row.id)) {
       findings.push({ level: 'error', line: row.line, id: row.id, message: `duplicate id; first on line ${seen.get(row.id)}. Ids are never reused` });
     } else seen.set(row.id, row.line);
-    findings.push(...rowFindings(row, maxWords));
+    findings.push(...rowFindings(row, maxWords, requireFactQuote));
     for (const target of row.serves) {
       if (!seen.has(target) && !spec.rows.some((other) => other.id === target)) {
         findings.push({ level: 'error', line: row.line, id: row.id, message: `serves ${target}, which is not in the spec` });
@@ -408,7 +426,8 @@ export function frozenCriterion(spec, item, doctrine = null) {
     const row = namespace === 'doctrine'
       ? doctrine.rows.find((entry) => entry.id === rawId)
       : spec.rows.find((entry) => entry.id === rawId);
-    return { id, text: row.text, gate: row.gate };
+    // Stakes ride in the freeze only when they are not team, so a team row (written or by default) freezes to the bytes it always did [C7,#11412].
+    return { id, text: row.text, gate: row.gate, ...(row.stakes && row.stakes !== 'team' ? { stakes: row.stakes } : {}) };
   });
   const check = item.item_check ? { check: item.item_check } : {};
   const text = JSON.stringify({ title: item.item_title, criterion: item.item_criterion, ...check, ...(item.item_check_timing === true ? { checkTiming: true } : {}), rows });
@@ -489,7 +508,7 @@ export function signOff(root, spec, { ids, by, on, note = '', commit = '' }) {
   });
   if (problems.length) throw new Refused('CANNOT_SIGN', problems.join('; '));
   const file = join(root, SIGNOFFS_FILE);
-  mkdirSync(dirname(file), { recursive: true });
+  disk.mkdir(dirname(file), { recursive: true });
   if (ssh) {
     if (!commit) throw new Refused('NO_SIGNING_COMMIT', 'signed sign-offs include the commit checked; commit or check out the repo first');
     const rows = ids.map((id) => ({ id, by, on, text: byId.get(id).text, commit, note }));
@@ -497,7 +516,7 @@ export function signOff(root, spec, { ids, by, on, note = '', commit = '' }) {
     return ids.length;
   }
   const lines = ids.map((id) => JSON.stringify({ id, by, on: on.slice(0, 10), text: byId.get(id).text, ...(note ? { note } : {}) }));
-  appendFileSync(file, `${lines.join('\n')}\n`);
+  disk.appendFile(file, `${lines.join('\n')}\n`);
   return ids.length;
 }
 
@@ -573,76 +592,14 @@ export function headerRows(header) {
   return { shown, more: plus ? Number(plus[1]) : 0, rest: header.slice(0, match.index) };
 }
 
-/** Shared bounded answer grammar used by blueprint questions and signed row decisions. */
-export const CHOICES = '. Choices: ';
-export const MOST_CHOICE_PARTS = 12;
+export { CHOICES, MOST_CHOICE_PARTS, positions };
 
-/** Every index where a separator starts in the text. */
-export function positions(text, separator) {
-  const found = [];
-  for (let at = text.indexOf(separator); at !== -1; at = text.indexOf(separator, at + 1)) found.push(at);
-  return found;
-}
-
-/**
- * A question row's text once the person answers it: "<ask>: <answer>. Choices: <choices>.". The
- * choices stay exactly as written. A listed choice (any run of the comma-separated parts, so a
- * choice holding ", " counts) matches in any case and keeps its listed spelling; any other answer
- * joins the choices last. The ask ends at the one ": " whose remainder is a listed choice, or at
- * the last ": " when the default is none of them; readQuestion's single reading is not required,
- * because three or more choices always read more than one way there [S1].
- *
- * @param {string} text - The pending row's text, as questionText wrote it.
- * @param {string} given - The person's answer: one of the choices, or their own one-line text.
- * @param {string} id - The row id, for the refusal's next step.
- * @returns {{ text: string, answer: string, listed: boolean }}
- */
+/** Keep the historical refusal class for callers through the full spec door. */
 export function answerQuestion(text, given, id) {
-  const at = text.lastIndexOf(CHOICES);
-  const approve = `the person approves its exact new text instead: pullboard spec approve ${id} --text "<the answered row>"`;
-  if (at < 0 || !text.endsWith('.')) throw new Refused('SPEC_ANSWER', `${id} does not read as a question with its choices: it has no ". Choices: " list`, approve);
-  const head = text.slice(0, at);
-  const choicesText = text.slice(at + CHOICES.length, -1);
-  const parts = choicesText.split(', ');
-  // The same bound readQuestion keeps, so the runs of parts below stay a small, fixed amount of work.
-  if (parts.length > MOST_CHOICE_PARTS) {
-    throw new Refused('SPEC_ANSWER_CHOICES', `${id} lists ${parts.length} choice parts, more than the ${MOST_CHOICE_PARTS} an answer can read`,
-      `the person approves its exact answered text instead: pullboard spec approve ${id} --text "<ask>: <answer>. Choices: <choices>."`);
-  }
-  const runs = parts.flatMap((_, from) => parts.slice(from).map((__, length) => parts.slice(from, from + length + 1).join(', ')));
-  const colons = positions(head, ': ');
-  const listedSplits = colons.filter((colon) => runs.includes(head.slice(colon + 2)));
-  if (!colons.length || listedSplits.length > 1) throw new Refused('SPEC_ANSWER', `${id}'s question and its current answer cannot be told apart`, approve);
-  const ask = head.slice(0, listedSplits[0] ?? colons.at(-1));
-  const answer = given.trim();
-  if (answer.includes(CHOICES.trim())) throw new Refused('SPEC_ANSWER', `the answer to ${id} cannot hold "Choices:"`, `give the answer alone: pullboard spec answer ${id} "<answer>"`);
-  const listed = runs.find((choice) => choice.toLowerCase() === answer.toLowerCase());
-  const chosen = listed ?? answer;
-  return { text: `${ask}: ${chosen}${CHOICES}${listed ? choicesText : `${choicesText}, ${answer}`}.`, answer: chosen, listed: Boolean(listed) };
+  return answerQuestionPure(text, given, id, Refused);
 }
 
-/**
- * The answer an answered row's text carries, read back from the text alone: the one answer that
- * answerQuestion turns the pending row's text into exactly this answered text, or null when there
- * is none. Spec show and the view display this, because the source and the answered text are what
- * a row decision signs; nothing else a record carries is trusted for display [S1,S19].
- *
- * @param {string} pending - The pending row's text before the answer.
- * @param {string} answered - The decision's signed text.
- * @returns {string | null}
- */
+/** Keep the historical refusal class while reading signed question answers. */
 export function answerFromText(pending, answered) {
-  const at = answered.lastIndexOf(CHOICES);
-  if (at < 0) return null;
-  const head = answered.slice(0, at);
-  for (const colon of positions(head, ': ')) {
-    try {
-      const read = answerQuestion(pending, head.slice(colon + 2), 'row');
-      if (read.text === answered) return read.answer;
-    } catch (error) {
-      if (!(error instanceof Refused)) throw error;
-      // This split of the answered text is no answer to the pending row; try the next one.
-    }
-  }
-  return null;
+  return answerFromTextPure(pending, answered, Refused);
 }

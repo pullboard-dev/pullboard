@@ -1,10 +1,11 @@
 /** A red queued gate's return protects its builder's claim from idle maintenance while the lease lasts [V4,H16,B4]. */
-import { ENGINE_VERSION } from "../../../../state/light.js";
-import { PINNED_CLAIM_LAPSE_ENGINE } from "../../../../state/light.js";
+import { ENGINE_VERSION } from "../../../../state/browser.js";
+import { PINNED_CLAIM_LAPSE_ENGINE } from "../../../../state/browser.js";
 import { PINNED_CLAIM_RELEASE_MS } from "../pinned.js";
 import { itemPinned } from "../pinned.js";
 import { handoffRecord } from "../../io/submit/handoff/records.js";
 import { pulledGateRecords } from "../../io/submit/handoff/records.js";
+import { gateShardsUnsettled } from "../../io/submit/handoff/records.js";
 
 /** The idle limit for an unpinned claim, counted from the red return (#2640); kept beside the health reader's copy. */
 const RED_RETURN_IDLE_MS = 40 * 60_000;
@@ -49,7 +50,7 @@ export function submitGateInFlight(board, item) {
   if (item?.item_status !== 'claimed' || !item.item_owner) return false;
   // The record lives on the item's gate job, the one place hand-off state is kept [C7].
   const job = handoffRecord(board.db, item.item_id);
-  return ['queued', 'running'].includes(job?.state) && job.agentId === item.item_owner || pulledGateInFlight(board, item);
+  return ['queued', 'running'].includes(job?.state) && job.agentId === item.item_owner || pulledGateInFlight(board, item) || gateShardsUnsettled(board, item);
 }
 
 /** Whether the claim's pulled gate job is still offered or held by a runner, as the queued hand-off record was [P7,#2561]. */
@@ -68,17 +69,24 @@ const RUN_START_GRACE_MS = 2 * 60_000;
  * Why: a builder waiting on a runner beats no seat heartbeat, so the sweep took its claim after 2 minutes and the
  * next commit in the item folder refused NOT_JOINED.
  *
+ * A lapsed claim passes `progressWithinMs`: a proof run then counts only if it made step or result progress inside that
+ * window. Lease renewals, `alive` marks and `note:` steps are a waiter reporting itself, never progress, so a waiter that
+ * keeps a run's lease fresh at one step cannot hold a lapsed claim [C7,#12690].
+ *
  * @param {any} board
  * @param {any} item
+ * @param {{progressWithinMs?: number}} [options]
  * @returns {boolean}
  */
-export function itemWorkInFlight(board, item) {
+export function itemWorkInFlight(board, item, { progressWithinMs = null } = {}) {
   if (item?.item_status !== 'claimed' || !item.item_owner) return false;
   if (submitGateInFlight(board, item)) return true;
   const at = board.clock.now().getTime();
   let rows;
   try {
     rows = board.db.prepare(`SELECT j.job_lease_until AS lease, j.job_lease_owner AS owner, j.job_created AS created,
+      MAX(j.job_created, j.job_updated, COALESCE((SELECT MAX(p.job_step_at) FROM job_step p WHERE p.job_step_job = j.job_id
+        AND p.job_step_name <> 'alive' AND p.job_step_name NOT LIKE 'note:%'), 0)) AS progress,
       (SELECT s.job_step_payload FROM job_step s WHERE s.job_step_job = j.job_id AND s.job_step_name = 'queued' ORDER BY s.job_step_id LIMIT 1) AS queued
       FROM job j WHERE j.job_kind = 'test-run' AND j.job_item = ? AND j.job_step NOT IN ('result', 'delivered', 'done')`).all(item.item_id);
   } catch { return false; } // an older board has no job tables, so it holds no run
@@ -86,6 +94,7 @@ export function itemWorkInFlight(board, item) {
     let agent;
     try { agent = JSON.parse(row.queued ?? '{}').agent; } catch { return false; }
     if (agent !== item.item_owner) return false;
+    if (progressWithinMs !== null && at - row.progress >= progressWithinMs) return false;
     return row.lease > at || (!row.owner && row.created + RUN_START_GRACE_MS > at);
   });
 }

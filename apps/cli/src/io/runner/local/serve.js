@@ -12,10 +12,14 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { hostCapabilities } from '../../../../../../packages/drive/index.js';
 import { localLoadAdmits } from '../../../../../../packages/drive/index.js';
 import { localLoadShare } from '../../../../../../packages/config/index.js';
+import { gateRunnerAdmission } from '../../../../../../packages/config/index.js';
+import { asyncFetchEnabled } from '../../../../../../packages/config/index.js';
 import { localBoards } from '../../../../../../packages/drive/index.js';
 import { localRunnerState } from '../../../../../../packages/drive/index.js';
 import { processAlive } from '../../../../../../packages/drive/index.js';
 import { serveLocalRunner } from '../../../../../../packages/drive/index.js';
+import { runnerSettingOn } from '../../../../../../packages/drive/index.js';
+import { machineSettingsFile } from '../../../../../../packages/resources/light.js';
 import { pullGit } from '../git.js';
 import { Refused } from '../../../../../../packages/kernel/index.js';
 import { runLandingJob } from '../../../../../../packages/landing/index.js';
@@ -23,6 +27,7 @@ import { diagnoseLandingRed } from '../../commands/flakes.js';
 import { loopbackBoardApi } from '../../commands/serve.js';
 import { BOARD_HOST } from '../local.js';
 import { localRunnerFolder } from '../local.js';
+import { localRunnerHome } from '../local.js';
 
 // Budget: --off waits up to 30 s for the runner to hand its job back and close; a gate it stopped is retaken by the next puller.
 const STOP_WAIT_MS = 30_000;
@@ -32,32 +37,47 @@ const STOP_WAIT_MS = 30_000;
  * Why a static import: this process outlives the checkout that started it, which may be an item folder removed later.
  */
 function land(claim, { cache, renew, env }) {
-  return runLandingJob(claim.payload, { workdir: join(cache, 'land'), renew, env, diagnose: diagnoseLandingRed });
+  return runLandingJob(claim.payload, { workdir: join(cache, 'land'), renew, env, diagnose: diagnoseLandingRed, asyncFetch: asyncFetchEnabled() });
 }
 
-/** Run the local runner until SIGINT or SIGTERM; exit 0 at once when another already runs on this machine. */
+/** Job kinds that run a gate or a test suite: with gate.runnersOnly on, this machine's local runner never claims them [C7,V4]. */
+const RUNNERS_ONLY_KINDS = ['gate', 'gate-shard', 'test'];
+
+/** Add the suite kinds to an admission answer's except list while gate.runnersOnly is on; a local runner started before the setting still honors it. */
+function withheldUnderRunnersOnly(admitted) {
+  if (!admitted || !gateRunnerAdmission().runnerOnly) return admitted;
+  const except = [...new Set([...(admitted === true ? [] : admitted.except ?? []), ...RUNNERS_ONLY_KINDS])];
+  return { except };
+}
+
+/** Run the local runner until SIGINT or SIGTERM; refuses LOCAL_RUNNER_RUNNING, a non-zero exit, when a runner of this home already runs. */
 async function serveLocal(io) {
   const folder = localRunnerFolder();
   // The log is written as it happens: this process runs for hours and its output is the runner log.
   const say = line => process.stdout.write(`${new Date().toISOString()} ${line}\n`);
   const stop = new AbortController();
   const stopped = () => stop.abort();
+  // The wake watcher's mark: one runner-woke-on-offer line in the runner log each time a touch ends an idle wait early [#12240].
+  // The first idle wait writes one runner-idle line, so a caller that is about to offer a job can wait until a touch will end a wait, not be lost to startup [#12694].
+  let idled = false;
+  const mark = step => { if (step === 'wake') say('runner-woke-on-offer'); };
+  const idle = () => { if (!idled) { idled = true; say('runner-idle'); } };
   process.once('SIGINT', stopped); process.once('SIGTERM', stopped);
   try {
     const projects = () => localBoards(folder).map(root => ({ root, name: basename(root), project: basename(root), added: '' }));
     const served = await serveLocalRunner({ folder, open: () => loopbackBoardApi(io, { projects, secret: randomBytes(18).toString('base64url') }),
-      capabilities: [...hostCapabilities(), BOARD_HOST], handlers: { land }, git: pullGit, signal: stop.signal, say,
-      admit: ({ running }) => localLoadAdmits({ load: loadavg()[0], cores: availableParallelism(), share: localLoadShare(), running }) });
-    if (!served.served) say(`a local runner already runs on this machine (pid ${served.pid})`);
+      wakeOnOffer: runnerSettingOn(machineSettingsFile(), 'runners.localWake'), wakeMark: mark, wakeIdle: idle, home: localRunnerHome(), capabilities: [...hostCapabilities(), BOARD_HOST], handlers: { land }, git: pullGit, signal: stop.signal, say,
+      admit: ({ running, held }) => withheldUnderRunnersOnly(localLoadAdmits({ load: loadavg()[0], cores: availableParallelism(), share: localLoadShare(), running, held })) });
+    if (!served.served) throw new Refused(served.code, `a local runner of this home already runs${served.pid === null ? '' : ` (pid ${served.pid})`}`, served.next);
     return 0;
   } finally {
     process.off('SIGINT', stopped); process.off('SIGTERM', stopped);
   }
 }
 
-/** Stop this machine's local runner and wait until it has handed back its job and exited; the next pull submit starts it again. */
+/** Stop this home's local runner (its state file is keyed to PULLBOARD_HOME) and wait until it has handed back its job and exited; the next pull submit starts it again. */
 async function stopLocal(io) {
-  const state = localRunnerState(localRunnerFolder());
+  const state = localRunnerState(localRunnerFolder(), Date.now(), localRunnerHome());
   if (!state) { io.result?.({ stopped: false, running: false }); io.say('no local runner runs on this machine'); return 0; }
   try { process.kill(state.pid, 'SIGTERM'); } catch { /* it exited on its own */ }
   const until = Date.now() + STOP_WAIT_MS;

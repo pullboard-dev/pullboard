@@ -16,14 +16,6 @@
  * board directly, and a queued command not started within RESIDENT_START_CUTOFF_MS of its send is handed back [C7].
  */
 import {
-  appendFileSync,
-  chmodSync,
-  readFileSync,
-  statSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import {
   connect,
   createServer,
 } from 'node:net';
@@ -37,6 +29,9 @@ import {
   processAlive,
   releaseOwnSocket,
 } from './socket.js';
+import { fileSystemAdapter } from '../../../../../packages/fs/index.js';
+
+const fs = fileSystemAdapter();
 
 const [socketPath, entry, loadedCode, pidFile] = process.argv.slice(2);
 const IDLE_MS = Number(process.env.PULLBOARD_RESIDENT_IDLE_MS) || 15 * 60_000;
@@ -49,7 +44,7 @@ const REPLACED_CHECK_MS = Number(process.env.PULLBOARD_RESIDENT_REPLACED_CHECK_M
  */
 function clock() {
   const file = process.env.PULLBOARD_RESIDENT_CLOCK;
-  if (file) try { return Number(readFileSync(file, 'utf8')); } catch { /* Fall back to wall time. */ }
+  if (file) try { return Number(fs.readFile(file, 'utf8')); } catch { /* Fall back to wall time. */ }
   return Date.now();
 }
 const bornAt = clock();
@@ -106,7 +101,7 @@ for (const [name, frame] of [['stdout', 'out'], ['stderr', 'err']]) {
 function release() {
   // Why: an orphan that unlinks the path deletes its successor's live socket, so every client starts yet another process.
   if (process.platform === 'win32') {
-    try { if (readFileSync(pidFile, 'utf8').trim() === String(process.pid)) unlinkSync(pidFile); } catch { /* Already gone. */ }
+    try { if (fs.readFile(pidFile, 'utf8').trim() === String(process.pid)) fs.unlink(pidFile); } catch { /* Already gone. */ }
     return;
   }
   releaseOwnSocket(socketPath, ownSocket, pidFile);
@@ -122,7 +117,7 @@ function replaced() {
 
 /** Whether the process named by the pid file is alive and is not this one. */
 function holderAlive() {
-  try { return processAlive(Number(readFileSync(pidFile, 'utf8').trim())); } catch { return false; }
+  try { return processAlive(Number(fs.readFile(pidFile, 'utf8').trim())); } catch { return false; }
 }
 
 
@@ -169,12 +164,12 @@ const connections = new Map();
 
 /** Append one line to the opt-in trace a test reads to see connections opened and reused. */
 function trace(event, file) {
-  if (TRACE) try { appendFileSync(TRACE, JSON.stringify({ event, file, pid: process.pid }) + '\n'); } catch { /* Tracing never changes a command. */ }
+  if (TRACE) try { fs.appendFile(TRACE, JSON.stringify({ event, file, pid: process.pid }) + '\n'); } catch { /* Tracing never changes a command. */ }
 }
 
 /** The identity of a board file now; a replaced file is a different board, whatever its path. */
 function fileIdentity(file) {
-  try { const stat = statSync(file); return `${stat.dev}:${stat.ino}`; } catch { return null; }
+  try { const stat = fs.stat(file); return `${stat.dev}:${stat.ino}`; } catch { return null; }
 }
 
 /** Really close a held connection. */
@@ -221,8 +216,19 @@ function closeConnections() {
 // Every read open in this process, whichever module asks, takes a connection the process holds.
 holdReadConnections(takeConnection);
 
-const { gitLocation, headCommit, residentBusyFile, residentCommandCeiling, RESIDENT_START_CUTOFF_MS } = await import('./client.js');
+const { gitLocation, headCommit, residentBusyFile, residentCeilingFor, residentStartFile, RESIDENT_START_CUTOFF_MS, withinCommandCeiling } = await import('./client.js');
 const busyFile = residentBusyFile(pidFile);
+let startLockCleared = false;
+/**
+ * Remove the start lock the client that started this process took, once: when this process listens, when it leaves the
+ * slot to another, or when it exits before either. Never after, so a successor's starter keeps its own lock.
+ */
+function clearStartLock() {
+  if (startLockCleared) return;
+  startLockCleared = true;
+  try { fs.unlink(residentStartFile(pidFile)); } catch { /* Never taken or already gone. */ }
+}
+process.on('exit', clearStartLock);
 
 /** Whether a queued command's client has stopped waiting for it to start, and so runs it in-process itself. */
 const abandoned = request => Number.isFinite(request.sentAt) && Date.now() - request.sentAt > RESIDENT_START_CUTOFF_MS;
@@ -241,7 +247,7 @@ async function pinnedToolEntry(cwd) {
     if (location) {
       const main = headCommit({ gitDir: location.commonDir, commonDir: location.commonDir });
       let published = 'none';
-      try { published = String(statSync(`${location.commonDir}/pullboard/tool-builds/current.json`).mtimeMs); } catch { /* None published. */ }
+      try { published = String(fs.stat(`${location.commonDir}/pullboard/tool-builds/current.json`).mtimeMs); } catch { /* None published. */ }
       key = `${location.commonDir}\0${main}\0${published}`;
     }
   } catch { key = null; }
@@ -258,6 +264,20 @@ function clientStream(store, frame, isTTY, columns) {
     if (typeof encoding === 'function') encoding(); else if (typeof callback === 'function') callback();
     return true;
   } };
+}
+
+/**
+ * Answer a client's call to a check this process holds loaded (an unknown name or a throw hands it back to the client's
+ * own child). Why here and not in main: a call is data in, data out, and has no command line to dispatch [C7,#5330].
+ */
+async function answerClientCall(request, send) {
+  const { answerCall, knownCall } = await import('./calls.js');
+  if (!knownCall(request.call)) return null;
+  const previous = process.env.GIT_OPTIONAL_LOCKS;
+  process.env.GIT_OPTIONAL_LOCKS = '0';
+  try { send({ t: 'result', value: await answerCall(request.call, request.payload ?? {}) }); } catch { return null; }
+  finally { if (previous === undefined) delete process.env.GIT_OPTIONAL_LOCKS; else process.env.GIT_OPTIONAL_LOCKS = previous; }
+  return 0;
 }
 
 /** Run one forwarded command and stream its output and exit code back. */
@@ -283,29 +303,25 @@ async function serve(socket, request) {
       try { if (await pinnedToolEntry(store.cwd)) return null; } catch { return null; }
       if (abandoned(request)) return null;
       send({ t: 'start' });
+      if (request.call) return await answerClientCall(request, send);
+      // A command's ceiling counts the wait it declares, so a next waiting for work is not ended as hung (#13008).
+      const ceiling = residentCeilingFor(request.argv, baseEnv);
       // Written synchronously, so it holds even while this command blocks the event loop.
-      try { writeFileSync(busyFile, `${process.pid} ${Date.now()}\n`); } catch { /* Clients then queue as before. */ }
-      const ceiling = residentCommandCeiling(baseEnv);
-      let timer;
-      // Why a race: a command hung on a promise that never settles would hold this process's one turn for ever.
-      const expired = new Promise((done) => {
-        timer = setTimeout(() => {
+      try { fs.writeFile(busyFile, `${process.pid} ${Date.now()} ${ceiling}\n`); } catch { /* Clients then queue as before. */ }
+      try {
+        return await withinCommandCeiling(main(request.argv, { cwd: store.cwd, loadNativeBoard, loadProcessPorts, gateWaitReporter, stdin: process.stdin,
+          stdout: clientStream(store, 'out', request.tty?.stdout === true, request.tty?.columns),
+          stderr: clientStream(store, 'err', request.tty?.stderr === true, request.tty?.columns) }), { ceiling, onCeiling: () => {
           store.send('err', `pullboard: [RESIDENT_COMMAND_CEILING] the resident process ended this command after ${ceiling} ms; run it again, or with PULLBOARD_RESIDENT=0\n`);
           retire('ceiling');
-          done(1);
-        }, ceiling);
-        timer.unref?.();
-      });
-      try {
-        return await Promise.race([expired, main(request.argv, { cwd: store.cwd, loadNativeBoard, loadProcessPorts, gateWaitReporter, stdin: process.stdin,
-          stdout: clientStream(store, 'out', request.tty?.stdout === true, request.tty?.columns),
-          stderr: clientStream(store, 'err', request.tty?.stderr === true, request.tty?.columns) })]);
+          return 1;
+        } });
       } catch (error) {
         store.send('err', `${error?.stack ?? String(error)}\n`);
         return 1;
-      } finally { clearTimeout(timer); }
+      }
     } finally {
-      try { unlinkSync(busyFile); } catch { /* Never written or already gone. */ }
+      try { fs.unlink(busyFile); } catch { /* Never written or already gone. */ }
       running = null;
     }
   };
@@ -359,6 +375,7 @@ function listen() {
   /** Leave the path to the process that holds it, freeing the lock first. */
   const leave = (message) => {
     unlock?.();
+    clearStartLock();
     process.stderr.write(`pullboard resident: ${message}\n`);
     process.exit(0);
   };
@@ -374,20 +391,21 @@ function listen() {
       probe.on('error', () => {
         // A live resident whose backlog is full refuses a connect; taking its path would orphan it with its queue.
         if (holderAlive()) return leave(`the resident process at ${socketPath} is alive but busy`);
-        if (process.platform !== 'win32') try { unlinkSync(socketPath); } catch { /* Already gone. */ }
+        if (process.platform !== 'win32') try { fs.unlink(socketPath); } catch { /* Already gone. */ }
         bind(false);
       });
     });
     server.listen(socketPath, () => {
-      if (process.platform !== 'win32') try { chmodSync(socketPath, 0o600); } catch { /* The board folder is already private to its owner. */ }
+      if (process.platform !== 'win32') try { fs.chmod(socketPath, 0o600); } catch { /* The board folder is already private to its owner. */ }
       ownSocket = socketIdentity();
       // The pid file names the live holder that keeps a busy resident's path from being taken over; without it a busy
       // moment would let a starter take this path, so a process that cannot name itself does not serve.
-      try { writeFileSync(pidFile, `${process.pid}\n`); } catch (error) {
-        try { unlinkSync(socketPath); } catch { /* Already gone. */ }
+      try { fs.writeFile(pidFile, `${process.pid}\n`); } catch (error) {
+        try { fs.unlink(socketPath); } catch { /* Already gone. */ }
         return leave(`cannot record the resident process in ${pidFile}: ${error.code ?? error.message}`);
       }
       unlock();
+      clearStartLock();
       // Idle time counts from when the process can serve, never from a slow start under load.
       lastActive = clock();
       watchIdle();
@@ -401,7 +419,13 @@ listen();
 
 /** Retire once nothing has run for the idle limit, or at once when a successor owns the socket path. */
 function watchIdle() {
-  setInterval(checkIdle, Math.min(IDLE_MS, REPLACED_CHECK_MS)).unref();
+  let probeIdleRunners = null;
+  // Loaded after the process serves, so a resident that only runs commands pays nothing for it [C7,#8325].
+  void (async () => {
+    const [{ idleRunnerTick }, { loadMachineSettings }, { idleRunnerServices }] = await Promise.all([import('../../../../../packages/landing/index.js'), import('../../../../../packages/config/index.js'), import('../ports/suite.js')]);
+    probeIdleRunners = idleRunnerTick({ settings: loadMachineSettings, executionServices: idleRunnerServices(), clock });
+  })().catch(() => {});
+  setInterval(() => { if (!checkIdle()) probeIdleRunners?.(); }, Math.min(IDLE_MS, REPLACED_CHECK_MS)).unref();
 }
 
 /** Retire when nothing has run for the idle limit or the socket path is another's; true when this check retired it. */

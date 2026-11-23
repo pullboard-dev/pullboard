@@ -1,6 +1,5 @@
 /** The operation registry (doctrine CD2, single path): one entry point per machine operation, and a lint that refuses a second one [C7]. */
-import { readFileSync } from 'node:fs';
-import { writeFileSync } from 'node:fs';
+import { fileSystemAdapter } from '../../../../fs/index.js';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { gitSpawnSync } from '../../../../git/index.js';
@@ -10,6 +9,9 @@ import { readText } from '../scan.js';
 import { report } from '../scan.js';
 import { walk } from '../scan.js';
 
+/** Every file read and write goes through the file-system adapter [C7]. */
+const fs = fileSystemAdapter();
+
 export const OPERATION_ENTRIES_BASELINE = 'packages/gate/data/baselines/operation-entries.json';
 const BASELINE_URL = new URL('../../../data/baselines/operation-entries.json', import.meta.url);
 /** Shipped source files: each app's and package's src/ and bin/ trees, never tests or fixtures. */
@@ -17,6 +19,8 @@ const SOURCE = /^(?:apps|packages)\/[^/]+\/(?:src|bin)\/(?:.*\/)?[^/]+\.[cm]?js$
 const CHILD = /(?<![\w$.])(?:spawnSync|execFileSync|execFile|execSync|spawn|fork)\s*\(/u;
 /** An update-ref of a trunk ref (a name holding trunk, or refs/heads/main), or a push whose destination is a trunk or ref name. */
 const TRUNK_MOVE = /['"`]update-ref['"`]\s*,\s*(?:['"`]refs\/heads\/main['"`]|(?:[\w$]+\.)*\w*[Tt]runk\w*(?:\.ref)?\s*[,\]])|['"`]push['"`][^\n]*:\$\{\s*(?:[\w$]+\.)*(?:\w*[Tt]runk\w*|ref)\s*\}/u;
+/** A write followed within a few lines by a rename: a private copy of the atomic state-file writer [#6740]. */
+const WRITE_THEN_RENAME = /\bwriteFile(?:Sync)?\s*\([\s\S]{0,400}?\brename(?:Sync)?\s*\(/u;
 const TEST_RUNNER = /run-tests\.js|['"`]--test['"`]/u;
 
 /**
@@ -27,12 +31,16 @@ const TEST_RUNNER = /run-tests\.js|['"`]--test['"`]/u;
 export const OPERATIONS = Object.freeze([
   { name: 'run-tests', entry: 'apps/cli/src/io/run/tests.js', why: 'spawns the test runner',
     forwards: ['apps/cli/src/io/run/tests.js', 'packages/gate/bin/run-tests.js'],
+    // The one named adapter: it runs node --test in a throwaway copy outside any checkout, where the entry cannot run (#8055).
+    adapters: ['packages/sandbox/src/io/mutate.js'],
     marks: code => (TEST_RUNNER.test(code) ? code.search(CHILD) : -1) },
   { name: 'dispatch-gates', entry: 'apps/cli/src/io/submit/pull.js', why: 'defines a gate dispatch',
     marks: code => code.search(/export\s+(?:async\s+)?function\s+(?:offer|dispatch|start)\w*Gate\w*\s*\(/u) },
   { name: 'execute-gate', entry: 'packages/gate/src/io/execution.js', why: 'defines a gate runner', from: 'dispatch-gates',
     marks: code => code.search(/export\s+(?:async\s+)?function\s+run\w*Gate\w*\s*\(/u) },
   { name: 'landing', entry: 'packages/api/src/io/landing.js', why: 'defines a landing',
+    // The one named adapter: landing one accepted item by hand runs the landing job's own merge step and records the bypassed hold (#3775).
+    adapters: ['packages/landing/src/io/land/hand.js'],
     marks: code => code.search(/export\s+(?:async\s+)?function\s+(?:land|land[A-Z]\w*|offerLanding\w*|runLanding\w*)\s*\(/u) },
   { name: 'record-proof', entry: 'packages/store/src/io/receipts.js', why: 'defines a proof or clause-tick writer',
     marks: code => code.search(/export\s+(?:async\s+)?function\s+record\w*(?:Ticks?|Proof|ProofRun)\s*\(/u) },
@@ -48,6 +56,8 @@ export const OPERATIONS = Object.freeze([
     marks: code => code.search(/\bAtomics\s*\.\s*wait\s*\(/u) },
   { name: 'move-trunk', entry: 'packages/landing/src/io/step/publish.js', why: 'moves the trunk ref or pushes to main',
     marks: code => code.search(TRUNK_MOVE) },
+  { name: 'write-state-file', entry: 'packages/store/src/io/atomic.js', why: 'writes a file, then renames it into place',
+    marks: code => code.search(WRITE_THEN_RENAME) },
 ]);
 
 /** A comment inside a template-string script: a line comment that starts its line, or a block comment. */
@@ -82,8 +92,8 @@ function withoutComments(source) {
 export function operationSites(source, path) {
   if (!SOURCE.test(path)) return [];
   const code = withoutComments(source);
-  return OPERATIONS.flatMap(({ name, entry, why, marks }) => {
-    if (path === entry) return [];
+  return OPERATIONS.flatMap(({ name, entry, why, marks, adapters }) => {
+    if (path === entry || adapters?.includes(path)) return [];
     const at = marks(code);
     return at < 0 ? [] : [{ path, line: lineAt(source, at), operation: name, text: `${why} outside ${entry}, the one ${name} entry point; call it instead [C7]` }];
   });
@@ -127,7 +137,8 @@ export function operationEntryGrowth(sites, baseline) {
 export function operationRatchetGrowth(baseline, accepted) {
   if (!accepted) return [];
   const allowed = name => [...(accepted[name] ?? []), ...(accepted[OPERATIONS.find(row => row.name === name)?.from] ?? [])];
-  return Object.entries(baseline).filter(([name]) => name !== FORWARDS_KEY).flatMap(([name, files]) => files.filter(file => !allowed(name).includes(file))
+  // An operation main's baseline does not list yet is a first record, not growth; once main lists it, its rows may only go.
+  return Object.entries(baseline).filter(([name]) => name !== FORWARDS_KEY && Object.hasOwn(accepted, name)).flatMap(([name, files]) => files.filter(file => !allowed(name).includes(file))
     .map(file => ({ path: OPERATION_ENTRIES_BASELINE, line: 1, text: `${name} gains a second entry point ${file}; the entry-point count may only fall [C7]` })));
 }
 
@@ -152,7 +163,7 @@ function mainBaseline(root) {
  */
 export function operationEntryProblems(root) {
   let baseline;
-  try { baseline = JSON.parse(readFileSync(resolve(root, OPERATION_ENTRIES_BASELINE), 'utf8')); } catch { return []; } // a project without the baseline has nothing to judge
+  try { baseline = JSON.parse(fs.readFile(resolve(root, OPERATION_ENTRIES_BASELINE), 'utf8')); } catch { return []; } // a project without the baseline has nothing to judge
   return [...operationEntryGrowth(operationReport(root), baseline), ...operationRatchetGrowth(baseline, mainBaseline(root))]
     .map(row => `${row.path}:${row.line}: ${row.text}`);
 }
@@ -161,10 +172,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const root = resolve(process.argv.slice(2).find(value => !value.startsWith('--')) ?? process.cwd());
   const sites = operationReport(root);
   if (process.argv.includes('--report')) console.log(JSON.stringify(operationEntryFiles(sites), null, 2));
-  else if (process.argv.includes('--write')) writeFileSync(BASELINE_URL, JSON.stringify(operationEntryFiles(sites), null, 2) + '\n'); // first record only
+  else if (process.argv.includes('--write')) fs.writeFile(BASELINE_URL, JSON.stringify(operationEntryFiles(sites), null, 2) + '\n'); // first record only
   else {
-    const baseline = JSON.parse(readFileSync(BASELINE_URL, 'utf8'));
-    if (process.argv.includes('--ratchet')) writeFileSync(BASELINE_URL, JSON.stringify(tightenOperationBaseline(sites, baseline), null, 2) + '\n');
+    const baseline = JSON.parse(fs.readFile(BASELINE_URL, 'utf8'));
+    if (process.argv.includes('--ratchet')) fs.writeFile(BASELINE_URL, JSON.stringify(tightenOperationBaseline(sites, baseline), null, 2) + '\n');
     else report(operationEntryGrowth(sites, baseline));
   }
 }

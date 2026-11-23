@@ -1,7 +1,7 @@
 /** A real SQLite history delivers refused landing notices and escalates only unacknowledged failures [B3,R3,A6,C7]. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fixtureBoard } from '../../../../apps/cli/tests/fixtures/board.js';
+import { fixtureBoard } from '../../../board/tests/fixtures/board.js';
 import { register } from '../../../store/index.js';
 import { withdraw } from '../../../store/index.js';
 import { addItem } from '../../../store/index.js';
@@ -30,27 +30,38 @@ function fixture(t) {
   return { board, builder, item, batch, publish, advance: minutes => { at += minutes * 60_000; } };
 }
 
-test('a refused batch shouts its item and code, then escalates after fifteen unanswered minutes [B3,R3,A6,C7]', t => {
+test('health.landing.refused-shouts-escalates: a refused batch shouts its item and code, then escalates after fifteen unanswered minutes [B3,R3,A6,C7]', t => {
   const box = fixture(t);
   const revision = box.board.db.prepare('SELECT MAX(event_id) AS n FROM event').get().n;
-  recordHealthFindings(box.board, { agentId: 'coordinator', observedRevision: revision,
-    findings: [{ key: 'existing', cause: 'EXISTING', item: null, subject: 'another issue', title: 'waiting',
-      since: box.batch.updatedAt, why: 'another cause', next: 'continue its repair', owner: { who: 'coordinator' } }] });
-  assert.ok(box.publish());
-  const coordinator = box.board.db.prepare("SELECT * FROM shout WHERE shout_to='coordinator' ORDER BY shout_id DESC").all();
-  assert.ok(coordinator.some(row => row.shout_text.includes('#' + box.item) && row.shout_text.includes('COMMIT_HEADER_LONG')));
+  const existing = { key: 'existing', cause: 'EXISTING', item: null, subject: 'another issue', title: 'waiting',
+    since: box.batch.updatedAt, why: 'another cause', next: 'continue its repair', owner: { who: 'coordinator' } };
+  recordHealthFindings(box.board, { agentId: 'coordinator', observedRevision: revision, findings: [existing] });
+  const observation = box.publish();
+  assert.ok(observation);
+  assert.ok(observation.findings.some(row => row.title.includes('COMMIT_HEADER_LONG') && row.subject === '#' + box.item), 'the finding names its item and code');
+  const digests = () => box.board.db.prepare("SELECT * FROM shout WHERE shout_to='coordinator' AND shout_text LIKE 'Digest:%' ORDER BY shout_id DESC").all();
+  assert.deepEqual(digests(), [], 'a routine finding is buffered inside the digest window, not shouted at once');
   assert.equal(box.publish(), null, 'an unchanged finding is not shouted twice');
+  box.advance(10);
+  recordHealthFindings(box.board, { agentId: 'coordinator', observedRevision: box.board.db.prepare('SELECT MAX(event_id) AS n FROM event').get().n,
+    findings: [...landingFailureFindings(box.board), existing] });
+  assert.ok(digests().some(row => row.shout_text.includes('#' + box.item)), 'the coordinator digest line names the refused item once the window has passed');
+  assert.equal(digests().length, 1, 'one digest line, not one per finding');
   const active = JSON.parse(box.board.db.prepare("SELECT event_detail FROM event WHERE event_kind='health-scan' ORDER BY event_id DESC LIMIT 1").get().event_detail).active;
   assert.ok(active.some(row => row.key === 'existing'), 'a landing notice never clears unrelated health');
-  box.advance(14);
+  box.advance(4);
   assert.equal(landingFailureFindings(box.board)[0].owner.who, 'coordinator');
   box.advance(1);
-  box.publish();
+  const escalation = box.publish();
+  assert.ok(escalation.findings.some(row => row.owner.who === 'person' && row.title.includes('COMMIT_HEADER_LONG') && row.subject === '#' + box.item), 'the escalated finding names its item and code');
+  box.advance(10);
+  recordHealthFindings(box.board, { agentId: 'coordinator', observedRevision: box.board.db.prepare('SELECT MAX(event_id) AS n FROM event').get().n,
+    findings: [...landingFailureFindings(box.board), existing] });
   const person = box.board.db.prepare("SELECT * FROM shout WHERE shout_to='person'").all();
-  assert.ok(person.some(row => row.shout_text.includes('#' + box.item) && row.shout_text.includes('COMMIT_HEADER_LONG')));
+  assert.ok(person.some(row => row.shout_text.startsWith('Digest:') && row.shout_text.includes('#' + box.item)), 'the person digest line names the escalated item');
 });
 
-test('only an explicit coordinator acknowledgement answers a landing failure [B3,R3,A6,C7]', t => {
+test('health.landing.ack-coordinator-only: only an explicit coordinator acknowledgement answers a landing failure [B3,R3,A6,C7]', t => {
   const box = fixture(t); box.publish();
   appendFact(box.board, box.item, { agentId: box.builder, kind: 'note', text: 'Landing batch refused-batch: acknowledged' });
   box.advance(15);
@@ -61,7 +72,7 @@ test('only an explicit coordinator acknowledgement answers a landing failure [B3
   assert.equal(landingFailureFindings(box.board)[0].owner.who, 'coordinator');
 });
 
-test('a later landing retires the failed batch instead of raising a stale exception [B3,R3,A6,C7]', t => {
+test('health.landing.later-landing-retires: a later landing retires the failed batch instead of raising a stale exception [B3,R3,A6,C7]', t => {
   const box = fixture(t); box.publish();
   atomic(box.board, () => logEvent(box.board, 'coordinator', 'landing_batch', null,
     { batch: { ...box.batch, id: 'landed-batch', state: 'landed', refusal: null } }));
@@ -70,7 +81,7 @@ test('a later landing retires the failed batch instead of raising a stale except
   assert.equal(box.publish(), null);
 });
 
-test('clause 1: a refused batch whose items all landed by another path raises no finding, one still open does [B3,R3,A6,C7]', t => {
+test('health.landing.landed-elsewhere-quiet: clause 1: a refused batch whose items all landed by another path raises no finding, one still open does [B3,R3,A6,C7]', t => {
   const box = fixture(t);
   assert.equal(landingFailureFindings(box.board).length, 1, 'an unlanded item keeps the finding');
   const other = addItem(box.board, { by: 'coordinator', lane: 'core', title: 'Second', criterion: 'It holds.' });

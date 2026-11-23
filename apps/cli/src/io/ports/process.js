@@ -16,7 +16,7 @@ export function gateWaitReporter(io) {
   return (wait) => {
     if (report) return report(wait);
     // Lines queue on one shared load, so they print in the order they arrived.
-    ready ??= import('../../../../../packages/gate/index.js').then(({ gateWaitReporter: reporter }) => { report = reporter(io); });
+    ready ??= import('../../../../../packages/gate/heavy.js').then(({ gateWaitReporter: reporter }) => { report = reporter(io); });
     return ready.then(() => report(wait));
   };
 }
@@ -37,8 +37,8 @@ export function loadProcessPorts() {
     scheduleCheckpoint: (...args) => import('../../../../../packages/outbox/index.js').then(m => m.scheduleCheckpoint(...args)),
     requestCheckpointCheck: (...args) => import('../../../../../packages/outbox/index.js').then(m => m.requestCheckpointCheck(...args)),
     outboxPolicy: () => import('../../../../../packages/outbox/index.js').then(m => ({ acknowledgedOperations: m.ACKNOWLEDGED_OPERATIONS, outboxQueueable: m.outboxQueueable })),
-    flushOutbox: (...args) => import('../../../../../packages/outbox/index.js').then(m => m.flushOutbox(...args)),
-    queueMove: (...args) => import('../../../../../packages/outbox/index.js').then(m => m.queueMove(...args)),
+    flushOutbox: (...args) => Promise.all([import('../../../../../packages/outbox/index.js'), import('../outbox-shadow.js')]).then(([m, shadow]) => shadow.withOutboxShadow(m)).then(m => m.flushOutbox(...args)),
+    queueMove: (...args) => Promise.all([import('../../../../../packages/outbox/index.js'), import('../outbox-shadow.js')]).then(([m, shadow]) => shadow.withOutboxShadow(m)).then(m => m.queueMove(...args)),
     outboxHasPendingCreatedItem: (...args) => import('../../../../../packages/outbox/index.js').then(m => m.outboxHasPendingCreatedItem(...args)),
     checkpointWorker: fileURLToPath(new URL('../../../../lib/src/io/worker/checkpoint/relay.js', import.meta.url)),
     hookWorker: fileURLToPath(new URL('../hook/work.js', import.meta.url)),

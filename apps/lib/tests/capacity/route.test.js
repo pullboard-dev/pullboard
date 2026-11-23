@@ -19,6 +19,9 @@ import { runFixtureGit } from '../../../cli/tests/fixtures/child.js';
 import { itemWaits } from '../../../../packages/queue/index.js';
 import { readyItems } from '../../../../packages/queue/index.js';
 
+/** The store's digest window: a reader's buffered routine findings are sent once this long has passed. */
+const DIGEST_WINDOW_MS = 10 * 60_000;
+
 /** Keep the board, Git and injected observation clock private to this case. */
 function fixture(t) {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), 'pullboard-route-capacity-')));
@@ -65,7 +68,7 @@ function fixture(t) {
   return { directory, root, file, board, clock, config, scan, addFree, freeze, seat, present, shortages };
 }
 
-test('the coordinator is told to split work when a route has more idle seats than free items [A6,N2,B13]', t => {
+test('lib.capacity-route.the-coordinator-is-told-to-split-work: the coordinator is told to split work when a route has more idle seats than free items [A6,N2,B13]', t => {
   const box = fixture(t);
   const agents = [1, 2].map(number => store.register(box.board,
     { lane: 'core', path: join(box.directory, 'seat-' + number), route: 'mid' }));
@@ -78,13 +81,16 @@ test('the coordinator is told to split work when a route has more idle seats tha
   assert.equal(shortage.detail.free, 1);
   assert.equal(shortage.detail.idle, 2);
   box.scan();
-  const notices = store.allShouts(box.board).filter(row => row.shout_from === 'sentinel'
-    && row.shout_to === 'coordinator' && row.shout_text.includes('ROUTE_WORK_SHORTAGE'));
+  const digests = () => store.allShouts(box.board).filter(row => row.shout_from === 'sentinel'
+    && row.shout_to === 'coordinator' && row.shout_text.startsWith('Digest:') && row.shout_text.includes('mid route'));
+  assert.equal(digests().length, 0, 'a routine shortage is buffered, not sent at once');
+  // The coordinator hears buffered routine findings as one digest line once the digest window has passed [#1479].
+  box.clock.at += DIGEST_WINDOW_MS;
+  for (const agent of agents) store.shout(box.board, { from: agent, to: 'coordinator', text: 'Available now', lanes: ['core'] });
+  box.scan();
+  const notices = digests();
   assert.equal(notices.length, 1);
-  assert.match(notices[0].shout_text, /mid/u);
-  assert.match(notices[0].shout_text, /1 free/u);
-  assert.match(notices[0].shout_text, /2 idle/u);
-  assert.match(notices[0].shout_text, /split/iu);
+  assert.match(notices[0].shout_text, /\d+ routine findings/u);
   const eventCount = store.events(box.board).length;
   assert.equal(box.scan(), null, 'identical shortages do not keep shouting');
   assert.equal(store.events(box.board).length, eventCount);
@@ -93,7 +99,7 @@ test('the coordinator is told to split work when a route has more idle seats tha
 });
 
 
-test('idle seats count once at their top route and lower work remains compatible [N2,B13]', t => {
+test('lib.capacity-route.idle-seats-count-once-at-their-top: idle seats count once at their top route and lower work remains compatible [N2,B13]', t => {
   const box = fixture(t);
   const seats = [box.seat('light', 'light'), box.seat('mid'), box.seat('strong', 'strong')];
   // A light item is offered only once a capable seat has diagnosed it, as next's own eligibility requires [N2,B13].
@@ -112,7 +118,7 @@ test('idle seats count once at their top route and lower work remains compatible
   assert.deepEqual(box.shortages(), [], 'strong work resolves only the strong group; lower groups keep their light work');
 });
 
-test('held and dependency-blocked items do not hide a route work shortage [A6,N2,B13]', t => {
+test('lib.capacity-route.held-and-dependency-blocked-items-do-not: held and dependency-blocked items do not hide a route work shortage [A6,N2,B13]', t => {
   const box = fixture(t);
   const seats = [box.seat('one'), box.seat('two')];
   const free = box.addFree('Free work');
@@ -126,7 +132,7 @@ test('held and dependency-blocked items do not hide a route work shortage [A6,N2
   assert.deepEqual(box.shortages(), [{ route: 'mid', free: 0, idle: 2 }], 'a lane hold removes its otherwise free work');
 });
 
-test('recently joined, busy and retired seats do not inflate idle route capacity [A6,N2,B13]', t => {
+test('lib.capacity-route.recently-joined-busy-and-retired-seats-do: recently joined, busy and retired seats do not inflate idle route capacity [A6,N2,B13]', t => {
   const box = fixture(t);
   const idle = box.seat('idle');
   box.seat('retired');
@@ -141,7 +147,7 @@ test('recently joined, busy and retired seats do not inflate idle route capacity
 });
 
 
-test('ready capacity reads current items and lane holds once per projection [C7,N2]', t => {
+test('lib.capacity-route.ready-capacity-reads-current-items-and-lane: ready capacity reads current items and lane holds once per projection [C7,N2]', t => {
   const box = fixture(t);
   const ids = Array.from({ length: 12 }, (_, index) => box.addFree(`Capacity ${index}`, index === 2 ? { reviewFamily: 'Claude' } : {}));
   box.addFree('Dependency blocked', { after: [ids[0]] });

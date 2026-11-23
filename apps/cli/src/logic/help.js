@@ -1,6 +1,7 @@
 /** Help declarations and command phrases stay independent of CLI/server initialization [N26]. */
 import { VERSION } from '../../../../packages/config/index.js';
 import { ALL_HELP } from './help/sections.js';
+import { RELEASE_REASON_LINES } from './help/work.js';
 import { WHY_EXPLANATION } from './why.js';
 import { WHY_FLAG } from './why.js';
 import { cleanFlag } from './help/flag-meanings.js';
@@ -50,7 +51,7 @@ const HELP_EXAMPLES = {
   status: 'pullboard status', view: 'pullboard view', digest: 'pullboard digest --out briefing.md', mcp: 'pullboard mcp', flow: 'pullboard flow replay --json', stats: 'pullboard stats --since 2026-10-08', log: 'pullboard log 12', ledger: 'pullboard ledger',
   relay: 'pullboard relay on --all', 'relay recover': 'pullboard relay recover --skip 12', sync: 'pullboard sync',
   'lane add': 'pullboard lane add web --owns apps/web/', lane: 'pullboard lane add web --owns apps/web/',
-  queue: 'pullboard queue', roadmap: 'pullboard roadmap', rigor: 'pullboard rigor', 'rigor quality': 'pullboard rigor quality --rule silent-catch', 'rigor draft': 'pullboard rigor draft "refusal:MERGE_LOST" "Merges keep every hunk" --check "node bin/checks/merges.js" --red 0123456 --green 89abcde', milestone: 'pullboard milestone add "0.7.0"',
+  queue: 'pullboard queue', coordinate: 'pullboard coordinate', split: 'pullboard split 12', moves: 'pullboard moves', roadmap: 'pullboard roadmap', rigor: 'pullboard rigor', 'rigor quality': 'pullboard rigor quality --rule silent-catch', 'rigor draft': 'pullboard rigor draft "refusal:MERGE_LOST" "Merges keep every hunk" --check "node bin/checks/merges.js" --red 0123456 --green 89abcde', milestone: 'pullboard milestone add "0.7.0"',
   'milestone order': 'pullboard milestone order "0.7.0" 13,12 --reason "the release notes need it first"',
   'milestone pin': 'pullboard milestone pin "0.7.0" 13 --reason "the release notes need it first"',
   'milestone sink': 'pullboard milestone sink "0.7.0" 12 --reason "waits on a design answer"',
@@ -85,7 +86,7 @@ const HELP_ALIASES = {
   lane: { usage: 'pullboard lane add <name> --owns <path>[,<path>]', source: 'lane add' },
   status: { usage: 'pullboard status [--all]', source: 'whoami' },
   done: { usage: 'pullboard done <id> [--wait]', source: 'submit <id>' },
-  inbox: { usage: 'pullboard inbox', source: null, extraFlags: ['--acted-on <interrupt-ids>'] },
+  inbox: { usage: 'pullboard inbox', source: null, extraFlags: ['--acted-on <interrupt-ids>', '--archive <shout-ids>'] },
   'check accept': { usage: 'pullboard check accept <id>', source: 'check accept' },
   relay: { source: 'relay', every: true },
   lifecycle: { usage: 'pullboard lifecycle', source: null },
@@ -113,12 +114,18 @@ const HELP_ALIASES = {
   'hook pre-push': { usage: 'pullboard hook pre-push', source: 'hook' },
 };
 
-const HELP_FLAG_EXPLANATIONS = {
+export const HELP_FLAG_EXPLANATIONS = {
+  '--done': 'next: submit the one build claim this seat holds, as pullboard submit does, then answer as next does',
+  '--stuck': 'next: release the one build claim this seat holds as BLOCKED with this reason, then answer as next does',
   '--take': 'next: take one eligible item in this seat; handoff: take the named existing hand-off',
   '--after': 'ids or repo#id; claiming waits for verified items on their own boards',
+  '--after-gate': 'ids; claiming waits until each one passes its gate, and show lists them apart from --after',
+  '--from-record': 'add: file the item from the accepted record snapshot with this sha256 hash; its rows, bar and check fill the item and its text is quoted in the brief',
   '--blueprint': 'start from a bundled blueprint or a JSON file; repeat it for one product, one architecture and any practice blueprints',
   '--brief': 'what a cold agent needs',
   '--check': 'the command that proves it',
+  '--needs': 'the abilities an agent needs to build it, browser and gui, comma separated; an empty string clears them',
+  '--readiness': 'the command that tells whether the item is ready to start; an empty string clears it',
   '--expected-minutes': 'positive expected build minutes, or unknown to clear the estimate',
   '--check-timing': 'coordinator-only true|false, frozen exclusive timing admission for the check',
   '--conflict': 'one conflicting file, exactly as Git names it; repeat it for each file',
@@ -132,12 +139,14 @@ const HELP_FLAG_EXPLANATIONS = {
   '--note': 'what was checked stays with the receipt',
   '--note-file': 'keeps quotes, $ and backticks intact',
   '--private': 'keeps an added item in this device-local repo board, or selects that board for move IDs',
+  '--level': 'sets which work the model can take',
   '--route': 'sets which work the model can take',
   '--source': 'where the person gave the ruling; required with --doctrine',
 };
 
 /** Lines a command's own help adds after its example. */
 const HELP_NOTES = {
+  release: RELEASE_REASON_LINES,
   serve: [
     'This is the board API (JSON, behind the session secret in its printed address); it serves no page.',
     'To see the board in a browser, run pullboard view.',

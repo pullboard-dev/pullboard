@@ -7,6 +7,7 @@ import {
   tapTarget,
   machine,
   project,
+  SPEC,
   startView,
   boardOf,
   chromeExecutable,
@@ -39,15 +40,15 @@ export function demoWidthTest(only, phase = 'both') {
   if (!executable) return t.skip('Install Chrome or set PULLBOARD_CHROME for viewport checks.');
 
   const box = machine();
-  const demo = project(box, 'phone-demo');
-  const other = project(box, 'other-demo');
-  box.run(demo.repo, 'add', 'web', 'Starter item', '--specs', 'G1', '--criterion', 'visible in the detail pane');
+  const demo = project(box, 'phone-demo', SPEC, {}, { plumbing: true });
+  const other = project(box, 'other-demo', SPEC, {}, { bare: true, plumbing: true }); // listed in the project picker only, so it needs no checkout or seat [#8366]
+  await box.inProcess(demo.repo, 'add', 'web', 'Starter item', '--specs', 'G1', '--criterion', 'visible in the detail pane');
   const wrapTitle = 'word boundary test ' + 'abcdef0123456789'.repeat(12);
-  box.run(demo.repo, 'add', 'web', wrapTitle, '--specs', 'G1', '--criterion', 'the activity title wraps without splitting words');
-  box.run(demo.repo, 'shout', 'person', 'Should the phone demo ship?', '--decision');
-  box.run(demo.web, 'shout', 'coordinator', 'Should this waiting ask span the full row?', '--decision', '--kind', 'question');
-  if (only === 1280) box.run(demo.repo, 'shout', 'person', 'Should the desktop demo ship?', '--decision'); // filed before the view opens, so the feed already holds it
-  const view = await startView(box);
+  await box.inProcess(demo.repo, 'add', 'web', wrapTitle, '--specs', 'G1', '--criterion', 'the activity title wraps without splitting words');
+  await box.inProcess(demo.repo, 'shout', 'person', 'Should the phone demo ship?', '--decision');
+  await box.inProcess(demo.web, 'shout', 'coordinator', 'Should this waiting ask span the full row?', '--decision', '--kind', 'question');
+  if (only === 1280) await box.inProcess(demo.repo, 'shout', 'person', 'Should the desktop demo ship?', '--decision'); // filed before the view opens, so the feed already holds it
+  const view = await startView(box, { inProcess: true });
   const profile = join(box.dir, 'chrome-profile'); // under the scratch machine, which the fixtures remove at exit
   mkdirSync(profile);
   let chrome;
@@ -59,7 +60,7 @@ export function demoWidthTest(only, phase = 'both') {
       if (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error') {
         consoleErrors.push(message.params.args.map((arg) => arg.value ?? arg.description ?? '').join(' '));
       }
-      if (message.method === 'Log.entryAdded' && message.params.entry.level === 'error') consoleErrors.push(message.params.entry.text);
+      if (message.method === 'Log.entryAdded' && message.params.entry.level === 'error') consoleErrors.push(message.params.entry.url ? `${message.params.entry.text} (${message.params.entry.url})` : message.params.entry.text);
     });
     await chrome.send('Log.enable');
 
@@ -129,6 +130,8 @@ export function demoWidthTest(only, phase = 'both') {
     await chrome.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 900, deviceScaleFactor: 1, mobile: false });
     await chrome.waitFor("document.readyState === 'complete' && !!document.querySelector('[data-tab=items]')");
     await chrome.waitFor("document.readyState === 'complete' && !document.body.classList.contains('loading')");
+    // The Menu button's ruling badge fills in once the board loads and widens the button, so press it only after the count shows.
+    await chrome.waitFor("!!document.querySelector('#menu-rulings')?.textContent.trim()");
     await pressTab(chrome, 'items');
     await chrome.waitFor("document.readyState === 'complete' && !!document.querySelector('#chain .row')");
     if (pages) await assertFirstStateDelay(chrome, t);
@@ -194,7 +197,7 @@ export function demoWidthTest(only, phase = 'both') {
             assert.equal(fit.title, wrapTitle, `${width}: the full title stays available in the title attribute`);
           }
           if (tab === 'shouts') {
-            await click('[data-shout-thread="none"]');
+            await click('[data-shout-thread^="from:"]');
             await waitRendered(['#feed .sx-tp', '#feed .sx-msg .sx-tx', '#feed [data-reply] input']);
             const open = JSON.parse(await chrome.stable(`JSON.stringify((() => {
               const rect = e => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
@@ -237,7 +240,7 @@ export function demoWidthTest(only, phase = 'both') {
         await submit('#shout-form');
         await chrome.waitFor(`document.querySelector('#feed').innerText.includes('Phone shout ${width}')`);
 
-        await click('[data-shout-thread="none"]');
+        await click('[data-shout-thread^="from:"]');
         await chrome.waitFor("!!document.querySelector('#feed [data-go]')");
         const decision = await chrome.stable("document.querySelector('#feed [data-go]')?.getAttribute('data-go')");
         assert.ok(decision, `${width}: a decision is offered for answer`);
@@ -405,6 +408,7 @@ export function demoWidthTest(only, phase = 'both') {
             t.diagnostic(JSON.stringify({ width, answerLifecycleCapture, answerLifecycleCaptureError }));
         }
 
+        await pressTab(chrome, 'activity'); // the Lanes fold, its hold form and its Release buttons live on the Activity page, not Shouts
         await fill('#hold-lane', 'web');
         await fill('#hold-reason', `Phone hold ${width}`);
         await submit('#hold-form');

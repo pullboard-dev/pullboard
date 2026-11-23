@@ -1,12 +1,4 @@
 /** Private attribution checkpoints; only numeric summaries leave this local ledger [N2]. */
-import { closeSync } from 'node:fs';
-import { existsSync } from 'node:fs';
-import { mkdirSync } from 'node:fs';
-import { openSync } from 'node:fs';
-import { readFileSync } from 'node:fs';
-import { renameSync } from 'node:fs';
-import { unlinkSync } from 'node:fs';
-import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentSessionDigest } from '../../../light.js';
 import { pruneCursors } from './cursor.js';
@@ -19,24 +11,27 @@ import { sharedAfter } from './shared/ledger.js';
 import { Refused } from '../../../../kernel/index.js';
 import { SPLIT_COUNTS } from './usage.js';
 import { unknownInputSplit } from './usage.js';
+import { fileSystemAdapter } from '../../../../fs/index.js';
+
+const fs = fileSystemAdapter();
 
 /** Serialize a short local ledger mutation; never hold this lock while awaiting a relay. */
 function change(info, work) {
   const directory = join(info.commonDir, 'pullboard');
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  fs.mkdir(directory, { recursive: true, mode: 0o700 });
   const file = join(directory, 'cost-ledger.json');
   const lock = file + '.lock';
   let fd;
-  try { fd = openSync(lock, 'wx', 0o600); }
+  try { fd = fs.open(lock, 'wx', 0o600); }
   catch { throw new Refused('USAGE_LEDGER', 'the private usage ledger is busy or unwritable; retry a native claim, submit or release after its current writer finishes'); }
   try {
-    const state = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { active: [], totals: {} };
+    const state = fs.exists(file) ? JSON.parse(fs.readFile(file, 'utf8')) : { active: [], totals: {} };
     const result = work(state);
     const temporary = file + `.${process.pid}.tmp`;
-    writeFileSync(temporary, JSON.stringify(state), { mode: 0o600 });
-    renameSync(temporary, file);
+    fs.writeFile(temporary, JSON.stringify(state), { mode: 0o600 });
+    fs.rename(temporary, file);
     return result;
-  } finally { closeSync(fd); unlinkSync(lock); }
+  } finally { fs.close(fd); fs.unlink(lock); }
 }
 
 /** A model's cumulative known partial values and visibly unknown totals. */
@@ -177,5 +172,43 @@ export function usageCheckpoint(info, { agent, item, operation, model, now = Dat
     for (const entry of state.active) entry.ambiguous = Boolean(entry.session && state.active.some((peer) => peer !== entry && peer.session === entry.session));
     return { items: Object.values(state.totals).filter((value) => value.agentId === agent && value.revision > (existing.find((row) => row.item === value.item)?.revision ?? 0)).map((value) => structuredClone(value)),
       sharedSessions: Object.values(state.sharedTotals).filter((value) => value.seats.includes(agent) && value.revision > (existingShared.find((row) => row.id === value.id)?.revision ?? 0)).map((value) => structuredClone(value)) };
+  });
+}
+
+/** The counter fields of one coordinator usage row. */
+const COORDINATOR_FIELDS = ['inputTokens', 'outputTokens', ...SPLIT_COUNTS];
+
+/**
+ * The coordinator session's usage since the last acknowledged record, as model rows, or null when nothing grew.
+ * Reads only the bytes past the session log's cursor. The board keeps one immutable row per session id, so the first
+ * record keeps the session id and each later one is `<session id>.<n>` holding only the growth since the one before [C7,#9685].
+ */
+export function coordinatorUsagePending(info, { session, source, now }) {
+  return change(info, (state) => {
+    state.cursors ??= {};
+    const snapshot = sessionSnapshot(source, undefined, now, state.cursors);
+    if (!snapshot) return null;
+    const seen = state.coordinator?.[session] ?? { count: 0, totals: {} };
+    const records = [];
+    for (const [model, total] of Object.entries(snapshot.totals)) {
+      const before = seen.totals[model] ?? Object.fromEntries(COORDINATOR_FIELDS.map(name => [name, 0]));
+      const grown = Object.fromEntries(COORDINATOR_FIELDS.map(name => [name,
+        total[name] !== null && before[name] !== null && total[name] >= before[name] ? total[name] - before[name] : null]));
+      if (COORDINATOR_FIELDS.every(name => grown[name] === 0)) continue;
+      const unknown = grown.inputTokens === null || grown.outputTokens === null;
+      records.push({ model, ...grown, knownInputTokens: grown.inputTokens ?? 0, knownOutputTokens: grown.outputTokens ?? 0, wallMs: 0,
+        unknownReasons: unknown ? ['native-counter-unreadable-or-decreased'] : [] });
+    }
+    if (!records.length) return null;
+    return { id: seen.count === 0 ? session : `${session.slice(0, 120)}.${seen.count}`, records, totals: structuredClone(snapshot.totals) };
+  });
+}
+
+/** Remember that the board holds the usage `coordinatorUsagePending` named, so the next record carries only newer growth. */
+export function coordinatorUsageAcknowledge(info, { session, totals }) {
+  return change(info, (state) => {
+    state.coordinator ??= {};
+    const seen = state.coordinator[session] ?? { count: 0, totals: {} };
+    state.coordinator[session] = { count: seen.count + 1, totals };
   });
 }

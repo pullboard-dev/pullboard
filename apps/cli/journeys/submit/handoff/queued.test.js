@@ -8,8 +8,8 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { inProcessHooksOn } from '../../../tests/fixtures/hook/mode.js';
 import { AGENT_SHELL_MARKERS } from '../../../../../packages/kernel/index.js';
-import { fixtureAdd } from '../../../tests/fixtures/testkit.js';
 import { fixtureJoin } from '../../../tests/fixtures/testkit.js';
 import {
   document,
@@ -20,9 +20,11 @@ import {
 } from '../../../tests/fixtures/submit/handoff.js';
 import { settledGateJob } from '../../../tests/fixtures/submit/settle.js';
 
-test('queued submit returns before its gate and remains bound when the builder commits and claims again [B5,V4,H16,E18]', async t => {
-  // The builder holds its next two builds beside the gated ones, so the seat names a cap of two [B5].
-  const box = fixture(t, { companion: true, perSeat: 2 });
+test('cli.journeys-submit-handoff-queued.queued-submit-returns-before-its-gate: clause 1: queued submit returns before its gate and remains bound when the builder commits and claims again [B5,V4,H16,E18]', async t => {
+  // The builder holds two queued builds beside its second and third live claims, so the seat names a cap of four [B5].
+  const box = await fixture(t, { companion: true, perSeat: 4, fourth: true });
+  assert.equal(inProcessHooksOn(box.env), true, 'the fixture uses the default in-process hooks');
+  const fourth = box.fourth;
   // The gate holds on its release file while the builder moves on, so no submit waits for the queue to settle.
   box.env.PULLBOARD_FIXTURE_UNSETTLED = '1';
   const author = join(box.dir, 'companion-author');
@@ -44,14 +46,13 @@ test('queued submit returns before its gate and remains bound when the builder c
   assert.equal(state(box, box.id).item.item_status, 'claimed', 'unproved work is never reviewable');
   assert.equal(gateJob(box).candidate, queued.composed, 'the queued gate job captured the composed source');
   box.git(box.web, 'checkout', '-q', '--detach', 'main');
-  assert.equal(helpersCommit(box, 'web/later.txt', 'later\n').status, 0);
+  assert.equal((await helpersCommit(box, 'web/later.txt', 'later\n')).status, 0);
   assert.equal(existsSync(join(box.web, 'web/snapshot.txt')), false, 'the next build no longer contains the queued candidate');
   document(await box.runLocal(box.web, 'claim', String(box.second), '--json'));
-  assert.equal(helpersCommit(box, 'web/second.txt', 'second\n').status, 0, 'real commit hooks select only the ordinary second claim');
+  assert.equal((await helpersCommit(box, 'web/second.txt', 'second\n')).status, 0, 'real commit hooks select only the ordinary second claim');
   const secondQueued = document(await box.runLocal(box.web, 'submit', String(box.second), '--no-next', '--json'));
   assert.equal(secondQueued.queued, true, 'the second committed item also submits while the first gate is blocked');
   document(await box.runLocal(box.web, 'claim', String(box.third), '--json'));
-  const fourth = document(await fixtureAdd(box.runLocal, box.repo, 'web', 'Fourth ordinary build', '--specs', 'G1', '--criterion', 'One ordinary build at a time.', '--check', 'true', '--accept-green', 'filler build that only holds a fourth claim', '--wait', '--json')).item.item_id;
   document(await box.runLocal(box.web, 'claim', String(fourth), '--json'));
   assert.equal(state(box, fourth).item.item_owner, state(box, box.third).item.item_owner, 'B5 permits several live claims in their own folders');
   assert.equal(gateJob(box).candidate, queued.composed, 'later commits and claims leave the queued gate on its captured source');
@@ -72,15 +73,16 @@ test('queued submit returns before its gate and remains bound when the builder c
   assert.equal(document(await box.runLocal(reviewer, 'next', '--verify', String(box.id), '--json')).item.item_id, box.id);
 });
 
-test('clause 1: a seat holding a claim gets submit --wait back at once with no agent marker, the result through next [P7]', async t => {
-  const box = fixture(t);
+test('cli.journeys-submit-handoff-queued.a-seat-holding-a-claim-gets: clause 1: a seat holding a claim gets submit --wait back at once with no agent marker, the result through next [P7]', async t => {
+  const box = await fixture(t, { inProcessHooks: false });
+  assert.equal(inProcessHooksOn(box.env), false, 'the fixture uses native subprocess hooks');
   box.env.PULLBOARD_FIXTURE_UNSETTLED = '1';
   for (const name of AGENT_SHELL_MARKERS) delete box.env[name];
-  const ran = await box.inProcess(box.web, 'submit', String(box.id), '--wait', '--no-next');
+  const ran = await box.inProcess(box.web, 'submit', String(box.id), '--wait', '--no-next', '--json');
   assert.equal(ran.code, 0, `${ran.out}${ran.err}`);
-  assert.match(ran.out, new RegExp(`#${box.id} is in the gate as job `, 'u'), 'submit queued the gate');
-  assert.match(ran.out, /never blocks on its own gate; a red gate comes back through pullboard next/u, 'the reply says the result comes through next');
-  assert.match(ran.out, new RegExp(`pullboard show ${box.id}`, 'u'), 'the reply prints the command that reads the result');
+  const reply = JSON.parse(ran.out);
+  assert.equal(reply.queued, true, 'submit queued the gate and returned');
+  assert.equal(reply.commit, box.commit, 'the queued gate is bound to the submitted commit');
   assert.equal(existsSync(box.release), false, 'submit --wait returned while the gate was still held');
   assert.ok(['offered', 'claimed'].includes(gateJob(box)?.step), 'the gate had not finished when submit returned');
   writeFileSync(box.release, 'release\n');

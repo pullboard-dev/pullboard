@@ -7,9 +7,10 @@ import { primaryCheckoutRoot } from '../entry.js';
 import { relayRecovered } from '../../../../../packages/link/index.js';
 import { proposeLanes } from '../init.js';
 import { counterProofStats } from '../../../../../packages/verify/index.js';
-import { localDependencyIds } from '../../../../../packages/items/index.js';
+import { localDependencyIds } from '../../../../../packages/items/light.js';
 import { automaticLandingEnabled } from '../../../../../packages/merge/index.js';
 import { mainPolicy } from '../../../../../packages/sandbox/index.js';
+import { adoptOrphanedClaim } from '../resume/adopt.js';
 import { landingWaits } from '../landing/waiting.js';
 import { landingWaitLine } from '../landing/waiting.js';
 /** The pullboard resume command, in its own module so an item adding another command never edits these lines. */
@@ -29,9 +30,13 @@ import { requireBoardWriteAccess } from '../../../../../packages/store/index.js'
 import {
   briefFiles,
 } from '../../../../../packages/items/index.js';
+import { loadStopRules } from '../../../../../packages/items/index.js';
+import { nextReturnedFirst } from '../../../../../packages/config/index.js';
 import {
   COORDINATOR,
+  hunkFreshnessEnabled,
   loadConfig,
+  submitComposeAsObject,
 } from '../../../../../packages/config/index.js';
 import {
   resumeDoctrineNotes,
@@ -66,6 +71,9 @@ import {
   coordinatorInbox,
   coordinatorInboxLines,
   inboxFirst,
+  applyFirst,
+  pendingApplyIds,
+  pendingApplyLine,
 } from '../../../../../packages/items/index.js';
 import {
   resumeSentinels,
@@ -175,6 +183,7 @@ export async function resumeHere(io, view, diagnostics = false, { json = false }
     }]));
   }
   resumeSentinels({ ctx, withBoard: withBoardRead });
+  await adoptOrphanedClaim(io, ctx);
   const { root, isMain } = ctx.info;
   let mainRoot = null;
   let worktreeConfig = null;
@@ -194,7 +203,9 @@ export async function resumeHere(io, view, diagnostics = false, { json = false }
       worktreeConfig = mainRoot ? (isMain ? ctx.config : loadConfig(mainRoot)) : null;
     }
     const me = whoAmI(ctx, board);
-    const projector = diagnostics ? verdictProjector(root, board, {}, { events: store.events, acceptedVerdict: store.acceptedVerdict, verdictReviewProblem: store.verdictReviewProblem, trunkRef }) : null;
+    // The coordinator's needs-judgement list comes from the store reader the view state uses, only with next.returnedFirst on [C7,#11669].
+    const judgement = me.id === COORDINATOR && nextReturnedFirst() ? store.boardNeedsJudgement(board, undefined, await loadStopRules()) : null;
+    const projector = diagnostics ? verdictProjector(root, board, {}, { events: store.events, acceptedVerdict: store.acceptedVerdict, verdictReviewProblem: store.verdictReviewProblem, trunkRef, hunkKeyed: hunkFreshnessEnabled() }) : null;
     const all = store.listItems(board, { all: true }).map(item => projector ? projector.project(item) : item);
     foreignBlocked = new Set(all.filter(item => store.foreignBlockers(board, item).length).map(item => item.item_id));
     const pendingMerges = all.filter((item) => item.item_status === 'verified' && !item.item_merged_commit)
@@ -225,6 +236,7 @@ export async function resumeHere(io, view, diagnostics = false, { json = false }
       holding: all.filter((item) => item.item_status === 'claimed' && item.item_owner === me.id),
       held: all.filter((item) => item.item_status === 'claimed' && item.item_owner === me.id)
         .map((item) => ({ item: item.item_id, facts: store.itemThread(board, item.item_id) })),
+      ...(judgement ? { needsJudgement: judgement } : {}),
       sentBack: all
         .filter((item) => item.item_status === 'open' && item.item_verdict === 'REJECT' && item.item_built_by === me.id)
         .map((item) => ({ item, verdict: store.verdictsFor(board, item.item_id).at(-1) })),
@@ -238,6 +250,7 @@ export async function resumeHere(io, view, diagnostics = false, { json = false }
       open: all.filter((item) => item.item_status === 'open'),
       hold: store.laneHold(board, me.lane),
       holds: store.laneHolds(board),
+      ...(isMain ? { pendingApply: pendingApplyIds(store.rowDecisions(board)) } : {}),
       unread: store.unreadCount(board, me.id),
       newest: store.peekShouts(board, me.id, 1),
       ...(me.id === COORDINATOR ? { inbox: coordinatorInbox(board, me.id, decisions.openDecisions ?? store.openDecisions(board, COORDINATOR), { unreadCount: store.unreadCount, peekShouts: store.peekShouts }) } : {}),
@@ -253,6 +266,13 @@ export async function resumeHere(io, view, diagnostics = false, { json = false }
       : unavailableWorktreeLocation();
   }
   const { me } = card;
+  // The coordinator's allowance line: a Codex session's rate limits, or unknown without one; stats loads only on this branch [C7,#1058].
+  if (me.id === COORDINATOR) {
+    const { allowanceWarning, seatAllowance, sessionSource } = await import('../../../../../packages/stats/index.js');
+    const source = sessionSource();
+    const line = allowanceWarning(source?.provider === 'codex' ? seatAllowance(source.file) : { known: false }, me.id);
+    if (line) card.allowance = line;
+  }
   const name = (id) => agentDisplayName(card.agents, ctx.config, id);
   if (diagnostics) card.stale = staleFrozenItems(card.all, loadSpec(root, ctx.config).rows, staleDoctrineRows(ctx, doctrine, { headDoctrine: sources.headDoctrine })).map((item) => ({ ...item, ...staleItemFinding(item) }));
   if (isMain && diagnostics) {
@@ -299,7 +319,7 @@ export async function resumeHere(io, view, diagnostics = false, { json = false }
   if (!isMain && !json) {
     const { branch, mainRef, behind = 0, ahead = 0 } = sources;
     // Fresh command facts compare the actual primary branch, not an unrelated detached review HEAD.
-    const against = mainRef ? `${ahead} ahead of main, ${behind} behind${behind ? ' (merge main before you submit)' : ''}` : 'main is detached for a verification, so ahead and behind are unknown';
+    const against = mainRef ? `${ahead} ahead of main, ${behind} behind` : 'main is detached for a verification, so ahead and behind are unknown';
     say(`branch ${branch}: ${against}${dirty ? `; ${plural(dirty, 'file')} uncommitted` : ''}`);
   } else if (dirty) {
     say(`${plural(dirty, 'file')} uncommitted in the main checkout`);
@@ -317,13 +337,14 @@ export async function resumeHere(io, view, diagnostics = false, { json = false }
     const files = briefFiles(item.item_brief);
     if (files.length) say(`  files: ${files.join(', ')}`);
   }
+  for (const entry of card.needsJudgement ?? []) say(`needs judgement: #${entry.id} ${entry.reason}, ${plural(entry.attempts, 'attempt')}${entry.refusalText ? `: ${firstLine(entry.refusalText)}` : ''}`);
   for (const { item, verdict } of card.sentBack) {
     say(`sent back: #${item.item_id} ${verdict ? `${verdict.verdict_reason} by ${name(verdict.verdict_by)}: ${firstLine(verdict.verdict_note)}` : 'rejected'}`);
   }
   for (const { item, merge } of card.mainMerges) say(mainMergeLines(item, merge, name).join('; '));
   if (isMain && diagnostics && card.staleFollowUps.count) say(`${plural(card.staleFollowUps.count, 'stale follow-up')}; list them with ${card.staleFollowUps.list}`);
   else if (!isMain && diagnostics) for (const item of card.stale) say(`stale: ${item.message}; next: ${item.next}`);
-  for (const item of card.staleVerdicts ?? []) say(staleVerdictRefusal(item, item.item_verdict_state).message);
+  for (const item of card.staleVerdicts ?? []) say(staleVerdictRefusal(item, item.item_verdict_state, { composeAsObject: submitComposeAsObject() }).message);
   if (card.awaiting.length) say(`awaiting a verdict: ${card.awaiting.map((item) => `#${item.item_id} (${span(ctx, item.item_updated_at)})`).join(', ')}`);
   if (isMain) {
     for (const batch of card.landingBatches.filter((entry) => !['landed', 'blocked'].includes(entry.state))) say(`landing ${batch.id}: ${batch.state}, owner ${batch.owner}, tip ${batch.tip}; log ${batch.logPath}; next: pullboard land --adopt`);
@@ -332,6 +353,7 @@ export async function resumeHere(io, view, diagnostics = false, { json = false }
       for (const entry of entries.slice(0, 3)) say(line(entry));
       if (entries.length > 3) say(`  ${entries.length - 3} more; list them with pullboard resume --json`);
     };
+    if (card.pendingApply.length) say(pendingApplyLine(card.pendingApply));
     section(card.openDecisions, (ask) => `open decision #${ask.id} from ${name(ask.asker)} (${ask.age}): ${firstLine(ask.question)}`);
     section(card.recentAnswers, (answer) => `recent decision #${answer.id}: ${name(answer.answeredBy)} answered ${name(answer.asker)} (${answer.age} ago): ${firstLine(answer.answer)}`);
     if (diagnostics && (card.toMerge.length || card.staleVerdicts.length)) {
@@ -350,6 +372,7 @@ export async function resumeHere(io, view, diagnostics = false, { json = false }
       ? `waiting on the person: #${need.id} from ${need.ref} (${span(ctx, need.at)}): ${firstLine(need.text)}`
       : `needs the person: ${need.ref}: ${firstLine(need.text)} (${need.what})`);
     if (card.rigor?.notice) say(card.rigor.notice);
+    if (card.allowance) say(card.allowance);
     section(card.rigor?.undrafted ?? [], (cause) => `Rigor needs a proved draft: ${cause.key}, items ${cause.items.map(item => `#${item.id}`).join(', ')}; pullboard rigor draft "${cause.key.replaceAll('"', '\\"')}" "<rule>" --check "<command>" --red <commit> --green <commit>`);
     if (card.toVerify.length) say('review queue:');
     section(card.toVerify, (item) => `  to verify: #${item.item_id} ${item.item_lane} (${span(ctx, item.item_updated_at)})`);
@@ -368,6 +391,7 @@ export async function resumeHere(io, view, diagnostics = false, { json = false }
   let next;
   if (isMain) {
     next = coordinatorNext(diagnostics ? card : { ...card, toMerge: card.acceptedAwaitingLanding, staleVerdicts: [] }, loadSpec(root, ctx.config).rows);
+    next = applyFirst(card.pendingApply, next, ctx.config.spec);
     if (!diagnostics && next.startsWith('merge #')) next = 'pullboard land (checks current verdicts before merging)';
     // The board lands accepted work: the next step is the land job an accepted item lacks, never a hand merge (#7948).
     if (card.landingWaits?.length && next.startsWith('merge #')) next = landingNext(card.landingWaits);

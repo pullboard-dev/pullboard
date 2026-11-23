@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { rmSync } from 'node:fs';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { privateFixtureFiles } from '../../../../../../../apps/cli/tests/fixtures/child.js';
+import { privateFixtureFiles } from '../../../../../../gate/tests/fixtures/child.js';
 import { cellProject } from '../../../../../../store/tests/fixtures/cell.js';
 import { repoInfo } from '../../../../../../git/index.js';
 import { bindLocalSession } from '../../../../../../seats/index.js';
@@ -36,7 +36,7 @@ async function settlesWithin(promise, ms) {
   try { return (await Promise.race([promise.then(() => 'settled'), late])) === 'settled'; } finally { clearTimeout(timer); }
 }
 
-test('a refresh launched while one runs gets no lock and leaves the one process holding it [C7]', async (t) => {
+test('landing.single.a-refresh-launched-while-one-runs: a refresh launched while one runs gets no lock and leaves the one process holding it [C7]', async (t) => {
   const dir = folder(t, 'pullboard-refresh-single-');
   const files = refreshFlightFiles(join(dir, 'machine-home'));
   const letGo = holdRefreshFlight(files);
@@ -48,8 +48,8 @@ test('a refresh launched while one runs gets no lock and leaves the one process 
   assert.equal(readFileSync(files.lock, 'utf8'), holder, 'the running refresh still holds the lock, and no other process took it');
 });
 
-test('a running refresh comparison holds no checkout lease, so a board write in that checkout finishes in under 1 s [C7]', async (t) => {
-  const box = cellProject(t);
+test('landing.single.a-running-refresh-comparison-holds-no: a running refresh comparison holds no checkout lease, so a board write in that checkout finishes in under 1 s [C7]', async (t) => {
+  const box = cellProject(t, { real: true });
   const saved = { ...process.env };
   Object.assign(process.env, { PULLBOARD_MACHINE_HOME: box.env.PULLBOARD_MACHINE_HOME, PULLBOARD_HOME: box.env.PULLBOARD_HOME });
   t.after(() => {

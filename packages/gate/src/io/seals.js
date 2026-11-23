@@ -1,9 +1,6 @@
 /** Each package's verdict is sealed to a content hash, and a change unseals exactly the packages whose hash it changes (RFC 0006 A1, A2) [C7,CD44]. */
+import { fileSystemAdapter } from '../../../fs/index.js';
 import { createHash } from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-} from 'node:fs';
 import {
   dirname,
   join,
@@ -17,6 +14,8 @@ import { Refused } from '../../../kernel/index.js';
 import { importsIn } from '../../../codemap/index.js';
 import { ownerOf } from './test/tiers.js';
 import { cellOwners } from './test/tiers.js';
+
+const fs = fileSystemAdapter();
 
 const MODULE = /\.[cm]?js$/u;
 // The committed cell plan and its shards declare which cell owns each legacy path.
@@ -87,7 +86,7 @@ export function packageHashesAt(root, revs) {
   return trees.map(tree => {
     let imports = {};
     try { imports = JSON.parse(texts.get(tree.get('package.json')) ?? '{}').imports ?? {}; } catch { /* no import map */ }
-    // Cells are read from this revision's committed plan, so a declared cell owns its legacy paths here.
+    // A file under a package or app folder is owned by that folder root; no plan is read.
     const declared = cellOwners({ get: path => (tree.has(path) ? Buffer.from(texts.get(tree.get(path)) ?? '') : undefined) });
     const owners = new Map(), owner = file => {
       if (!owners.has(file)) owners.set(file, ownerOf(file, tree, declared));
@@ -153,7 +152,7 @@ export function sealStoreFile(root) {
 
 /** Open the seal store, creating its one table on first use. */
 function openSeals(file) {
-  mkdirSync(dirname(file), { recursive: true });
+  fs.mkdir(dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   db.exec('PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS package_seal(package TEXT NOT NULL, hash TEXT NOT NULL, receipts TEXT NOT NULL, tests TEXT NOT NULL, sealed_at TEXT NOT NULL, PRIMARY KEY(package, hash))');
   return db;
@@ -200,7 +199,7 @@ export function sealOf(file, name, hash) {
  * @param {string} file
  */
 export function sealsExist(file) {
-  if (!existsSync(file)) return false;
+  if (!fs.exists(file)) return false;
   const db = openSeals(file);
   try { return Boolean(db.prepare('SELECT 1 FROM package_seal LIMIT 1').get()); } finally { db.close(); }
 }
@@ -226,4 +225,26 @@ export function checkSkippedSeals(root, { rev = 'HEAD', skipped, store = sealSto
   const [hashes] = packageHashesAt(root, [rev]);
   const broken = skipped.filter(name => !hashes.has(name) || !sealOf(store, name, hashes.get(name).hash)).sort();
   if (broken.length) throw new Refused('SEAL_STALE', `skipped without a seal at their current hash: ${broken.join(', ')}; run their tests`);
+}
+
+/**
+ * Every package at a revision as sealed or unsealed; an unsealed one names the newest commit that changed its hash.
+ * Why scan a window: the breaking change is the first commit, walking the first-parent line back from the revision, whose
+ * first parent hashed the package differently (a side branch's commits are never adjacent pairs, so a merge is judged against its real parent); a change older than the window is reported as null rather than guessed.
+ *
+ * @param {string} root
+ * @param {{ rev?: string, store?: string, depth?: number }} options
+ * @returns {{ package: string, hash: string, sealed: boolean, receipts: string[], sealedAt: string | null, change: { commit: string, subject: string } | null }[]}
+ */
+export function sealedCells(root, { rev = 'HEAD', store = sealStoreFile(root), depth = 40 } = {}) {
+  const rows = sealStatus(root, { rev, store });
+  if (rows.every(row => row.seal)) return rows.map(row => ({ package: row.package, hash: row.hash, sealed: true, receipts: row.seal.receipts, sealedAt: row.seal.sealedAt, change: null }));
+  const log = git(root, ['log', '--first-parent', `--max-count=${depth}`, '--format=%H%x09%s', rev]).toString('utf8').split('\n').filter(Boolean).map(line => line.split('\t'));
+  const hashes = packageHashesAt(root, log.map(([commit]) => commit));
+  return rows.map(row => {
+    if (row.seal) return { package: row.package, hash: row.hash, sealed: true, receipts: row.seal.receipts, sealedAt: row.seal.sealedAt, change: null };
+    const at = hashes.findIndex((_, index) => hashes[index + 1]?.get(row.package)?.hash !== row.hash);
+    const found = at >= 0 && (at + 1 < log.length || log.length < depth) ? log[at] : null;
+    return { package: row.package, hash: row.hash, sealed: false, receipts: [], sealedAt: null, change: found ? { commit: found[0], subject: found[1] ?? '' } : null };
+  });
 }

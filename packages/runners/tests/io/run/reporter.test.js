@@ -1,9 +1,9 @@
 /** @pullboard-test-input packages/gate/src/io/run/tests.js */
 /** Keep the production runner's report stable across Node versions and caller options [C7]. */
 import assert from 'node:assert/strict';
-import { runFixtureChild as spawnSync } from '../../../../../apps/cli/tests/fixtures/child.js';
-import { runFixtureChildAsync } from '../../../../../apps/cli/tests/fixtures/child.js';
-import { awaitNestedRun } from '../../../../gate/index.js';
+import { runFixtureChild as spawnSync } from '../../../../gate/tests/fixtures/child.js';
+import { runFixtureChildAsync } from '../../../../gate/tests/fixtures/child.js';
+import { awaitNestedRun } from '../../../../gate/heavy.js';
 import { mkdtempSync } from 'node:fs';
 import { rmSync } from 'node:fs';
 import { writeFileSync } from 'node:fs';
@@ -13,11 +13,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { fleetTestResultReuse } from '../../fixtures/fleet.js';
-
-test('the runner fleet reuses exact receipts across machines and gate stages [C7]', {
-  timeout: 120_000, // budget: seven real worker-capsule round trips, committed checkouts and verified cleanup.
-}, fleetTestResultReuse);
 
 const runner = fileURLToPath(new URL('../../../../../apps/cli/src/io/run/tests.js', import.meta.url));
 
@@ -48,7 +43,7 @@ test('reporter fixture [C7]', () => {});
   return { result, output, childArgs };
 }
 
-test('run-tests prints TAP on every Node version and keeps a caller reporter [C7]', (t) => {
+test('runners.reporter.run-tests-prints-tap-on-every: run-tests prints TAP on every Node version and keeps a caller reporter [C7]', (t) => {
   const defaultReporter = runReporterFixture(t);
   assert.equal(defaultReporter.result.status, 0, defaultReporter.output);
   assert.match(defaultReporter.output, /^TAP version \d+/mu);
@@ -72,7 +67,7 @@ test('run-tests prints TAP on every Node version and keeps a caller reporter [C7
   assert.doesNotMatch(splitCallerReporter.output, /^TAP version \d+/mu);
 });
 
-test('run-tests never injects timing reporters beside caller reporter options [C7,V10]', (t) => {
+test('runners.reporter.run-tests-never-injects-timing-reporters: run-tests never injects timing reporters beside caller reporter options [C7,V10]', (t) => {
   for (const reporterArgs of [
     ['--test-reporter=spec'], ['--test-reporter', 'spec'],
     ['--test-reporter=spec', '--test-reporter-destination=stdout'],
@@ -91,7 +86,7 @@ test('run-tests never injects timing reporters beside caller reporter options [C
   }
 });
 
-test('multiple dispatched files share one reporter factory and one truthful summary [C7,V10]', t => {
+test('runners.reporter.multiple-dispatched-files-share-one-reporter: multiple dispatched files share one reporter factory and one truthful summary [C7,V10]', t => {
   const root = mkdtempSync(join(tmpdir(), 'pullboard-dispatch-reporters-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(join(root, 'package.json'), JSON.stringify({ type: 'module' }));
@@ -160,7 +155,7 @@ if (process.argv[1] === ${JSON.stringify(runner)}) {
   return path;
 }
 
-test('watch and aggregate coverage retain their single native orchestrator [C7]', async t => {
+test('runners.reporter.watch-and-aggregate-coverage-retain-their: watch and aggregate coverage retain their single native orchestrator [C7]', async t => {
   const root = mkdtempSync(join(tmpdir(), 'pullboard-native-special-modes-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(join(root, 'package.json'), JSON.stringify({ type: 'module' }));

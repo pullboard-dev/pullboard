@@ -25,6 +25,31 @@ if (major < 22 || (major === 22 && minor < 13)) {
   process.exit(1);
 }
 
+// `--version --json` is a scripted version check that needs only the release metadata: it runs before the compile cache below,
+// so the probe loads nothing but package.json and touches no machine-home folder, and the plain `--version` below it does the same [C7].
+const versionJson = process.argv.length === 4 && process.argv[2] === '--version' && process.argv[3] === '--json';
+if (versionJson) {
+  const { default: packageData } = await import('../../package.json', { with: { type: 'json' } });
+  process.stdout.write(`${JSON.stringify({ version: 1, release: packageData.version }, null, 2)}\n`);
+  process.exit(0);
+}
+
+// The installed post-commit hook has no rule to run, yet every commit starts it: answer before any module loads,
+// not after the dispatcher's ~400 modules decide it is not an agent nudge [C7].
+if (process.argv.length === 4 && process.argv[2] === 'hook' && process.argv[3] === 'post-commit') process.exit(0);
+
+// The plain version probe needs only the release metadata, so it runs before the compile cache too: each git hook asks it first, three times a
+// commit, and the cache step alone loaded the kernel light door [C7].
+if (process.argv.length === 3 && process.argv[2] === '--version') {
+  const { default: packageData } = await import('../../package.json', { with: { type: 'json' } });
+  // A hook one release back is told its own version, so an upgrade never stops a seat's commit (#7760).
+  const { hookProbeVersion } = process.env.GIT_EXEC_PATH ? await import('./src/io/hook/probe.js') : { hookProbeVersion: (release) => release };
+  let cwd = '/';
+  try { cwd = process.cwd(); } catch { /* A removed working folder has no hooks to read. */ }
+  process.stdout.write(`${hookProbeVersion(packageData.version, { cwd, env: process.env })}\n`);
+  process.exit(0);
+}
+
 const emitWarning = process.emitWarning;
 process.emitWarning = (warning, ...rest) => {
   if (String(warning).includes('SQLite is an experimental feature')) return;
@@ -41,14 +66,8 @@ process.stdout.on('error', (error) => {
   process.exit(process.exitCode ?? 0);
 });
 
-// The common version probe needs only the release metadata, not the command dispatcher.
-if (process.argv.length === 3 && process.argv[2] === '--version') {
-  const { default: packageData } = await import('../../package.json', { with: { type: 'json' } });
-  // A hook one release back is told its own version, so an upgrade never stops a seat's commit (#7760).
-  const { hookProbeVersion } = process.env.GIT_EXEC_PATH ? await import('./src/io/hook/probe.js') : { hookProbeVersion: (release) => release };
-  process.stdout.write(`${hookProbeVersion(packageData.version, { cwd: process.cwd(), env: process.env })}\n`);
-  process.exit(0);
-}
+// A shell left standing in a removed item folder starts here with no working directory: move to the seat checkout (#2456).
+try { process.cwd(); } catch { (await import('./src/io/cli-main/live-cwd.js')).liveCwd(undefined); }
 
 // A commit hook runs as a child of the shim, which times it from process start and stops it after 120 s (#5719).
 if (process.argv[2] === 'hook') {
@@ -57,6 +76,20 @@ if (process.argv[2] === 'hook') {
     process.exit(await shim.runHookShim(process.argv[1], process.argv.slice(2), { cwd: process.cwd(), env: process.env, stderr: process.stderr }));
   }
 }
+
+// The compile cache is enabled after the hook shim above: a shimmed commit hook only spawns its child, which enables the cache itself, so the parent never loads the kernel light door for the cache directory [C7].
+// Compiled module code is kept per machine, so a short command re-reads it instead of compiling ~450 ms of small modules again [C7].
+// Only a directory this account owns and nobody else can write is used: cached code runs. Any failure leaves the command uncached.
+try {
+  const { processMachineHome } = await import('../../packages/kernel/light.js');
+  const { mkdirSync, statSync } = process.getBuiltinModule('node:fs');
+  const directory = `${processMachineHome()}/compile-cache`;
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const seen = statSync(directory);
+  if (seen.isDirectory() && (process.getuid === undefined || seen.uid === process.getuid()) && (seen.mode & 0o022) === 0) {
+    process.getBuiltinModule('node:module').enableCompileCache?.(directory);
+  }
+} catch { /* An unwritable or missing machine home just compiles as before. */ }
 
 // A self-hosted pre-commit runs from the staged index with the item's companions applied, never the working tree (#2593).
 if (process.argv[2] === 'hook') {
@@ -93,12 +126,27 @@ if (process.argv[2] !== 'tool-build' && !asksVersion(process.argv.slice(2))) {
   }
 }
 
+// Global help has no checkout context. Keep tool selection above and topic help's routing below,
+// but do not discover a repository merely to print the overview or full command list [C7,#12928].
+const { asksGitNothing, parseCommandArgs } = await import('./src/io/cli-main/options.js');
+let globalHelp = false;
+if (asksGitNothing(process.argv.slice(2)) || process.argv.includes('--all')) {
+  try {
+    const { argv } = (await import('./src/logic/why.js')).extractWhy(process.argv.slice(2));
+    const { values, positionals: [command, first, second, ...rest] } = parseCommandArgs(argv);
+    if (!(values.version && !values.help) && (command === 'help' || values.help || values.all)) {
+      const help = (await import('./src/io/help.js')).selectedHelp(command, first, second, rest, values);
+      globalHelp = Boolean(help?.text && !help.name);
+    }
+  } catch { /* The normal dispatcher retains parsing errors and their exit codes. */ }
+}
+
 // A worktree behind the main checkout runs the main checkout's CLI after checking its own pin.
-const handed = (await import('./src/io/current.js')).runCurrentCli(process.argv[1]);
+const handed = globalHelp ? null : (await import('./src/io/current.js')).runCurrentCli(process.argv[1]);
 if (handed !== null) process.exit(handed);
 
 // A warm resident board process runs the command when one serves this checkout; otherwise it runs here.
-const resident = await (await import('./src/io/resident/client.js')).runResident(process.argv.slice(2));
+const resident = globalHelp ? null : await (await import('./src/io/resident/client.js')).runResident(process.argv.slice(2));
 // A commit hook runs hookCommand alone: no dispatcher, and in an agent session only the checkout lease bind [H24].
 // A seat the thin entry cannot name returns null and takes the full path below (#5719).
 const thin = resident === null && process.argv[2] === 'hook' && (await import('./src/io/hook/thin-door.js')).isThinHook(process.argv.slice(2), process.env)

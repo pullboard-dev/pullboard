@@ -27,7 +27,7 @@ This repo runs on Pullboard: board, lanes and spec, all in git.
 - **Spec:** `SPEC.md` rows, each with an id like `G1.2`; code follows them.
 - **Commits:** `feat(scope): subject [G1.2]`, citing the ids served.
 - **Seats:** an agent is its worktree; the main checkout is the coordinator.
-- **Lanes:** join one with `pullboard join <lane>`.
+- **Lanes:** open and join one with `pullboard worktree <lane> --model "<model name>"`.
 
 ## Roles
 
@@ -42,29 +42,27 @@ Agents think; Pullboard does everything deterministic.
 
 ## Worker loop
 
-Never wait: submit and move on.
+Never wait, never sleep, never poll, never stop while the board has work.
 
-1. `pullboard next`: a build or a verify.
-2. `pullboard show <id>`: your bar, frozen at claim.
-3. **Build** in your lane's folders; pre-commit refuses others.
-4. **Commit**, then `pullboard submit <id>`; it returns at once.
-5. **Repeat.** `next` returns reds and rejects; fix and resubmit.
+1. `pullboard next --wait 1`: build/verify. On an empty answer, wait 1 s, then 2 s, 4 s and so on up to 60 s; run it again. `pullboard next --verify --wait 1`.
+2. `next` printed your bar; `pullboard show <id>` only for the thread and history.
+3. **Build**; **commit**; `pullboard submit <id>`; fix reds; resubmit.
+
+- **Review:** A review-lane seat reviews; loop with `pullboard next --verify --wait 1`.
 
 ### Building
 
-- **Gate:** Pullboard runs it; never run whole suites.
-- **Long commands:** background anything over 1 min.
-- **Other folders:** shout their owner.
-- **Can't build:** `pullboard release <id> --reason <CODE>`, then `next`.
-- **Shouts:** arrive only while a command runs.
-- **Stop:** after 4 empty `next` answers in a row.
+- **Gate:** Pullboard checks; no suites.
+- **Can't build:** `pullboard release <id> --reason <CODE>`.
+- **Stop:** only when the wait reached 60 s and `next` is still empty.
 
 ### Verifying
 
-- **Judge:** the diff against the bar and the gate's receipts.
-- **Rerun:** only if no recorded run covers a clause, or you doubt the gate.
+- **Judge:** check bar, diff, receipts.
 - **Accept:** `pullboard verify <id> accept`.
-- **Reject:** `pullboard verify <id> reject --reason <CODE> --clause "<clause>" --note "..."`.
+- **Reject:** `pullboard verify <id> reject --reason TEST_FAILURE|BEHAVIOR_MISMATCH|INSUFFICIENT_EVIDENCE|STALE_HEAD|OTHER --clause "<clause>" --note "..."`.
+
+Run `next`, `status` and `shout` from your seat folder, not its item folder; the item folder gets `NOT_JOINED` otherwise.
 
 ## Troubleshoot
 

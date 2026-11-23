@@ -1,11 +1,14 @@
 import { setItem as writeItemFields } from "../../../../../items/index.js";
 import { now } from "../query.js";
 import { liftInfraHold } from "../../../logic/board/release.js";
+import { liftTwiceHold } from "../../../logic/board/release.js";
+import { liftSettledHolds } from "../../../logic/board/holds.js";
+import { flagWithdrawnDependents } from "../../../logic/board/holds.js";
 import { liftConditionalHold } from "../../../logic/board/holds.js";
 import { requireHandoffActive } from "../../../../../state/light.js";
+import { eventKindRefusal } from "../../../../../state/light.js";
 /** Append native events and their rebuildable proof projection in the same transaction [R2]. */
 import { ENGINE_VERSION } from "../../../../../state/index.js";
-import { writeSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Refused } from "../../../../../kernel/index.js";
 import { agentModel } from "../query.js";
@@ -24,7 +27,11 @@ import {
 } from "../write/lock.js";
 
 import { BOARD_PROGRESS_ENGINE } from '../../../../../state/index.js';
+import { suspendStoreGuards } from "../guards.js";
 import { notifyUnblocked } from '../../../logic/board/notices.js';
+import { measureBoardWritePhase } from '../write/lock.js';
+import { fileSystemAdapter } from '../../../../../fs/index.js';
+const fileSystem = fileSystemAdapter();
 
 const OWN_FILE = fileURLToPath(import.meta.url);
 
@@ -32,10 +39,18 @@ const OWN_FILE = fileURLToPath(import.meta.url);
  * The first stack frame outside this module: the caller whose write body held the lock. Naming this module's own file
  * (as the old filename check did after the rename to log.js) reports every hold as this file's line [#2282,#6825].
  * @param {string|undefined} stack - An Error stack captured inside the transaction.
- * @returns {RegExpExecArray|undefined} Match groups: path, line.
+ * @param {string} [own] - The module path to skip; this module's own file unless a test names another.
+ * @returns {Array<string>|undefined} Match groups: text, path, line.
  */
-export function writeOrigin(stack) {
-  return stack?.split('\n').slice(1).map(line => /(?:file:\/\/)?(\/[^\s():]+\.js):(\d+):\d+/u.exec(line)).find(match => match && match[1] !== OWN_FILE);
+export function writeOrigin(stack, own = OWN_FILE) {
+  return stack?.split('\n').slice(1).map(line => {
+    const match = /(file:\/\/)?(\/[^\s():]+\.js):(\d+):\d+/u.exec(line);
+    if (!match) return null;
+    // A file URL percent-encodes a folder name with a space; decode it, or this module's own frame never equals OWN_FILE.
+    let path = match[2];
+    if (match[1]) try { path = decodeURIComponent(path); } catch { /* A malformed escape keeps the raw path. */ }
+    return [match[0], path, match[3]];
+  }).find(match => match && match[1] !== own);
 }
 
 const TRANSACTION_DEPTH = new WeakMap();
@@ -57,7 +72,7 @@ export function afterBoardWrite(board, work) {
  * @param {() => T} work
  * @returns {T}
  */
-export function atomic(board, work, { reviewPolicy = true, writePolicy = true } = {}) {
+export function atomic(board, work, { reviewPolicy = true, writePolicy = true, move } = {}) {
   const depth = TRANSACTION_DEPTH.get(board) ?? 0;
   const savepoint = `pullboard_atomic_${depth}`;
   if (!depth) prepareBoardWriteIdentity();
@@ -72,6 +87,7 @@ export function atomic(board, work, { reviewPolicy = true, writePolicy = true } 
       beginImmediateQueued(board.db, startedAt, marker);
       const bookkeepingAt = performance.now();
       writeRecord = beginBoardWrite(board.db, board.writeContext, marker);
+      if (move) writeRecord.move = move;
       writeRecord.phase = 'write-bookkeeping';
       writeRecord.phaseMs = performance.now() - bookkeepingAt;
       let current;
@@ -157,7 +173,7 @@ export function atomic(board, work, { reviewPolicy = true, writePolicy = true } 
     try { capture?.close(); }
     catch {
       // Cleanup must never discard a committed move's replication intent or replace its original failure.
-      try { writeSync(2, 'pullboard: capture session cleanup failed; original transaction outcome retained\n'); }
+      try { fileSystem.write(2, 'pullboard: capture session cleanup failed; original transaction outcome retained\n'); }
       catch { /* A closed diagnostic stream cannot change the committed result or original refusal. */ }
     }
     finally {
@@ -171,6 +187,32 @@ export function atomic(board, work, { reviewPolicy = true, writePolicy = true } 
       }
     }
   }
+}
+
+/**
+ * The statement and params that append one event, with every read logEvent needs for the row done here, outside any
+ * transaction: the engine's kind refusal, the replaced-agent refusal, whether `by` is a seat, its model and the clock.
+ * Why here: this module is the one home of the event table's writes; write/event.js hands the same statement to commitPrepared.
+ *
+ * @param {any} board
+ * @param {string} by
+ * @param {string} kind
+ * @param {number | null} itemId
+ * @param {object} [detail]
+ * @param {Date} [at]
+ * @returns {{ sql: string, params: unknown[] }}
+ */
+export function eventAppendStatement(board, by, kind, itemId, detail = {}, at) {
+  // A kind a newer engine declares is refused before anything is written, so an older board's history keeps its meaning [M1].
+  const tooNew = eventKindRefusal(board, kind);
+  if (tooNew) throw new Refused(tooNew.code, tooNew.message, tooNew.next);
+  // A refused authenticated request remains auditable; it is not an outgoing board move.
+  if (kind !== 'relay_refused') requireHandoffActive(board, by, kind, [{ item: kind === 'shout' ? detail.item : undefined }]);
+  const isAgent = Boolean(board.db.prepare('SELECT 1 FROM agent WHERE agent_id = ?').get(by));
+  const recorded = { ...detail, ...((board.executionEngineVersion ?? ENGINE_VERSION) >= 8 && isAgent ? { model: agentModel(board, by) ?? 'unknown' } : {}),
+    ...(board.movePerson ? { person: board.movePerson } : {}) }; // The person behind a relayed move, from engine 73 (engine.js) [E3].
+  return { sql: 'INSERT INTO event (event_at, event_by, event_kind, item_id, event_detail) VALUES (?, ?, ?, ?, ?)',
+    params: [at ? at.toISOString() : board.clock.now().toISOString(), by, kind, itemId, JSON.stringify(recorded)] };
 }
 
 /**
@@ -189,26 +231,28 @@ export function logEvent(board, by, kind, itemId, detail = {}, at) {
   // Standalone native writers take the same actual lock; nested moves retain their existing savepoints.
   if (!(TRANSACTION_DEPTH.get(board) ?? 0)) return atomic(board, () => logEvent(board, by, kind, itemId, detail, at));
   noteBoardWriteItem(board.db, itemId);
-  // A refused authenticated request remains auditable; it is not an outgoing board move.
-  if (kind !== 'relay_refused') requireHandoffActive(board, by, kind, [{ item: kind === 'shout' ? detail.item : undefined }]);
+  const statement = eventAppendStatement(board, by, kind, itemId, detail, at);
   board.db.exec('SAVEPOINT proof_event_append');
   try {
     ensureProofCounters(board, { refresh: false });
-    const model = agentModel(board, by);
-    const isAgent = Boolean(board.db.prepare('SELECT 1 FROM agent WHERE agent_id = ?').get(by));
-    const recorded = { ...detail, ...((board.executionEngineVersion ?? ENGINE_VERSION) >= 8 && isAgent ? { model: model ?? 'unknown' } : {}),
-      ...(board.movePerson ? { person: board.movePerson } : {}) }; // The person behind a relayed move, from engine 73 (engine.js) [E3].
-    const inserted = board.db
-      .prepare('INSERT INTO event (event_at, event_by, event_kind, item_id, event_detail) VALUES (?, ?, ?, ?, ?)')
-      .run(at ? at.toISOString() : board.clock.now().toISOString(), by, kind, itemId, JSON.stringify(recorded));
-    const event = board.db.prepare('SELECT * FROM event WHERE event_id = ?').get(inserted.lastInsertRowid);
-    appendProofCounter(board, event);
+    // Each named part is timed, so a long hold names its slowest step: the record itself or one of the per-event hooks [C7,#12605].
+    const phase = (name, work) => measureBoardWritePhase(board.db, name, work);
+    const event = phase('event-insert', () => {
+      const inserted = board.db
+        .prepare(statement.sql)
+        .run(...statement.params);
+      return board.db.prepare('SELECT * FROM event WHERE event_id = ?').get(inserted.lastInsertRowid);
+    });
+    phase('appendProofCounter', () => appendProofCounter(board, event));
     board.lastEvent = event;
     (board.emittedEvents ??= []).push(event);
-    liftConditionalHold(board, event, logEvent, setItem);
-    liftInfraHold(board, event, logEvent, setItem);
+    phase('liftConditionalHold', () => liftConditionalHold(board, event, logEvent, setItem));
+    phase('liftInfraHold', () => liftInfraHold(board, event, logEvent, setItem));
+    phase('liftTwiceHold', () => liftTwiceHold(board, event, logEvent, setItem));
+    phase('liftSettledHolds', () => liftSettledHolds(board, event, logEvent, setItem));
+    phase('flagWithdrawnDependents', () => flagWithdrawnDependents(board, event, logEvent));
     if ((board.executionEngineVersion ?? ENGINE_VERSION) >= BOARD_PROGRESS_ENGINE && ['merged', 'withdraw', 'unhold_item', 'unhold'].includes(kind)) {
-      notifyUnblocked(board, event, logEvent);
+      phase('notifyUnblocked', () => notifyUnblocked(board, event, logEvent));
     }
     board.db.exec('RELEASE proof_event_append');
     return event;
@@ -218,6 +262,28 @@ export function logEvent(board, by, kind, itemId, detail = {}, at) {
   }
 }
 
+
+/**
+ * Move every event of the named items into event_archive, stamped with `archivedAt`, in one transaction; returns how many moved.
+ * Why here: this module is the one writer of the event tables, so the archiver asks it to move rows instead of writing them [#9334].
+ * @param {any} board
+ * @param {number[]} itemIds
+ * @param {string} archivedAt - ISO time recorded on each archived row.
+ * @returns {number}
+ */
+export function moveEventsToArchive(board, itemIds, archivedAt) {
+  if (!itemIds.length) return 0;
+  const ids = JSON.stringify(itemIds);
+  return atomic(board, () => {
+    // Events are append-only under the board's guards; the archive is the one sanctioned move out, so lift them for this transaction and put them back.
+    const restore = suspendStoreGuards(board);
+    const moved = board.db.prepare(`INSERT INTO event_archive (event_id, event_at, event_by, event_kind, item_id, event_detail, event_archived_at)
+      SELECT event_id, event_at, event_by, event_kind, item_id, event_detail, ? FROM event WHERE item_id IN (SELECT value FROM json_each(?))`).run(archivedAt, ids).changes;
+    board.db.prepare('DELETE FROM event WHERE item_id IN (SELECT value FROM json_each(?))').run(ids);
+    restore();
+    return Number(moved);
+  });
+}
 
 /** Preserve the native clock fallback when conditional holds write item fields [M1,C7]. */
 function setItem(board, id, fields, at) { return writeItemFields(board, id, fields, at, now); }

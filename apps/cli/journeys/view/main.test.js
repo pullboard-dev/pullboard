@@ -10,8 +10,10 @@ import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -63,6 +65,7 @@ Pre-orders for four shops.
 `;
 
 const PRIVATE_DIRS = [];
+const PRIVATE_RUNNER_STOPS = [];
 const API_SPEC = '# View fixture\n\n## G · Goals\n- G1 [approved, must] Keep the local view scoped. | gate: true\n';
 
 /** Create an isolated, disposable project registry and Git environment for view/API contract tests. */
@@ -85,6 +88,7 @@ function privateBox() {
   for (const key of ['PULLBOARD_RELAY_TOKEN', 'PULLBOARD_VIEW_FOREGROUND', 'AI_AGENT']) delete env[key];
   const git = (cwd, ...args) => runFixtureGit(args, { cwd, env, encoding: 'utf8', stdio: 'pipe' });
   const runLocal = (cwd, ...args) => runCliInProcess(args, { cwd, env });
+  PRIVATE_RUNNER_STOPS.push({ dir, stop: () => runCliInProcess(['runner', 'local', '--off'], { cwd: dir, env }) });
   return { dir, env, git, runLocal };
 }
 
@@ -188,9 +192,30 @@ async function nextViewStreamEvent(reader, predicate) {
   } finally { clearTimeout(timer); }
 }
 
-after(() => { for (const dir of PRIVATE_DIRS) rmSync(dir, { recursive: true, force: true }); });
+/** The pids this box's local runner recorded under machine-home: its state file and its starting marker, each keyed to a home by a short hash. */
+function recordedRunnerPids(dir) {
+  const folder = join(dir, 'machine-home', 'local-runner');
+  if (!existsSync(folder)) return [];
+  return readdirSync(folder).filter(name => /^(state|starting)(-[0-9a-f]{12})?\.json$/.test(name))
+    .map(name => ({ name, pid: JSON.parse(readFileSync(join(folder, name), 'utf8')).pid }))
+    .filter(entry => Number.isSafeInteger(entry.pid));
+}
 
-test('public export refuses an exporter without declared filter support [N26]', async () => {
+/** True while a process with this pid exists. */
+function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
+}
+
+after(async () => {
+  // Every add offers a baseline to the machine's local runner, a detached child that keeps writing under machine-home; stop it first.
+  const recorded = PRIVATE_RUNNER_STOPS.map(({ dir }) => ({ dir, pids: recordedRunnerPids(dir) }));
+  for (const { stop } of PRIVATE_RUNNER_STOPS) await stop().catch(() => {});
+  const alive = recorded.flatMap(({ dir, pids }) => pids.filter(({ pid }) => pidAlive(pid)).map(({ name, pid }) => `${name} pid ${pid} under ${dir}`));
+  try { for (const dir of PRIVATE_DIRS) rmSync(dir, { recursive: true, force: true }); }
+  finally { assert.deepEqual(alive, [], 'the local runner each fixture add started has exited before its folder is removed'); }
+});
+
+test('cli.journeys-view-main.public-export-refuses-an-exporter-without: public export refuses an exporter without declared filter support [N26]', async () => {
   let called = false;
   /** Model the pre-public exporter, which ignores any extra option. */
   async function legacyExporter() { called = true; return { path: '/unused' }; }
@@ -222,7 +247,7 @@ function page(practice = standardDoctrine()) {
   });
 }
 
-test('one self-contained page with every tab and inherited doctrine row [S7,D1,D3]', () => {
+test('cli.journeys-view-main.one-self-contained-page-with-every: one self-contained page with every tab and inherited doctrine row [S7,D1,D3]', () => {
   const html = page();
   assert.ok(html.startsWith('<!doctype html>'));
   assert.ok(!/src="http|href="http/.test(html), 'nothing loads from the network');
@@ -230,27 +255,27 @@ test('one self-contained page with every tab and inherited doctrine row [S7,D1,D
   for (const id of ['O1', 'O2', 'O3', 'O4', 'PB1', 'PB12']) assert.ok(html.includes(`>${id}<`), `${id} is on the page`);
 });
 
-test('legacy repo practice rows still render without being replaced [S7,D4]', () => {
+test('cli.journeys-view-main.legacy-repo-practice-rows-still-render: legacy repo practice rows still render without being replaced [S7,D4]', () => {
   const practice = { ...parseSpec('# Legacy practice\n\n## Writing\n- W1 [fact] A local writing rule.\n\n## Git\n- G4 [fact] A local Git rule.\n'), exists: true };
   const html = page(practice);
   for (const id of ['W1', 'G4']) assert.ok(html.includes(`>${id}<`), `${id} remains on the page`);
 });
 
-test('sign-offs show as signed, stale or not signed [S5, S7]', () => {
+test('cli.journeys-view-main.sign-offs-show-as-signed-stale: sign-offs show as signed, stale or not signed [S5, S7]', () => {
   const html = page();
   assert.ok(html.includes('signed CO 2026-10-05'));
   assert.ok(html.includes('stale: text changed since sign-off'));
   assert.ok(html.includes('<b>1/2</b><span>approved must-rows signed</span>'));
 });
 
-test('row text is escaped, so a row cannot inject markup [S7]', () => {
+test('cli.journeys-view-main.row-text-is-escaped-so-a: row text is escaped, so a row cannot inject markup [S7]', () => {
   const html = page();
   assert.ok(!html.includes('<script>alert(1)</script>'));
   assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
   assert.equal(esc(`a<b>"c"&'d'`), 'a&lt;b&gt;&quot;c&quot;&amp;&#39;d&#39;');
 });
 
-test("pullboard view --project scopes the view to this repository's project and refuses before registering outsiders [N26]", async (t) => {
+test('cli.journeys-view-main.pullboard-view-project-scopes-the-view: pullboard view --project scopes the view to this repository\'s project and refuses before registering outsiders [N26]', async (t) => {
   const box = privateBox();
   const project = await privateProject(box, 'view-local');
   const outside = await privateProject(box, 'view-outsider');
@@ -312,7 +337,7 @@ test("pullboard view --project scopes the view to this repository's project and 
   assert.match(help, /--project/u, 'the view-specific help names the project flag');
 });
 
-test('scoped API answers and its cache and stream never resolve a foreign roadmap [N26,A2]', async (t) => {
+test('cli.journeys-view-main.scoped-api-answers-and-its-cache: scoped API answers and its cache and stream never resolve a foreign roadmap [N26,A2]', async (t) => {
   const box = privateBox();
   const local = await privateProject(box, 'view-local');
   const foreign = await privateProject(box, 'view-foreign');
@@ -321,8 +346,8 @@ test('scoped API answers and its cache and stream never resolve a foreign roadma
 
   const add = async (project, title, notDuplicateOf) => {
     const result = await fixtureAdd(box.runLocal, project.repo, 'app', title, '--criterion', 'fixture item', '--specs', 'G1', '--route', 'strong',
-      '--brief', 'Files: app/fixture.js\nChange: create fixture work\nTest: inspect the local API', '--check', 'true', '--json', ...(notDuplicateOf ? ['--not-duplicate-of', notDuplicateOf] : []));
-    assert.equal(result.status, 0, result.failure ?? result.stderr);
+      '--brief', 'Files: app/fixture.js\nChange: create fixture work\nTest: inspect the local API', '--check', 'true', '--accept-green', 'fixture check is a guard that always passes by design', '--json', ...(notDuplicateOf ? ['--not-duplicate-of', notDuplicateOf] : []));
+    assert.equal(result.status, 0, `${result.failure ?? ''}\nstdout: ${result.stdout}\nstderr: ${result.stderr}`);
     return JSON.parse(result.stdout).item;
   };
   const localItem = await add(local, 'Local scoped item');
@@ -432,7 +457,7 @@ test('scoped API answers and its cache and stream never resolve a foreign roadma
   controller.abort();
 });
 
-test('view listener reuse requires the exact saved scope; old records are unscoped [N26]', async (t) => {
+test('cli.journeys-view-main.view-listener-reuse-requires-the-exact: view listener reuse requires the exact saved scope; old records are unscoped [N26]', async (t) => {
   const box = privateBox();
   const restore = usePrivateEnvironment(box.env);
   t.after(restore);

@@ -1,21 +1,22 @@
-import { hasTestTiers } from '../../../../gate/index.js';
-import { requireTestTierAccount } from '../../../../gate/index.js';
+import { fileSystemAdapter } from '../../../../fs/index.js';
+import { hasTestTiers } from '../../../../gate/heavy.js';
+import { requireTestTierAccount } from '../../../../gate/heavy.js';
 /** Coordinator landing diagnose step; source-preserving partition of land.js [B3,R3,C7]. */
 import { runnerExecutionServices } from '../../../../runners/index.js';
 import { landingExecutionServices } from '../shards.js';
 import { dirname } from 'node:path';
 import { join } from 'node:path';
-import { existsSync } from 'node:fs';
 import * as store from '../../../../store/index.js';
 import { headCommit } from '../../../../git/index.js';
 import { headTree } from '../../../../git/index.js';
 import { isClean } from '../../../../git/index.js';
-import { runProfiledShellAsync } from '../../../../gate/index.js';
-import { withLandingGateSlot } from '../../../../gate/index.js';
+import { runProfiledShellAsync } from '../../../../gate/heavy.js';
+import { withLandingGateSlot } from '../../../../gate/heavy.js';
 import { laneOf } from '../../../../seats/index.js';
 import { Refused } from '../../../../kernel/index.js';
 import { itemRefusalText } from '../../logic/refusal.js';
 import { entriesTouching } from '../static.js';
+import { blameStaticRows } from '../fixups.js';
 import { quote } from './gate.js';
 import { save } from './merge.js';
 import { mergeGroup } from './merge.js';
@@ -34,6 +35,8 @@ import { repeatedBlockedCause } from '../../logic/hold.js';
 import { REPEATED_LANDING_HOLD } from '../../logic/hold.js';
 import { repeatedLandingNotice } from '../../logic/hold.js';
 import { LANDING_FAULT_CODES } from '../../logic/retry.js';
+
+const fs = fileSystemAdapter();
 
 /**
  * The compare port a landing reads base main through: main's receipts on the landing's board, a missing one enqueued
@@ -148,7 +151,7 @@ export async function diagnose(state, failures, gate) {
       // Awaited, so the landing lease keeps its heartbeat during the runner run [C7].
       return runProfiledShellAsync(state.batch.root, `${runner} ${quote(file)}`, {
       waitMs: lease.waitMs, artifactDirectory: dirname(state.batch.logPath), artifactPrefix: 'diagnostic', persistLog: true, pipefail: true, gateLease: lease,
-    }); }, { executionServices: { runners: runnerExecutionServices(), landing: landingExecutionServices() }, landing: true, browser: true, agent: 'coordinator', kind: 'land-diagnostic', onWait: state.onWait });
+    }); }, { executionServices: { runners: runnerExecutionServices(), landing: landingExecutionServices() }, landing: true, browser: true, agent: 'coordinator', kind: 'land-diagnostic', item: 'landing batch', onWait: state.onWait });
     if (tiered) requireTestTierAccount(result, [file]);
     if (headCommit(state.batch.root) !== commit || headTree(state.batch.root) !== tree || !isClean(state.batch.root)) {
       throw new Refused('LAND_SOURCE_CHANGED', `the landing source changed during its whole-file diagnostic; inspect ${result.logPath} before adopting`);
@@ -194,7 +197,7 @@ export async function bisect(state, items, failures, label = 'split', evaluate =
     await save(state, { ...build, state: 'bisecting' });
     // Each half runs only the files the batch failed, those its tree holds; a half without any of them cannot have
     // caused those reds and is green for this split. The final green set runs its whole plan before landing [C7].
-    const focus = [...new Set(failures.map(failure => failure.file).filter(Boolean))].filter(file => existsSync(join(state.batch.root, file)));
+    const focus = [...new Set(failures.map(failure => failure.file).filter(Boolean))].filter(file => fs.exists(join(state.batch.root, file)));
     const gate = focus.length ? await evaluate(state, `${label}-${index}`, { focus }) : { isGreen: true, failures: [], absentFocus: true };
     // Only unwaived reds split a group further; a group red only on waived files is green for bisection [C7,#2900].
     const own = unwaivedFailures(state.board, gate.failures, state.landingPorts);
@@ -327,6 +330,11 @@ export async function returnRefusedItem(state, error) {
 
 /** The batch entries whose own change touches a file a LAND_MODULE_PARSE or LAND_STATIC_RED refusal named; none for any other refusal. */
 function parseImplicated(state, entries, error) {
+  // A static red names its rows, so the items that wrote those lines are charged; one that names none falls back to the files [C7,#5560].
+  if (error.code === 'LAND_STATIC_RED' && error.rows?.length) {
+    const blamed = blameStaticRows(state.batch.root, state.batch.base, entries, error.rows);
+    if (blamed.size) return entries.filter(entry => blamed.has(entry.id));
+  }
   const files = error.code === 'LAND_MODULE_PARSE' ? error.broken : error.code === 'LAND_STATIC_RED' ? error.files : null;
   return files?.length ? entriesTouching(state.batch.root, state.batch.base, entries, files) : [];
 }

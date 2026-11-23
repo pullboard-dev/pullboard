@@ -1,7 +1,7 @@
 /** seatFamily reads its session peers through an index on a board_meta of production scale [C7,#2976]. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fixtureBoard } from '../../../../../apps/cli/tests/fixtures/board.js';
+import { fixtureBoard } from '../../../../board/tests/fixtures/board.js';
 import { seatFamily } from '../../../index.js';
 
 const ROWS = 300_000;
@@ -43,7 +43,7 @@ function preparedBy(board, run) {
   return [...seen];
 }
 
-test('seatFamily plans no board_meta scan and 1,000 calls finish under 50 ms on 300,000 rows [C7,#2976]', t => {
+test('items.declaration.seat-family-indexed: seatFamily plans no board_meta scan and 1,000 calls finish under 50 ms on 300,000 rows [C7,#2976]', t => {
   const board = fixtureBoard(t);
   seed(board);
   assert.ok(board.db.prepare('SELECT COUNT(*) AS n FROM board_meta').get().n >= ROWS);

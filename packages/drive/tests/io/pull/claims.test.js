@@ -6,9 +6,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { serveRunner } from '../../../index.js';
 import { testGit as pullGit } from '../../fixtures/git.js';
-import { cellBoard } from '../../../../store/tests/fixtures/cell.js';
-import { privateFixtureFiles } from '../../../../../apps/cli/tests/fixtures/child.js';
-import { runFixtureGit } from '../../../../../apps/cli/tests/fixtures/child.js';
+import { cellBoard } from '../../../../board/tests/fixtures/cell-board.js';
+import { privateFixtureFiles } from '../../../../gate/tests/fixtures/child.js';
+import { runFixtureGit } from '../../../../gate/tests/fixtures/child.js';
 import { LEASE_MS } from '../../../../jobs/index.js';
 import { backOffLease } from '../../../../jobs/index.js';
 import { createJob } from '../../../../jobs/index.js';
@@ -40,6 +40,12 @@ function boardBehindFetch(t, job, { trunk = 'unused', down = () => false, answer
   };
   const answer = call => {
     if (call.action === 'claim') { const claim = board.claim(call.runner); return { claim, ...(claim ? { trunk } : {}) }; }
+    // The runner's one renew for every job it holds names each job with its own token and gets one lease answer per job [C7,#12150].
+    if (call.action === 'renew' && Array.isArray(call.held)) {
+      return { leases: call.held.map(({ job: id, token }) => token === `${call.runner}:${board.attempt}`
+        ? { job: id, renewed: renewLease(db, id, call.runner, { now: board.now(), lapsed: true }) }
+        : { job: id, renewed: false, refused: 'JOB_LEASE_MOVED' }) };
+    }
     if (call.token !== `${call.runner}:${board.attempt}`) return null;
     if (call.action === 'renew') return { renewed: renewLease(db, job.id, call.runner, { now: board.now(), lapsed: true }) };
     if (call.action === 'release') return backOffLease(db, job.id, call.runner, { attempt: board.attempt, reason: call.reason, now: board.now() });
@@ -65,7 +71,7 @@ function runnerCache(t) {
   return root;
 }
 
-test('#6546 clause 1: a job whose handler throws is released with its reason, not re-claimed within 30 s, and backs off longer on each repeat [C7]', async t => {
+test('drive.claims.c-6546-clause-1-a-job: #6546 clause 1: a job whose handler throws is released with its reason, not re-claimed within 30 s, and backs off longer on each repeat [C7]', async t => {
   const board = boardBehindFetch(t, { id: 'land:5888', kind: 'land' });
   const handlers = { land: async () => { throw new Error('git fetch failed: no such ref'); } };
   const served = await serveRunner({ git: pullGit, board: BOARD, runner: 'r-throw', capabilities: [], cache: runnerCache(t), once: true, fetchImpl: board.fetchImpl, handlers, trunkPack: async () => {} });
@@ -85,7 +91,7 @@ test('#6546 clause 1: a job whose handler throws is released with its reason, no
   assert.deepEqual([1, 2, 3, 4, 5, 50].map(releaseBackoffMs), [30_000, 60_000, 120_000, 240_000, 300_000, 300_000], 'doubling per attempt, capped at 5 minutes');
 });
 
-test('#6546 clause 2: a runner running a long job renews its lease, keeps it through a board outage longer than the lease, and no other runner takes it [C7]', { timeout: 60_000 }, // budget: one 2 s job and a git checkout.
+test('drive.claims.c-6546-clause-2-a-runner: #6546 clause 2: a runner running a long job renews its lease, keeps it through a board outage longer than the lease, and no other runner takes it [C7]', { timeout: 60_000 }, // budget: one 2 s job and a git checkout.
 async t => {
   const { root: trunk } = privateFixtureFiles('pullboard-claims-trunk-');
   t.after(() => rmSync(trunk, { recursive: true, force: true }));
@@ -110,7 +116,7 @@ async t => {
   const running = serveRunner({ git: pullGit, board: BOARD, runner: 'r-long', capabilities: [], cache: runnerCache(t), once: true, fetchImpl: board.fetchImpl, trunkPack: async () => {},
     say: line => { said.push(line); },
     timing: { renewMs: 100, renewRetryMs: 50, leaseMs: 300 } });
-  assert.equal((await back).renewed, true, 'the board renewed the lapsed lease no runner had claimed');
+  assert.equal((await back).leases[0].renewed, true, 'the board renewed the lapsed lease no runner had claimed');
   const leaseUntil = jobView(board.db, 'gate:long').leaseUntil;
   assert.ok(leaseUntil > board.now(), 'the runner renewed its lapsed lease when the board answered again');
   assert.equal(board.claim('r-rival'), null, 'another runner cannot take the renewed job');
@@ -121,7 +127,7 @@ async t => {
   assert.ok(renewalsBefore() >= 3, `the runner renewed its lease while the job ran: ${renewalsBefore()} renewals`);
 });
 
-test('#7815 clause 1: a land job keeps its lease through a board outage under a minute, renews when the board answers, and no second runner claims it [C7]', { timeout: 30_000 }, // budget: one handler held through a 0.4 s outage, no git.
+test('drive.claims.c-7815-clause-1-a-land: #7815 clause 1: a land job keeps its lease through a board outage under a minute, renews when the board answers, and no second runner claims it [C7]', { timeout: 30_000 }, // budget: one handler held through a 0.4 s outage, no git.
 async t => {
   // The first renewal starts an outage of renewals 50 s long on the board's clock; the handler never renews on its own
   // until its proof is done, as a land job's proof does not, and the proof runs on past the lease its claim was given.
@@ -147,4 +153,53 @@ async t => {
   assert.deepEqual(rivals, [null], 'no second runner claimed the job while its holder kept renewing');
   assert.deepEqual(served.jobs.map(entry => [entry.job, entry.outcome, entry.receipt?.outcome]), [['land:7815', 'posted', 'green']], said.join('\n'));
   assert.equal(board.attempt, 1, 'one claim');
+});
+
+test('drive.claims.c-11286-clause-1-a-receipt: #11286 clause 1: a land job that finishes green while the board refuses every receipt call keeps its job, retries the receipt with backoff and posts one green receipt when the board answers [C7]', { timeout: 30_000 }, // budget: one instant handler, three refused receipt calls, the sleep injected.
+async t => {
+  // Every receipt call is unreachable until three have failed; the handler is done at once, so only the receipt post waits.
+  let refused = 0;
+  const down = call => call.action === 'receipt' && ++refused <= 3;
+  const board = boardBehindFetch(t, { id: 'land:11286', kind: 'land' }, { down });
+  const handlers = { land: async () => ({ outcome: 'green' }) };
+  const said = [], naps = [];
+  const served = await serveRunner({ git: pullGit, board: BOARD, runner: 'r-offline', capabilities: [], cache: runnerCache(t), once: true, fetchImpl: board.fetchImpl, handlers, trunkPack: async () => {},
+    say: line => { said.push(line); }, sleep: async ms => { naps.push(ms); await new Promise(resolve => setImmediate(resolve)); }, timing: { firstMs: 10, maxMs: 40 } });
+  assert.deepEqual(served.jobs.map(entry => [entry.job, entry.outcome, entry.receipt?.outcome]), [['land:11286', 'posted', 'green']], said.join('\n'));
+  assert.equal(board.attempt, 1, 'one claim, no second runner took the job');
+  assert.ok(board.calls.filter(action => action === 'receipt').length >= 4, 'at least two receipt calls were refused before one landed');
+  assert.ok(refused >= 3, `receipt calls refused: ${refused}`);
+  assert.deepEqual(naps.slice(0, 3), [10, 20, 40], 'the receipt retries back off, doubling to the ceiling');
+  const receipts = jobView(board.db, 'land:11286').steps.filter(step => step.name === 'receipt');
+  assert.equal(receipts.length, 1, 'the board holds one receipt step');
+  assert.equal(receipts[0].payload.runner, 'r-offline');
+});
+
+test('drive.claims.c-6680-clause-1-a-serve: #6680 clause 1: a serve with a free slot claims an offered job within one idle poll, and a second claim never waits for the first job to end [C7]', { timeout: 30_000 }, // budget: two handler jobs on a stand-in board, no git, the sleep injected.
+async t => {
+  // The board answers empty once, then offers two jobs; the first job cannot end until the second has started in its own slot.
+  const naps = [], claimedAfterNaps = [], posted = [];
+  let polls = 0, secondStarted;
+  const bothRunning = new Promise(resolve => { secondStarted = resolve; });
+  const stop = new AbortController();
+  const fetchImpl = async (_url, { body }) => {
+    const call = JSON.parse(body);
+    let reply = { recorded: true };
+    if (call.action === 'claim') {
+      polls += 1;
+      const job = polls === 2 ? 'j1' : polls === 3 ? 'j2' : null;
+      if (job) claimedAfterNaps.push([job, naps.length]);
+      reply = job ? { claim: { job, kind: 'land', needs: [], run: [], candidate: null, base: null, attempt: 1, token: `r-poll:${job}` }, trunk: 'unused' } : { claim: null };
+    } else if (call.action === 'receipt') { posted.push(call.job); if (posted.length === 2) stop.abort(); }
+    return { status: 200, json: async () => reply };
+  };
+  const handlers = { land: async claim => {
+    if (claim.job === 'j1') await bothRunning; else secondStarted();
+    return { outcome: 'green' };
+  } };
+  const served = await serveRunner({ git: pullGit, board: BOARD, runner: 'r-poll', capabilities: [], cache: runnerCache(t), jobs: 2, signal: stop.signal, fetchImpl, handlers, trunkPack: async () => {},
+    sleep: async ms => { naps.push(ms); await new Promise(resolve => setImmediate(resolve)); } });
+  assert.deepEqual(claimedAfterNaps, [['j1', 1], ['j2', 1]], 'the offered job is claimed after one idle poll, and the next claim follows at once, with no further wait');
+  assert.equal(naps[0], 2_000, 'the idle poll before the first claim is the 2 s default');
+  assert.deepEqual(served.jobs.map(entry => entry.job).sort(), ['j1', 'j2'], 'the first job ran beside the second, so the claim never waited behind it');
 });

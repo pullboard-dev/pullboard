@@ -1,4 +1,4 @@
-/** @pullboard-test-input source-tree */
+/** @pullboard-test-input source-cell packages/landing packages/state */
 /** A named landing's engine numbers are built by a runner job and applied by the coordinator as a patch [C7,#5568]. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -15,9 +15,11 @@ import { test } from 'node:test';
 import {
   privateFixtureFiles,
   runFixtureGit,
-} from '../../../apps/cli/tests/fixtures/child.js';
+} from '../../gate/tests/fixtures/child.js';
+import { deriveJobPatch } from './fixtures/derive-job.js';
 import { commitDerived } from '../src/io/step/derive.js';
 import { composeOnRunner } from '../src/io/step/compose.js';
+import { stageLandingDerived } from '../src/io/derive.js';
 
 const DERIVE = fileURLToPath(new URL('../src/io/derive.js', import.meta.url));
 const COMPOSE = fileURLToPath(new URL('../src/io/compose.js', import.meta.url));
@@ -53,7 +55,7 @@ function runnerOutput(root, sh) {
   return ran.stdout;
 }
 
-test('commitDerived applies a runner patch that numbers the engine, without deriving on the coordinator [C7,#5568]', async t => {
+test('landing.derive.commitderived-applies-a-runner-patch-that: commitDerived applies a runner patch that numbers the engine, without deriving on the coordinator [C7,#5568]', async t => {
   const { root, sh } = repo(t);
   const output = runnerOutput(root, sh);
   const said = [];
@@ -66,7 +68,7 @@ test('commitDerived applies a runner patch that numbers the engine, without deri
   assert.equal(merged[0].merge, sh('rev-parse', 'HEAD'), 'the item merge entry follows the amended commit');
 });
 
-test('commitDerived derives on the coordinator when the runner could not answer [C7,#5568]', async t => {
+test('landing.derive.commitderived-derives-on-the-coordinator-when: commitDerived derives on the coordinator when the runner could not answer [C7,#5568]', async t => {
   const { root, sh } = repo(t);
   const said = [];
   const state = { batch: { root }, config: {}, say: line => said.push(line), guardServices: { runStaticChecks: async () => ({ output: 'LANDING_DERIVE_UNAVAILABLE\n' }) } };
@@ -75,7 +77,7 @@ test('commitDerived derives on the coordinator when the runner could not answer 
   assert.match(said.join('\n'), /could not derive this batch/u);
 });
 
-test('the derive job writes the badge documents it is handed and counts held doctrine rules on the derived tree [C7,#5583]', async t => {
+test('landing.derive.the-derive-job-writes-the-badge: the derive job writes the badge documents it is handed and counts held doctrine rules on the derived tree [C7,#5583]', async t => {
   const { root, sh } = repo(t);
   const { root: twin } = privateFixtureFiles('landing-derive-badges-');
   runFixtureGit(['clone', '-q', root, twin], { cwd: root });
@@ -90,7 +92,7 @@ test('the derive job writes the badge documents it is handed and counts held doc
   assert.doesNotMatch(ran.stdout, /LANDING_DERIVE_RULES=\[\{/u);
 });
 
-test('commitDerived hands the runner-counted doctrine rows to the landing and writes badges only in the job [C7,#5583]', async t => {
+test('landing.derive.commitderived-hands-the-runner-counted-doctrine: commitDerived hands the runner-counted doctrine rows to the landing and writes badges only in the job [C7,#5583]', async t => {
   const { root, sh } = repo(t);
   const output = `${runnerOutput(root, sh)}LANDING_DERIVE_RULES=[{"id":"D1","count":3,"found":2,"broken":null}]\n`;
   const state = { batch: { root }, config: {}, say() {}, guardServices: { runStaticChecks: async () => ({ output }) },
@@ -129,7 +131,7 @@ function composeOutput(root, state, plan) {
   return ran.stdout;
 }
 
-test('composeOnRunner brings the runner-built landing commit here as objects and moves the checkout to it [C7,#5585]', async t => {
+test('landing.derive.composeonrunner-brings-the-runner-built-landing: composeOnRunner brings the runner-built landing commit here as objects and moves the checkout to it [C7,#5585]', async t => {
   const { root, sh, base, plan } = composeRepo(t);
   const state = { batch: { root, base }, config: { spec: 'SPEC.md' }, say() {} };
   let seen = null;
@@ -151,7 +153,7 @@ test('composeOnRunner brings the runner-built landing commit here as objects and
   for (const entry of plan) runFixtureGit(['merge-base', '--is-ancestor', entry.commit, composed.tip], { cwd: root });
 });
 
-test('composeOnRunner hands the batch back to a local merge when the runner could not compose it [C7,#5585]', async t => {
+test('landing.derive.composeonrunner-hands-the-batch-back-to: composeOnRunner hands the batch back to a local merge when the runner could not compose it [C7,#5585]', async t => {
   const { root, sh, base, plan } = composeRepo(t);
   for (const output of ['LANDING_COMPOSE_UNAVAILABLE\n', 'LANDING_COMPOSE_CONFLICT=2\n', '']) {
     const state = { batch: { root, base }, config: {}, say() {}, guardServices: { runStaticChecks: async () => ({ output }) } };
@@ -160,10 +162,70 @@ test('composeOnRunner hands the batch back to a local merge when the runner coul
   }
 });
 
-test('composeOnRunner refuses a returned commit that does not carry every planned item [C7,#5585]', async t => {
+test('landing.derive.composeonrunner-refuses-a-returned-commit-that: composeOnRunner refuses a returned commit that does not carry every planned item [C7,#5585]', async t => {
   const { root, sh, base, plan } = composeRepo(t);
   const output = `LANDING_COMPOSE_MERGES=[]\nLANDING_COMPOSE_TIP=${plan[0].commit}\n`;
   const state = { batch: { root, base }, config: {}, say() {}, guardServices: { runStaticChecks: async () => ({ output }) } };
   assert.equal(await composeOnRunner(state, plan), null);
   assert.equal(sh('rev-parse', 'HEAD'), base);
+});
+
+const CEILINGS = 'apps/cli/journeys/imports/closure-budget.json';
+const TIGHTEN = 'apps/cli/journeys/imports/tighten.js';
+/** A stand-in tighten script: lowers the `show` row to 3 and exits with `status`. */
+const standIn = status => `import { readFileSync, writeFileSync } from 'node:fs';\nconst rows = JSON.parse(readFileSync('${CEILINGS}', 'utf8'));\nrows.show = 3;\nwriteFileSync('${CEILINGS}', JSON.stringify(rows, null, 2) + '\\n');\nprocess.exit(${status});\n`;
+
+/** The repo with a committed ceilings file (and, when `status` is given, the stand-in script) on top. */
+function tightenRepo(t, status) {
+  const { root, sh } = repo(t);
+  mkdirSync(join(root, dirname(CEILINGS)), { recursive: true });
+  writeFileSync(join(root, CEILINGS), '{\n  "show": 10,\n  "status": 20\n}\n');
+  if (status !== undefined) writeFileSync(join(root, TIGHTEN), standIn(status));
+  sh('add', '-A');
+  sh('commit', '-q', '-m', 'ceilings');
+  return { root, sh };
+}
+
+test('landing.derive.closure-tighten-staged: stageLandingDerived stages the lowered closure ceilings file when the tighten script lowers a row [C7,#12053]', async t => {
+  const { root, sh } = tightenRepo(t, 0);
+  const { engines } = await stageLandingDerived(root);
+  assert.ok(engines.files.includes(CEILINGS), engines.files.join(','));
+  assert.deepEqual(sh('diff', '--cached', '--name-only').split('\n').filter(Boolean).sort(), [CEILINGS, LEAF].sort());
+  assert.deepEqual(JSON.parse(readFileSync(join(root, CEILINGS), 'utf8')), { show: 3, status: 20 });
+});
+
+test('landing.derive.closure-tighten-absent-or-failing: a tree without the tighten script stages no ceilings file, and a failing script stages nothing and does not fail the derive [C7,#12053]', async t => {
+  for (const status of [undefined, 1]) {
+    const { root, sh } = tightenRepo(t, status);
+    const { engines } = await stageLandingDerived(root);
+    assert.ok(!engines.files.includes(CEILINGS), engines.files.join(','));
+    assert.ok(!sh('diff', '--cached', '--name-only').includes(CEILINGS));
+    assert.deepEqual(JSON.parse(readFileSync(join(root, CEILINGS), 'utf8')), { show: 10, status: 20 }, 'a failed run leaves the ceilings as committed');
+  }
+});
+
+test('landing.derive.closure-tighten-derive-job-patch: the runner derive job prints a patch holding the lowered ceilings file [C7,#12053]', t => {
+  const { root, sh } = tightenRepo(t, 0);
+  const { status, stderr, patch } = deriveJobPatch(root, sh('rev-parse', 'HEAD^{tree}'));
+  assert.equal(status, 0, stderr);
+  assert.match(patch, /closure-budget\.json/u);
+  assert.match(patch, /\+\s+"show": 3/u);
+});
+
+test('landing.derive.stages-no-generated-docs: stageLandingDerived stages no docs/formats.md, docs/formats/*.md or docs/api.md yet still numbers the engine [C7,#11181]', async t => {
+  const { root, sh } = repo(t);
+  const put = (file, text) => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text); };
+  put('docs/formats.md', '| Format | Version |\n| --- | --- |\n| `move engine` | `80` | the fixture |\n');
+  put('docs/formats/spec.md', '# spec\n');
+  put('docs/api.md', '# api\n');
+  put('packages/state/src/io/formats/note.json', '{}\n');
+  sh('add', '-A');
+  sh('commit', '-q', '-m', 'docs');
+  const { engines } = await stageLandingDerived(root);
+  assert.equal(engines.assigned.length, 1, 'the engine leaf is still numbered');
+  const staged = sh('diff', '--cached', '--name-only').split('\n').filter(Boolean);
+  assert.ok(staged.includes(LEAF), staged.join(','));
+  assert.deepEqual(staged.filter(file => file.startsWith('docs/')), [], staged.join(','));
+  assert.deepEqual(engines.files.filter(file => file.startsWith('docs/')), []);
+  assert.match(readFileSync(join(root, 'docs/formats.md'), 'utf8'), /`move engine` \| `80` \|/u, 'the committed table is untouched');
 });

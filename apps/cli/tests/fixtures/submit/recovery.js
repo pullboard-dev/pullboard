@@ -11,7 +11,9 @@ import {
   gateJob,
   state,
 } from './handoff.js';
+import { localRunnerState } from '../../../../../packages/drive/index.js';
 import { startFixtureLocalRunner } from '../runner/local-start.js';
+import { CLI_ENTRY } from '../runner/entry.js';
 
 /** The pids of this fixture's own frozen check processes that are still running, read from the process table. */
 export function checkPids(box) {
@@ -37,7 +39,8 @@ export function lines(file) {
 
 /** The pid of the machine's local runner, which holds the gate job's lease under pull, from its own state file. */
 export function runnerPid(box) {
-  return JSON.parse(readFileSync(join(box.env.PULLBOARD_MACHINE_HOME, 'local-runner', 'state.json'), 'utf8')).pid;
+  const state = localRunnerState(join(box.env.PULLBOARD_MACHINE_HOME, 'local-runner'), Date.now(), box.env.PULLBOARD_HOME || null);
+  return state.pid;
 }
 
 /**
@@ -45,7 +48,7 @@ export function runnerPid(box) {
  * Why the shared starter: it is never this test's own child, so a stop does not wait on an unreaped zombie (HOW TO MIGRATE 8a).
  */
 export function freshRunner(box) {
-  return startFixtureLocalRunner(box.env, box.repo).pid;
+  return startFixtureLocalRunner(box.env, box.repo, { entry: CLI_ENTRY }).pid;
 }
 
 /** Wait for a condition; a miss names the gate job and the runner log, so a stalled step says where it stopped. */

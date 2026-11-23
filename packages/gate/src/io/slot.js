@@ -6,9 +6,11 @@ import { Refused } from '../../../kernel/index.js';
 import { recordRunnerMeasurement } from '../../../config/index.js';
 import { declaredMachineSlots } from '../../../config/index.js';
 import { machineHome } from '../../../resources/index.js';
+import { environmentAdapter } from '../../../env/index.js';
+import { withEnvironment } from '../../../resources/index.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync } from 'node:fs';
+import { fileSystemAdapter } from '../../../fs/index.js';
 import { join } from 'node:path';
 import {
   confirmRunnerProbe,
@@ -33,6 +35,7 @@ import {
 import {
   recordReceipt,
   receiptOf,
+  tripOverheadMs,
   slotOf,
   startReceipt,
 } from './receipt.js';
@@ -92,7 +95,7 @@ export function infrastructureBackoffMs(failures, { startMs, maxMs }) {
  * @returns {{ windowMs: number, startMs: number, maxMs: number, sleep: (ms: number) => Promise<void>, now: () => number }}
  */
 export function infrastructureRetryPolicy(given = {}) {
-  const fromEnv = process.env.PULLBOARD_INFRA_RETRY_BACKOFF_MS;
+  const fromEnv = environmentAdapter().get('PULLBOARD_INFRA_RETRY_BACKOFF_MS');
   const envMs = fromEnv !== undefined && fromEnv !== '' && Number.isFinite(Number(fromEnv)) && Number(fromEnv) >= 0 ? Number(fromEnv) : null;
   return { windowMs: given.windowMs ?? INFRA_RETRY_WINDOW_MS, startMs: given.startMs ?? envMs ?? INFRA_BACKOFF_START_MS,
     maxMs: given.maxMs ?? INFRA_BACKOFF_MAX_MS, sleep: given.sleep ?? (ms => new Promise(done => setTimeout(done, ms))), now: given.now ?? Date.now };
@@ -116,14 +119,16 @@ export function rotateRunners(runners, avoided, tried) {
 
 /** Snapshot required canonical operations before admission; functions remain private process-local lease state. */
 export function requireGateExecutionServices(value) {
-  const runners = ['sampleRunnerLoad', 'localRunnerDescriptor', 'carriedRunnerTrunk', 'probeRunnerTransport', 'probeRunnerHealth', 'runOnRunner', 'runOnRunnerAsync', 'effectiveRunners', 'refreshRunnerMeasurements'];
+  const runners = ['sampleRunnerLoad', 'localRunnerDescriptor', 'carriedRunnerTrunk', 'probeRunnerTransport', 'probeRunnerHealth', 'runOnRunnerAsync', 'effectiveRunners', 'refreshRunnerMeasurements'];
   const landing = ['captureReleaseQueue', 'constrainedLandingHost', 'releaseExecutors'];
+  // Optional: carried when given, so a services object built before the release shard readers existed is still admitted [#11370].
+  const optional = ['offerReleaseShards', 'releaseParticipationShards'].filter(name => typeof value?.landing?.[name] === 'function');
   if (!runners.every(name => typeof value?.runners?.[name] === 'function')
     || !landing.every(name => typeof value?.landing?.[name] === 'function')) {
     throw new TypeError('gate execution needs explicit canonical runner and landing services');
   }
   return Object.freeze({ runners: Object.freeze(Object.fromEntries(runners.map(name => [name, value.runners[name]]))),
-    landing: Object.freeze(Object.fromEntries(landing.map(name => [name, value.landing[name]]))) });
+    landing: Object.freeze(Object.fromEntries([...landing, ...optional].map(name => [name, value.landing[name]]))) });
 }
 
 /**
@@ -182,6 +187,9 @@ export function settleReceipt(lease) {
     ...(lease.infrastructureAttempts?.length ? { infrastructureAttempts: [...lease.infrastructureAttempts] } : {}),
     ...(local ? lease.timingEvidence?.() ?? { exclusive: false, unfencedClients: [] }
       : { exclusive: executor?.exclusive === true, unfencedClients: executor?.unfencedClients ?? [] }) };
+  // The trip's time outside tests, so the static stage and U151's capacity model read one number per receipt [C7].
+  const overheadMs = tripOverheadMs(lease.receipt);
+  if (overheadMs !== null) lease.receipt.tripOverheadMs = overheadMs;
   return lease.receipt;
 }
 
@@ -204,10 +212,16 @@ function machineRunnersOnly() {
  * hold (gate.memoryFloorMB) holds short slots too, since a short run uses the same machine memory.
  *
  * @param {(lease: { waitMs: number, token?: string, pool?: string, browser?: boolean, slotClass?: 'gate'|'short', release: () => void }) => any | Promise<any>} action - Work to perform while holding a slot.
- * @param {{ landing?: boolean, itemCheck?: boolean, shortEligible?: boolean, diagnostic?: boolean, browser?: boolean, gui?: boolean, remote?: boolean, requiredExecutor?: {kind:'local'}|{kind:'ssh',host:string,hosts?:string[]}, runnerOnly?: boolean, runnerWaitMs?: number, runnerDeadlineAt?: number, timing?: boolean, agent?: string, item?: string|number, kind?: string, onWait?: (state: object) => void, onReceipt?: (receipt: object) => void, readMemory?: typeof readMachineMemory, pinnedSource?: {commit:string, tree:string, trunk:{ref:string, commit:string}} }} [options] - Queue class, short-slot eligibility, remote eligibility, progress reporter, the run's receipt once its slot is released (#836), for tests the machine memory reader, and an exact commit a runner takes from the object store in place of the checkout's HEAD (a main comparison, #3323).
+ * @param {{ env?: Record<string,string>, landing?: boolean, itemCheck?: boolean, shortEligible?: boolean, diagnostic?: boolean, browser?: boolean, gui?: boolean, remote?: boolean, requiredExecutor?: {kind:'local'}|{kind:'ssh',host:string,hosts?:string[]}, runnerOnly?: boolean, runnerWaitMs?: number, runnerDeadlineAt?: number, timing?: boolean, agent?: string, item?: string|number, kind?: string, onWait?: (state: object) => void, onReceipt?: (receipt: object) => void, readMemory?: typeof readMachineMemory, pinnedSource?: {commit:string, tree:string, trunk:{ref:string, commit:string}} }} [options] - Queue class, short-slot eligibility, remote eligibility, progress reporter, the run's receipt once its slot is released (#836), for tests the machine memory reader, and an exact commit a runner takes from the object store in place of the checkout's HEAD (a main comparison, #3323).
  * @returns {Promise<any>} The action's result after releasing its lease.
  */
 export async function withGateSlot(root, action, options = {}) {
+  // options.env, when given, is process.env for the whole admission and the action; absent, nothing changes.
+  return withEnvironment(options.env, () => withGateSlotIn(root, action, options));
+}
+
+/** withGateSlot under its environment. */
+async function withGateSlotIn(root, action, options) {
   const remoteCheck = gateRunnersFirstEnabled() && (options.itemCheck === true || options.kind === 'review');
   options = { ...options, runnerOnly: options.runnerOnly === true || remoteCheck,
     executionServices: requireGateExecutionServices(options.executionServices) };
@@ -266,7 +280,7 @@ export function gateRunnerLoadPolicy(settings) {
   const measured = (settings?.runners ?? []).some(runner => Number.isSafeInteger(runner?.cores));
   // One runner kept for timed checks (#2512): picked by measured headroom unless gate.timingRunner names one or is false.
   return { enabled: setting === true || setting !== false && measured, ceiling: settings?.gate?.runnerBusyCeiling ?? 90,
-    timingRunner: settings?.gate?.timingRunner ?? 'auto' };
+    timingRunner: settings?.gate?.timingRunner ?? 'auto', requiredToolchains: settings?.['runners.requiredToolchains'] ?? null };
 }
 
 /**
@@ -276,7 +290,7 @@ export function gateRunnerLoadPolicy(settings) {
  */
 function recordedCapacity(name) {
   const file = join(machineHome(), 'resources.sqlite');
-  if (!existsSync(file)) return null;
+  if (!fileSystemAdapter().exists(file)) return null;
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     db.exec('PRAGMA busy_timeout = 2000'); // a WAL read waits only on recovery; never stall an admission for it [C7]

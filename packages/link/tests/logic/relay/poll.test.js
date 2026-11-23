@@ -1,7 +1,7 @@
 /** Real device enrollment and key wraps; actual WebCrypto only [H5,H15,H17]. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { runFixtureChild as spawnSync } from '../../../../../apps/cli/tests/fixtures/child.js';
+import { runFixtureChild as spawnSync } from '../../../../git/tests/fixtures/child.js';
 import { mkdtempSync } from 'node:fs';
 import { rmSync } from 'node:fs';
 import { statSync } from 'node:fs';
@@ -31,7 +31,7 @@ async function enrollmentFor(keys, overrides = {}) {
 }
 
 /** Exercise the actual owner-only machine file, one-use enrollment and trusted wrapping boundary. */
-test('machine device enrollment survives a new process and refuses unrecorded or revoked recipients [H5,H15,H17]', async (t) => {
+test('link.poll.enrollment-survives-restart: machine device enrollment survives a new process and refuses unrecorded or revoked recipients [H5,H15,H17]', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'pullboard-device-roster-'));
   const priorHome = process.env.PULLBOARD_HOME;
   process.env.PULLBOARD_HOME = home;

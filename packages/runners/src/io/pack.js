@@ -1,4 +1,5 @@
 /** Select safe ancestors and tags, then pack only the history objects a runner cache lacks [C7]. */
+import { environmentAdapter } from '../../../env/index.js';
 import { configFromSource } from '../../../config/index.js';
 import { defaults } from '../../../config/index.js';
 import { cleanGitEnvironment } from '../../../git/index.js';
@@ -12,18 +13,13 @@ import { protectedHistoryPath } from './source/scan.js';
 import { scannerTree } from './source/scan.js';
 import { sourceGit } from './source/scan.js';
 import { spawnSync } from 'node:child_process';
-import { closeSync } from 'node:fs';
-import { existsSync } from 'node:fs';
-import { mkdirSync } from 'node:fs';
-import { openSync } from 'node:fs';
-import { readFileSync } from 'node:fs';
-import { renameSync } from 'node:fs';
-import { rmSync } from 'node:fs';
-import { writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { fileSystemAdapter } from '../../../fs/index.js';
 import { storeName } from './store-names.js';
+
+const fs = fileSystemAdapter();
 
 const MAX_HISTORY_TAGS = 1_024;
 
@@ -121,10 +117,10 @@ function selectTags(root, source, listed) {
  */
 function streamedSourceGit(root, args, directory, name, input) {
   const file = join(directory, name);
-  const output = openSync(file, 'wx', 0o600);
+  const output = fs.open(file, 'wx', 0o600);
   try { sourceGit(root, args, { input, stdio: ['pipe', output, 'pipe'] }); }
-  finally { closeSync(output); }
-  try { return readFileSync(file, 'utf8'); } finally { rmSync(file, { force: true }); }
+  finally { fs.close(output); }
+  try { return fs.readFile(file, 'utf8'); } finally { fs.rm(file, { force: true }); }
 }
 
 /** How many fully scanned commits the pack verdict cache keeps per scanner and policy set. */
@@ -140,8 +136,9 @@ function cleanPackFile(root, protect) {
   const tree = scannerTree();
   if (!tree) return null;
   const common = sourceGit(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']).trim();
-  if (existsSync(join(common, 'shallow')) || existsSync(join(common, 'info', 'grafts'))) return null;
-  const home = process.env.PULLBOARD_MACHINE_HOME || join(process.env.HOME || homedir(), '.pullboard');
+  if (fs.exists(join(common, 'shallow')) || fs.exists(join(common, 'info', 'grafts'))) return null;
+  const environment = environmentAdapter();
+  const home = environment.get('PULLBOARD_MACHINE_HOME') || join(environment.get('HOME') || homedir(), '.pullboard');
   return join(home, 'pack-scan', storeName(createHash('sha256').update(JSON.stringify([tree, protect])).digest('hex').slice(0, 32)));
 }
 
@@ -149,7 +146,7 @@ function cleanPackFile(root, protect) {
 function cleanPackCommits(file) {
   if (!file) return [];
   try {
-    const value = JSON.parse(readFileSync(file, 'utf8'));
+    const value = JSON.parse(fs.readFile(file, 'utf8'));
     return Array.isArray(value) ? value.filter(commit => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(commit)) : [];
   } catch { return []; }
 }
@@ -158,10 +155,10 @@ function cleanPackCommits(file) {
 function saveCleanPackCommits(file, commits) {
   const temporary = `${file}.${process.pid}.partial`;
   try {
-    mkdirSync(join(file, '..'), { recursive: true, mode: 0o700 });
-    writeFileSync(temporary, JSON.stringify(commits), { mode: 0o600 });
-    renameSync(temporary, file);
-  } catch { /* Nothing to keep. */ } finally { rmSync(temporary, { force: true }); }
+    fs.mkdir(join(file, '..'), { recursive: true, mode: 0o700 });
+    fs.writeFile(temporary, JSON.stringify(commits), { mode: 0o600 });
+    fs.rename(temporary, file);
+  } catch { /* Nothing to keep. */ } finally { fs.rm(temporary, { force: true }); }
 }
 
 /** Scan and pack exactly the candidate objects absent from the locked remote cache inventory. */
@@ -191,6 +188,7 @@ export function historyPack(root, source, tips, directory, tags = [], knownTagOb
   const names = new Map(scanRecords.map(record => [record.object, record.path]));
   for (const tag of tags) for (const object of tag.chain) names.set(object, tag.name);
   const historicalTrees = new Set();
+  const treeEntries = new Map();
   const metadata = streamedSourceGit(root, ['cat-file', '--batch-check'], directory, 'history.metadata', scanned.map(object => `${object}\n`).join(''));
   for (const line of metadata.split('\n').filter(Boolean)) {
     const match = /^[a-f0-9]{40,64} (blob|tree|commit|tag) (\d+)$/u.exec(line);
@@ -198,10 +196,10 @@ export function historyPack(root, source, tips, directory, tags = [], knownTagOb
   }
   if (scanned.length) {
     const scanFile = join(directory, 'history.scan');
-    const output = openSync(scanFile, 'wx', 0o600);
+    const output = fs.open(scanFile, 'wx', 0o600);
     try { sourceGit(root, ['cat-file', '--batch'], { input: `${scanned.join('\n')}\n`, stdio: ['pipe', output, 'pipe'] }); }
-    finally { closeSync(output); }
-    const input = openSync(scanFile, 'r');
+    finally { fs.close(output); }
+    const input = fs.open(scanFile, 'r');
     try {
       for (let index = 0; index < scanned.length; index++) {
         const { object, type, data } = objectRecord(input);
@@ -212,6 +210,8 @@ export function historyPack(root, source, tips, directory, tags = [], knownTagOb
           historicalTrees.add(tree);
         }
         if (type === 'tree') {
+          const entries = [];
+          let reusable = true;
           let cursor = 0;
           while (cursor < data.length) {
             const space = data.indexOf(32, cursor), nul = data.indexOf(0, space + 1);
@@ -221,34 +221,74 @@ export function historyPack(root, source, tips, directory, tags = [], knownTagOb
             const full = names.get(object) ? `${names.get(object)}/${name}` : name;
             if (mode === '160000' || protectedHistoryPath(full, config.protect)
               || secretsIn([{path:'historical tree',line:1,text:name}]).length) throw new Refused('RUNNER_SECRET', 'historical source includes a blocked private path or submodule; keep this run local');
-            cursor = nul + 1 + source.commit.length / 2;
+            const next = nul + 1 + source.commit.length / 2;
+            const kind = mode === '40000' ? 'tree' : /^(?:100644|100755|120000)$/u.test(mode) ? 'blob' : null;
+            if (!kind || !name) reusable = false;
+            entries.push({ type: kind, name, object: data.subarray(nul + 1, next).toString('hex') });
+            cursor = next;
           }
           if (cursor !== data.length) throw new Refused('RUNNER_SOURCE', 'invalid historical tree; keep this run local');
+          treeEntries.set(object, reusable ? entries : null);
         } else if (protectedHistoryPath(path, config.protect) || (!historicalScanExempt(object, type)
           && secretsIn(data.toString('utf8').split(/\r?\n/u).map((text, line) => ({ path, line: line + 1, text }))).length)) {
           throw new Refused('RUNNER_SECRET', 'historical source failed its transfer scan; remove the private history or keep this run local');
         }
       }
-    } finally { closeSync(input); rmSync(scanFile, { force: true }); }
+    } finally { fs.close(input); fs.rm(scanFile, { force: true }); }
   }
-  // Check every full historical path, including reused cached blobs moved beneath a newly blocked prefix.
-  for (const tree of historicalTrees) {
-    for (const record of streamedSourceGit(root, ['ls-tree', '-r', '-z', '--full-tree', tree], directory, 'history.tree').split('\0').filter(Boolean)) {
-      const match = /^(\d+) (\w+) [a-f0-9]{40,64}\t([\s\S]+)$/u.exec(record);
-      if (!match || match[2] !== 'blob' || protectedHistoryPath(match[3], config.protect)) {
-        throw new Refused('RUNNER_SECRET', 'historical source includes a blocked private path or submodule; keep this run local');
-      }
-    }
-  }
+  checkHistoricalPaths(root, historicalTrees, config.protect, directory, treeEntries);
   const pack = join(directory, 'source.pack');
-  const output = openSync(pack, 'wx', 0o600);
+  const output = fs.open(pack, 'wx', 0o600);
   try { sourceGit(root, ['pack-objects', '--stdout'], { input: objects.map(object => `${object}\n`).join(''), stdio: ['pipe', output, 'pipe'] }); }
-  finally { closeSync(output); }
+  finally { fs.close(output); }
   // Every object the runner lacked was read now or by a clean scan; the verdict is kept only when no runner-claimed tip hid history from it.
   if (cleanFile && (!known.length || !sourceGit(root, ['rev-list', '--max-count=1', ...known, '--not', ...clean]).trim())) {
     saveCleanPackCommits(cleanFile, [...new Set([...roots, ...saved])].slice(0, CLEAN_PACK_KEEP));
   }
   return pack;
+}
+
+/**
+ * Reuse trees already read by the mandatory object scan, at every exact full prefix under this call's policy.
+ * An incomplete or noncanonical tree closure uses the original recursive Git read and its refusal semantics.
+ * Neither inventories nor successful prefix checks survive this invocation or vouch for a content scan.
+ */
+function checkHistoricalPaths(root, trees, protect, directory, entries) {
+  const complete = new Map();
+  const checked = new Map();
+  /** Only a complete canonical closure from the object stream can replace Git's recursive inventory. */
+  function available(tree, visiting = new Set()) {
+    if (complete.has(tree)) return complete.get(tree);
+    const rows = entries.get(tree);
+    if (!rows || visiting.has(tree)) return false;
+    visiting.add(tree);
+    const result = rows.every(row => row.type !== 'tree' || available(row.object, visiting));
+    visiting.delete(tree);
+    complete.set(tree, result);
+    return result;
+  }
+  /** Validate leaf paths in stored Git order; another prefix always needs its own successful check. */
+  function check(tree, prefix) {
+    if (checked.get(tree)?.has(prefix)) return;
+    for (const row of entries.get(tree)) {
+      const path = prefix + row.name;
+      if (row.type === 'tree') check(row.object, path + '/');
+      else if (protectedHistoryPath(path, protect)) {
+        throw new Refused('RUNNER_SECRET', 'historical source includes a blocked private path or submodule; keep this run local');
+      }
+    }
+    if (!checked.has(tree)) checked.set(tree, new Set());
+    checked.get(tree).add(prefix);
+  }
+  for (const tree of trees) {
+    if (available(tree)) check(tree, '');
+    else for (const record of streamedSourceGit(root, ['ls-tree', '-r', '-z', '--full-tree', tree], directory, 'history.tree').split('\0').filter(Boolean)) {
+      const match = /^(\d+) (\w+) [a-f0-9]{40,64}\t([\s\S]+)$/u.exec(record);
+      if (!match || match[2] !== 'blob' || protectedHistoryPath(match[3], protect)) {
+        throw new Refused('RUNNER_SECRET', 'historical source includes a blocked private path or submodule; keep this run local');
+      }
+    }
+  }
 }
 
 /** Use only a credential-free anonymous HTTPS origin; SSH authentication is never forwarded. */

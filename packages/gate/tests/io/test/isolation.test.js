@@ -1,6 +1,6 @@
 /** @pullboard-test-loads apps/cli/src/io/run/tests.js packages/gate/src/io/run-tests.js packages/gate/src/io/test/isolation.js src/child-journal-preload.js packages/resources/src/io/home.js packages/config/src/io/settings.js packages/resources/index.js packages/config/src/io/main.js */
 /** A test's verdict never depends on the machine it runs on: settings, resources, runners, host markers, ports [C7]. */
-import { awaitNestedRun } from '../../../index.js';
+import { awaitNestedRun } from '../../../heavy.js';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { mkdtempSync } from 'node:fs';
@@ -13,11 +13,11 @@ import { join } from 'node:path';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { runFixtureChildAsync } from '../../../../../apps/cli/tests/fixtures/child.js';
-import { childJournalPreloadSource } from '../../../index.js';
-import { foreignNodeOptions } from '../../../index.js';
-import { gateMachineHome } from '../../../index.js';
-import { gateRuntimeCaptureSource } from '../../../index.js';
+import { runFixtureChildAsync } from '../../fixtures/child.js';
+import { childJournalPreloadSource } from '../../../heavy.js';
+import { foreignNodeOptions } from '../../../heavy.js';
+import { gateMachineHome } from '../../../heavy.js';
+import { gateRuntimeCaptureSource } from '../../../heavy.js';
 import { runtimeCaptureSource } from '../../../../sandbox/index.js';
 import { machineHome } from '../../../../resources/index.js';
 import { takeResource } from '../../../../resources/index.js';
@@ -45,22 +45,22 @@ import { loadMachineSettings } from ${module('packages/config/src/io/settings.js
 import { listResources } from ${module('packages/resources/index.js')};
 import { foreignNodeOptions } from ${module('packages/gate/index.js')};
 import { defaultViewPort } from ${module('packages/config/src/io/main.js')};
-import { chooseViewPort } from ${module('apps/cli/tests/fixtures/view/port.js')};
+import { chooseViewPort } from ${module('packages/gate/tests/fixtures/view-port.js')};
 // A test that drops its machine home falls back to the account home, as view-port-fixture.js does.
 delete process.env.PULLBOARD_MACHINE_HOME;
-test(${JSON.stringify(PROBES[0])}, () => {
+  test(${JSON.stringify(PROBES[0])}, () => {
   assert.notEqual(machineHome(), join(userInfo().homedir, '.pullboard'), 'the OS account home is never read');
   assert.ok(!machineHome().startsWith(process.env.ISOLATION_HOSTILE_HOME + '/'), 'the hostile machine is never read');
   assert.deepEqual(loadMachineSettings(), { gateSlots: 2, browserSlots: 1 });
 });
-test(${JSON.stringify(PROBES[1])}, () => {
+  test(${JSON.stringify(PROBES[1])}, () => {
   assert.equal(listResources({ scope: 'machine' }).some((resource) => resource.name === ${JSON.stringify(HOSTILE_LEASE)}), false);
 });
-test(${JSON.stringify(PROBES[2])}, () => {
+  test(${JSON.stringify(PROBES[2])}, () => {
   assert.equal(process.env.CI, undefined);
   assert.equal(foreignNodeOptions(process.env.NODE_OPTIONS), false);
 });
-test(${JSON.stringify(PROBES[3])}, async () => {
+  test(${JSON.stringify(PROBES[3])}, async () => {
   assert.equal(defaultViewPort(), ${DEFAULT_VIEW_PORT});
   assert.notEqual(await chooseViewPort(), ${DEFAULT_VIEW_PORT});
 });
@@ -73,7 +73,7 @@ function verdicts(stdout) {
   return PROBES.map((name) => stdout.split('\n').find((line) => /^(?:not )?ok \d+ - /u.test(line) && line.endsWith(name)) ?? `missing: ${name}`);
 }
 
-test('a test reads no machine state outside its own private home [C7]', async (t) => {
+test('gate.io-test-isolation.a-test-reads-no-machine-state: a test reads no machine state outside its own private home [C7]', async (t) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'pullboard-test-isolation-')));
   // Cleanups run last-registered first, so the hostile lease is released before its directory goes.
   const cleanups = [() => rmSync(dir, { recursive: true, force: true })];
@@ -125,7 +125,7 @@ test('a test reads no machine state outside its own private home [C7]', async (t
   for (const index of [0, 1, 2]) assert.match(seen[index], /^not ok /u, `${PROBES[index]} catches the machine it reads`);
 });
 
-test('a forged runner preload of the same name stays foreign [C7]', (t) => {
+test('gate.io-test-isolation.a-forged-runner-preload-of-the: a forged runner preload of the same name stays foreign [C7]', (t) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'pullboard-forged-preload-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const preload = join(dir, 'child-spawn-preload.mjs');
@@ -143,7 +143,7 @@ test('a forged runner preload of the same name stays foreign [C7]', (t) => {
   assert.equal(foreignNodeOptions('--import=file:///elsewhere/unclassified.js', env), true, 'an undeclared import is foreign');
 });
 
-test('gate ports preserve machine-home and runtime-preload policy [C7]', () => {
+test('gate.io-test-isolation.gate-ports-preserve-machine-home-and: gate ports preserve machine-home and runtime-preload policy [C7]', () => {
   const override = process.env.PULLBOARD_MACHINE_HOME, accountHome = process.env.PULLBOARD_ACCOUNT_HOME;
   try {
     for (const [machine, account] of [['/tmp/private-machine', '/tmp/private-account'], ['', '/tmp/private-account']]) {

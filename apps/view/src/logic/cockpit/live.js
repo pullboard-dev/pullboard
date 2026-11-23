@@ -115,7 +115,15 @@ async function refresh(fresh = null, attempt = 1) {
   }
   if (snapshot && !snapshotReplay.final && data.project) {
     snapshotReplay.final = structuredClone(data.project);
-    snapshotReplay.events = (await api(boardPath(view.root) + '/events')).events;
+    // The log is read in pages of 5000, never as one unbounded read, until a page comes back short.
+    snapshotReplay.events = [];
+    let replayAfter = 0, replayMore = true;
+    while (replayMore) {
+      const page = (await api(boardPath(view.root) + '/events?after=' + replayAfter + '&limit=5000')).events;
+      snapshotReplay.events.push(...page);
+      replayMore = page.length >= 5000 && page[page.length - 1].event_id > replayAfter;
+      replayAfter = page.length ? page[page.length - 1].event_id : replayAfter;
+    }
     snapshotReplay.index = snapshotReplay.events.length;
     replayControls();
   }
@@ -168,6 +176,7 @@ const connected = () => Boolean(stream) && stream.status !== 'down';
 /** Say nothing while the page's stream is up, and why the page is not live while it is down. */
 function liveLine() {
   if (!stream || stream.status !== 'down') return stateWorkerStopped ? 'the state worker stopped: serving from the request thread' : '';
+  if (stream.refused) return 'this view refused the page: open the link pullboard view printed again';
   if (stream.offline) return 'offline: is pullboard view still running?';
   return (canStream() ? 'reconnecting' : 'no live stream in this browser') + ': refreshing every ' + FALLBACK_MS / 1000 + 's';
 }
@@ -271,6 +280,14 @@ async function listen(entry) {
     });
     // This machine's view refused the hosted page's secret, as after a restart with a new one: go round again (#513).
     if ((res.status === 401 || res.status === 403) && localSession && localReadBase === localSession.origin) { localExpired(); return; }
+    // The plain local view refused this page's link, as after a restart with a new secret: retrying cannot help, so say what does.
+    if (res.status === 401 || res.status === 403) {
+      entry.refused = true;
+      entry.status = 'down';
+      entry.offline = false;
+      $('live').textContent = liveLine();
+      return;
+    }
     if (!res.ok || !res.body) throw new Error('the board stream answered ' + res.status);
     entry.status = 'up';
     entry.offline = false;
@@ -326,7 +343,7 @@ function catchUp() {
   for (const root of catchEvery ? [] : catchRoots) for (const named of namedBoards(root)) fresh.add(named);
   catchEvery = false;
   catchRoots.clear();
-  catching = refresh(fresh).catch(() => { $('live').textContent = 'offline: is pullboard view still running?'; }).finally(() => {
+  catching = refresh(fresh).catch((error) => { $('live').textContent = offlineLine(error); }).finally(() => {
     catching = null;
     if (catchAgain) { catchAgain = false; catchUp(); }
   });

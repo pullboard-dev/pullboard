@@ -1,7 +1,7 @@
 /** A loop over every seat reads families from one snapshot, not one event query per seat [C7,#3251]. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cellBoard } from '../../../../store/tests/fixtures/cell.js';
+import { cellBoard } from '../../../../board/tests/fixtures/cell-board.js';
 import { seatFamily } from '../../../index.js';
 import { withFamilyReads } from '../../../index.js';
 
@@ -23,7 +23,7 @@ function seed(owner) {
   board.db.exec('COMMIT');
 }
 
-test('clause 1: inbox, status and heartbeat on a board with 1,900 agent rows spend under 100 ms in seatRecords [C7,#3251]', t => {
+test('items.declaration.seat-records-budget: clause 1: inbox, status and heartbeat on a board with 1,900 agent rows spend under 100 ms in seatRecords [C7,#3251]', t => {
   const board = cellBoard(t, ':memory:');
   seed(board);
   const ids = Array.from({ length: SEATS }, (_, n) => `core-${n}`);

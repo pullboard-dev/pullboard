@@ -25,12 +25,14 @@ import {
 import { ENGINE_VERSION } from './engine.js';
 import { Refused } from './refused.js';
 import { SNAPSHOT_BODY_BYTES } from './relay-limits.js';
+import { decodeSealedMove } from '../../logic/browser/move.js';
 import {
   enqueueStream,
   followStream,
 } from '../../logic/browser/stream.js';
 import {
   recordBrowserReadFailure,
+  relayFailureText,
   clearBrowserReadFailure,
   emptyBoardStep,
   homeLineDismissed,
@@ -41,6 +43,8 @@ import {
   storedOwnedRequestState,
 } from './notice.js';
 import {
+  detectInstallContext,
+  homeScreenStepNeeded,
   registerApp,
   requestPairingPersistence,
 } from './install.js';
@@ -61,6 +65,9 @@ import {
 } from './passkeys.js';
 import { readUploadSize } from '../../logic/browser/status.js';
 import { deviceExcludedBoards } from './devices.js';
+import { attachRelayCause } from './status.js';
+import { setRelayStatus } from './status.js';
+import { statusFromLoad } from './status.js';
 
 const CHECKPOINT_WAIT_MS = 15_000;
 const KEYS = 'pullboard.relay.keys.v1';
@@ -142,7 +149,7 @@ async function rawDocumentAt(path, onDenied, options = {}) {
     const error = document.error;
     await checkAuthorization(path, response.status, onDenied, error);
     if (error) throw new Refused(error.code, error.message);
-    throw new Refused('RELAY_UNAVAILABLE', 'The relay did not answer. Sign in again or retry.');
+    throw attachRelayCause(new Refused('RELAY_UNAVAILABLE', 'The relay did not answer. Sign in again or retry.'));
   }
   if (document.version !== 1) throw new Error('This relay API version is unsupported. Upgrade this browser client.');
   return document;
@@ -157,6 +164,7 @@ export async function createTransport({ onUpdate = () => {}, onOpenBoard = () =>
   let available = [];
   let inventoryLoaded = false;
   let browserPaired = false;
+  let knownDevice = false;
   let waitingBoards = new Map();
   const approvedBoards = new Set();
   let pendingLinks = [];
@@ -262,7 +270,7 @@ export async function createTransport({ onUpdate = () => {}, onOpenBoard = () =>
       }).catch(error => {
         if (access.signal.aborted || paired.get(entry.id) !== entry) return;
         // A rejected checkpoint cannot erase the existing timeout or the pending-event marks.
-        if (!pendingCheckpointTimeout(entry)) { failure = error.message; failureBoard = entry.id; }
+        if (!pendingCheckpointTimeout(entry)) { failure = relayFailureText(error); failureBoard = entry.id; }
         notice();
       }).finally(() => { entry.snapshotPolling = false; pendingCheckpoint(entry); });
     }, 1000);
@@ -344,7 +352,7 @@ export async function createTransport({ onUpdate = () => {}, onOpenBoard = () =>
     // A phone has no local-view screen to fall back to: keep its shell and the real reason until a board is readable.
     const root = document.documentElement;
     const phoneWaiting = root.dataset.relayDevice === 'phone' && (!rendered || paired.size === 0);
-    const step = emptyBoardStep({ available, waitingBoards, sizeProblems, approvedBoards, loaded: inventoryLoaded, browserPaired, failure, exclusions });
+    const step = emptyBoardStep({ available, waitingBoards, sizeProblems, approvedBoards, loaded: inventoryLoaded, browserPaired, knownDevice, failure, exclusions });
     showRelayScreen(root, phoneWaiting || paired.size === 0 ? 'share' : null,
       phoneWaiting && (failure || waitingBoards.size || warnings.some(value => ['ACCOUNT_STORAGE_WARNING', 'ACCOUNT_STORAGE_LIMIT'].includes(value?.code))) ? lines.join(' ') : '', step);
     placePhoneApprovals(document);
@@ -354,7 +362,7 @@ export async function createTransport({ onUpdate = () => {}, onOpenBoard = () =>
   function keepPairingStorage() {
     persistenceRequest ??= requestPairingPersistence().then(kept => {
       const current = document.getElementById('pairing-storage-notice');
-      if (kept || homeLineDismissed(localStorage)) { current?.remove(); return; }
+      if (!homeScreenStepNeeded({ kept, ...detectInstallContext() }) || homeLineDismissed(localStorage)) { current?.remove(); return; }
       const main = document.querySelector('main');
       // The answer comes later: a board lost meanwhile, or access lost, leaves no line about keeping it.
       if (!main || accessLost || current || paired.size === 0) return;
@@ -500,7 +508,7 @@ export async function createTransport({ onUpdate = () => {}, onOpenBoard = () =>
       if (row.event_id !== entry.cursor + 1) throw new Error('The relay event prefix is incomplete. Refresh this board.');
     }
     const plain = await withBrowserDeadline(() => unseal(entry.key, transportBytes(row.sealed), { boardId: entry.id, kind: row.kind, sequence: row.event_id }));
-    const move = JSON.parse(new TextDecoder().decode(plain));
+    const move = await withBrowserDeadline(() => decodeSealedMove(plain));
     if (accessLost) throw new Error('Sign in again to read this board.');
     if (row.kind === 'request') {
       let request;
@@ -590,7 +598,7 @@ export async function createTransport({ onUpdate = () => {}, onOpenBoard = () =>
           return;
         }
         if (['AUTH_REQUIRED', 'NO_REPO_ACCESS', 'TOKEN_BOARD'].includes(error?.code)) await documentAt('/api/v1/devices/session', denied);
-        failure = error ? '[' + error.code + '] ' + error.message : 'The relay stream ended. Refresh this board.';
+        failure = error ? relayFailureText(error) : 'The relay stream ended. Refresh this board.';
         failureBoard = entry.id;
         recordBrowserReadFailure(degradedBoards, entry.id);
         notice();
@@ -628,7 +636,7 @@ export async function createTransport({ onUpdate = () => {}, onOpenBoard = () =>
           if (document?.error?.code === 'NO_BOARD' || document?.error?.code === 'NO_SNAPSHOT') waitForFirstSnapshot(entry);
           const refusal = new Refused(document?.error?.code ?? 'RELAY_UNAVAILABLE', document?.error?.message ?? 'The relay stream ended. Refresh this board.');
           if (refusal.code === 'ENGINE_VERSION') refusal.fatal = true;
-          throw refusal;
+          throw attachRelayCause(refusal);
         }
         return response;
       },
@@ -636,7 +644,7 @@ export async function createTransport({ onUpdate = () => {}, onOpenBoard = () =>
       onFailure: (error, { fatal }) => {
         if (controller.signal.aborted || accessLost) return;
         if (['NO_BOARD', 'NO_SNAPSHOT'].includes(error?.code)) { waitForFirstSnapshot(entry); return; }
-        failure = error.message;
+        failure = relayFailureText(error);
         failureBoard = entry.id;
         recordBrowserReadFailure(degradedBoards, entry.id);
         notice();
@@ -673,8 +681,10 @@ export async function createTransport({ onUpdate = () => {}, onOpenBoard = () =>
     browserPaired = device.paired || Boolean(pair) || Object.values(keys).some(value => {
       try { decodeBoardKey(value); return true; } catch { return false; }
     });
+    knownDevice = device.knownDevice === true;
     if (device.failure) { failure = device.failure; failureBoard = null; }
     available = document.boards.filter(board => BOARD.test(board.id) && typeof board.repository === 'string');
+    const loaded = statusFromLoad({ openBoard: (available.find(board => board.id === pair?.board) ?? available[0])?.repository ?? null, exclusions }); setRelayStatus(loaded.excluded ? loaded : null); // only an exclusion names a cause here [C7,#9667]
     inventoryLoaded = true;
     waitingBoards = new Map();
     sizeProblems = new Map();
@@ -712,7 +722,7 @@ export async function createTransport({ onUpdate = () => {}, onOpenBoard = () =>
           continue;
         }
         failure = ['ENGINE_VERSION', 'RELAY_ENGINE_VERSION', 'RELAY_UNAVAILABLE', 'DEVICE_STORAGE'].includes(error.code) || /^\[(?:ENGINE_VERSION|RELAY_ENGINE_VERSION)\]/u.test(error.message)
-          ? error.message
+          ? relayFailureText(error)
           : 'Could not open this board with its saved key. Pair this browser again from a linked machine.';
         failureBoard = board.id;
       }
@@ -929,6 +939,8 @@ export async function createTransport({ onUpdate = () => {}, onOpenBoard = () =>
     boards: () => [...paired.values()], signal: access.signal,
     confirm: (board, proposal) => sendPersonRequest(paired.get(board), preparePersonRequest(proposal.move, proposal.id, proposal.rows, proposal.effect)) });
   return {
+    /** The plain words and next step for a failed read, for the page's footer line. */
+    faultWords: relayFailureText,
     /** Give the startup frame back only after an opted-in viewer has drawn a readable board. */
     didRender() { rendered = true; notice(); for (const entry of paired.values()) entry.history?.start(); },
     /** The View can paint loading counts without making another relay request. */

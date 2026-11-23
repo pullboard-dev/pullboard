@@ -1,20 +1,20 @@
 /** A green pulled gate whose receipt applies while the coordinator checkout is detached for a verify is submitted, not recorded as passed but not submitted [C7,#8011]. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cellBoard } from '../../../../store/tests/fixtures/cell.js';
+import { cellBoard } from '../../../../board/tests/fixtures/cell-board.js';
 import { cellClaim } from '../../../../store/tests/fixtures/cell.js';
 import { cellItem } from '../../../../store/tests/fixtures/cell.js';
 import { cellRepo } from '../../../../store/tests/fixtures/cell.js';
 import { cellSeat } from '../../../../store/tests/fixtures/cell.js';
-import { runFixtureGit } from '../../../../../apps/cli/tests/fixtures/child.js';
+import { runFixtureGit } from '../../../../gate/tests/fixtures/child.js';
 import * as store from '../../../../store/index.js';
 import { boardJobQueueCall } from '../../../index.js';
 import { claimJob } from '../../../index.js';
 import { offerJob } from '../../../index.js';
 
-test('a green pulled gate is submitted while the coordinator checkout is detached for review [C7,#8011]', t => {
-  const repo = cellRepo(t);
-  const board = cellBoard(t, repo.boardFile, undefined, { gitRoot: repo.root });
+test('api.gate-detached.green-pulled-gate-submitted-while: a green pulled gate is submitted while the coordinator checkout is detached for review [C7,#8011]', t => {
+  const repo = cellRepo(t, { real: true });
+  const board = cellBoard(t, repo.boardFile, undefined, { real: true, gitRoot: repo.root });
   board.gitRoot = repo.root;
   const seat = cellSeat(board, { lane: 'web', path: `${repo.root}/seat` });
   const item = cellItem(board, { lane: 'web', title: 'Build the page' });

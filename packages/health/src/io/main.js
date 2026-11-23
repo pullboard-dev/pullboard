@@ -1,10 +1,14 @@
 import { allItemsNeedingRescope } from '../../../store/index.js';
 import { landingBatches } from '../../../store/index.js';
+import { readBoardMeta } from '../../../store/index.js';
 import { flowWhy } from '../logic/flow.js';
 import { shimLifecycle } from '../../../codemap/index.js';
 import { rankInversionHistory } from './inversion.js';
-import { readWorkFreeReleases } from '../../../stats/index.js';
+import { readWorkFreeReleases } from '../../../stats/light.js';
 import { landingFailureFindings } from './landing.js';
+import { noReviewerSupplyFindings } from './supply.js';
+import { credentialExpiryFindings } from './supply.js';
+import { capacityWorsenedFindings } from './capacity.js';
 import { firstRefusal } from '../../../store/index.js';
 import { compositionFamilyFallback } from '../../../verify/index.js';
 import { reviewWait } from '../../../verify/index.js';
@@ -12,11 +16,15 @@ import { eligibilityProblem } from '../../../verify/index.js';
 import { lineSettings } from '../../../state/light.js';
 import { familyIndex } from '../../../verify/index.js';
 import { unreviewableStrict } from '../../../verify/index.js';
+import { declaredLimitProblem } from '../../../verify/index.js';
+import { builderFamilyOf } from '../../../verify/index.js';
+import { canonicalFamily } from '../../../verify/index.js';
 import { withLocalSeatPresence } from '../../../store/index.js';
 import { mechanicalConflictFiles } from '../../../merge/index.js';
 import { localDependencyIds } from '../../../items/index.js';
 import { dependencyLabel } from '../../../items/index.js';
 import { itemFileCollisions } from '../../../items/index.js';
+import { toolTreeRoomProblem } from '../../../items/index.js';
 /**
  * `pullboard health`: every stuck item on the board, why it is stuck, since when, the one next step
  * and who takes it [A6]. Doctor checks a board's integrity; health checks its flow, so nobody has
@@ -26,7 +34,7 @@ import { itemFileCollisions } from '../../../items/index.js';
  * every checkout alone: merge-tree writes a tree object and never an index or a working tree.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { fileSystemAdapter } from '../../../fs/index.js';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { machineHome } from '../../../resources/index.js';
@@ -35,6 +43,7 @@ import { missedJobFindings } from '../../../store/index.js';
 import {
   COORDINATOR,
   durationMs,
+  scratchRoot,
 } from '../../../config/index.js';
 import {
   mainCheckout,
@@ -61,11 +70,14 @@ import { rowDecisions } from '../../../store/index.js';
 import { unverifiedSubmissions } from '../../../store/index.js';
 import { roadmap } from '../../../store/index.js';
 import { staleRowDecisions } from '../../../spec/index.js';
-import { localReleaseRank } from '../../../landing/index.js';
+import { localReleaseRank } from '../../../landing/light.js';
 import { workQueue } from '../../../items/index.js';
 import { trunkRef } from '../../../sandbox/index.js';
 import { routeWorkShortages } from '../../../seats/index.js';
 import { readRelayHealth } from '../../../link/index.js';
+import { relayMachineContext } from '../../../link/index.js';
+
+const fs = fileSystemAdapter();
 
 /** Each threshold's pullboard.json key under "health" and its default. */
 export const HEALTH_DEFAULTS = Object.freeze({ stuck: '1h', holds: '1d', release: '1d' });
@@ -94,7 +106,7 @@ export function healthThresholds(config = {}) {
  * @returns {ReturnType<typeof healthReport>}
  */
 export function boardHealth(file, { root, config, now, dispatchHealth, machineSettings }) {
-  if (!existsSync(file)) return healthReport({ db: null, root, config, now, dispatchHealth, machineSettings });
+  if (!fs.exists(file)) return healthReport({ db: null, root, config, now, dispatchHealth, machineSettings });
   const startedAt = Date.now();
   let db;
   try {
@@ -110,16 +122,26 @@ export function boardHealth(file, { root, config, now, dispatchHealth, machineSe
 /**
  * Every stuck finding on an open board connection, and the rework that waits for a later release.
  *
- * @param {{ db: any, root: string, config?: any, now: Date, dispatchHealth: Function }} options Explicit upper-layer dispatch observation.
+ * @param {{ db: any, root: string, config?: any, now: Date, dispatchHealth: Function, room?: () => ({ freeMb: number, minFreeMb: number, temp: string } | null) }} options Explicit upper-layer dispatch observation; room reads the scratch-space floor and defaults to the real volume.
  * @returns {{ asOf: string, thresholds: { stuck: string, holds: string, release: string }, stuck: Finding[], waiting: Finding[] }}
  */
-export function healthReport({ db, root, config, now, dispatchHealth, machineSettings }) {
+export function healthReport({ db, root, config, now, dispatchHealth, machineSettings, room = () => toolTreeRoomProblem({ temp: scratchRoot(machineSettings) }) }) {
   const limits = healthThresholds(config);
   const asOf = now.toISOString();
   const report = { asOf, thresholds: { stuck: limits.stuck, holds: limits.holds, release: limits.release }, stuck: [], waiting: [] };
   // Gate alarms read the git directory, so they report even before a board exists (U41).
   report.stuck.push(...gateControlFindings(root, config ?? {}, now));
   report.stuck.push(...unavailableRunnerFindings(now));
+  const lowRoom = room();
+  if (lowRoom) {
+    report.stuck.push(finding('TOOL_TREE_DISK_LOW', null, {
+      subject: 'scratch space', key: 'TOOL_TREE_DISK_LOW:machine', since: asOf, now: now.getTime(),
+      title: 'scratch space is under the tool-tree floor',
+      why: `${lowRoom.freeMb} MB free in ${lowRoom.temp}, under the ${lowRoom.minFreeMb} MB floor; review packets lose their main comparison until space is freed`,
+      next: 'free space in the scratch folder or move it to a larger volume',
+      owner: { role: 'coordinator', who: COORDINATOR }, detail: lowRoom,
+    }));
+  }
   const canary = readRelayHealth(root);
   if (typeof canary.alertSince === 'string' && Number.isFinite(Date.parse(canary.alertSince))) {
     const step = typeof canary.step === 'string' ? canary.step : 'unknown';
@@ -136,6 +158,9 @@ export function healthReport({ db, root, config, now, dispatchHealth, machineSet
       owner: { role: 'coordinator', who: COORDINATOR }, detail: { step, code, roundTripMs: canary.roundTripMs, p95Ms: canary.p95Ms },
     }));
   }
+  let machineLink = null;
+  try { machineLink = relayMachineContext(root); } catch { /* no readable link: no credential to warn about */ }
+  report.stuck.push(...credentialExpiryFindings(machineLink, now.getTime(), finding));
   const settings = machineSettings;
   if (settings?.gate?.loadAwareDispatch === true) {
     const fresh = (settings.runners ?? []).filter(runner => {
@@ -162,6 +187,7 @@ export function healthReport({ db, root, config, now, dispatchHealth, machineSet
   const age = (iso) => at - Date.parse(iso);
   const board = { ...readBoardSnapshot(db, { now: () => now }), familyAliases: familyIndex(config?.families) };
   report.stuck.push(...missedJobFindings(board, at), ...dispatchHealth(board, config).findings);
+  report.waiting.push(...capacityWorsenedFindings(db, at, finding));
   for (const stale of staleRowDecisions(rowDecisions(board), root, config)) {
     report.stuck.push(finding('STALE_ROW_DECISION', null, {
       subject: `${stale.kind}:${stale.id}`, key: `STALE_ROW_DECISION:${stale.kind}:${stale.id}`,
@@ -194,6 +220,8 @@ export function healthReport({ db, root, config, now, dispatchHealth, machineSet
     }));
   }
 
+  report.stuck.push(...unansweredShoutFindings(db, limits.ms.stuck, now, finding));
+  report.stuck.push(...noReviewerSupplyFindings(board, items, listAgents(board), at, finding, item => item.item_updated_at, { reviewHolder, limitProblem: declaredLimitProblem, familyOf: (b, item) => canonicalFamily(b, builderFamilyOf(b, item)) }));
   const history = itemHistory(db, items.map((item) => item.item_id));
   const trunk = trunkTip(root);
   const releases = roadmap(board);
@@ -272,7 +300,7 @@ export function healthReport({ db, root, config, now, dispatchHealth, machineSet
         found(report.stuck, finding('REVIEW_STARVED', item, {
           since: wait.since, now: at, title: 'review starved',
           why: eligible.length ? `submitted ${Math.floor(wait.ageMs / 60_000)} minutes ago without a live reviewer`
-            : `no joined agent is eligible: ${excluding.map(entry => `${entry.agent}: ${entry.code}`).join('; ') || 'no joined agents'}`,
+            : `no joined agent is eligible: ${listedSeats(excluding.map(entry => `${entry.agent}: ${entry.code}`))}`,
           next: eligible.length ? `an eligible idle agent takes pullboard next before new build work` : `inspect the eligibility checks with pullboard show ${id}`,
           command: `pullboard show ${id}`, owner: { role: 'coordinator', who: COORDINATOR },
           detail: { ageMs: wait.ageMs, eligible, excluding },
@@ -367,6 +395,22 @@ export function healthReport({ db, root, config, now, dispatchHealth, machineSet
     }
   }
 
+  // Behind holds.requireOwner (off by default): a hold whose recorded deadline has passed is the owner's to lift or renew [C7,#8541].
+  if (machineSettings?.holds?.requireOwner === true) {
+    for (const item of items.filter(entry => entry.item_hold_reason)) {
+      let record = null;
+      try { record = JSON.parse(readBoardMeta(db, `hold_owner:${item.item_id}`) ?? 'null'); } catch { record = null; }
+      if (!record || !(Date.parse(record.deadline) <= at)) continue;
+      found(report.stuck, finding('HOLD_LAPSED', item, {
+        since: record.deadline, now: at,
+        title: 'hold past its deadline',
+        why: `${record.owner} owns the hold, which lapsed ${record.deadline}: ${firstLine(item.item_hold_reason)}`,
+        next: `lift the hold with pullboard hold ${item.item_id} --off, or hold it again with a new --deadline`, command: `pullboard hold ${item.item_id} --off`,
+        owner: { role: 'coordinator', who: record.owner }, detail: { reason: item.item_hold_reason, owner: record.owner, deadline: record.deadline },
+      }));
+    }
+  }
+
   for (const hold of db.prepare('SELECT * FROM hold ORDER BY hold_lane').all()) {
     if (age(hold.hold_at) < limits.ms.holds) continue;
     const owner = hold.hold_by === PERSON ? { role: 'person', who: PERSON } : { role: 'coordinator', who: hold.hold_by };
@@ -399,7 +443,7 @@ export function healthReport({ db, root, config, now, dispatchHealth, machineSet
   }
 
   report.retired = [];
-  for (const fault of queueFaults(board, { items, at, retired: report.retired, gone: goneWorktrees(root) })) report.stuck.push(fault);
+  for (const fault of queueFaults(board, { items, at, retired: report.retired, gone: goneWorktrees(root), machineSettings })) report.stuck.push(fault);
 
   const overdue = releaseOverdue(db, root, at, limits.ms.release, history);
   if (overdue) found(report.stuck, overdue);
@@ -409,7 +453,7 @@ export function healthReport({ db, root, config, now, dispatchHealth, machineSet
 /** Report hosts still unavailable after thirty minutes from the read-only machine queue. */
 function unavailableRunnerFindings(now) {
   const file = join(machineHome(), 'resources.sqlite');
-  if (!existsSync(file)) return [];
+  if (!fs.exists(file)) return [];
   let queue;
   try {
     queue = new DatabaseSync(file, { readOnly: true });
@@ -442,7 +486,7 @@ const QUEUE_ACTIVE_MS = 30 * 60_000;
  *   the list that collects retired seats, and the worktree paths Git reports gone
  * @returns {Finding[]}
  */
-function queueFaults(board, { items, at, retired = [], gone = new Set() }) {
+function queueFaults(board, { items, at, retired = [], gone = new Set(), machineSettings }) {
   const queue = workQueue(board, { buildOrder, canTake, listItems, milestonePriorities, milestones, roadmap, ROUTES, foreignBlockers, eligibilityProblem }, null, {}, { itemById, laneHold, localDependencyIds, dependencyLabel, itemFileCollisions });
   const current = (queue.releases.find((release) => release.landed < release.total)?.items ?? queue.unreleased)
     .filter((entry) => entry.status === 'open' && !entry.waits.length);
@@ -525,6 +569,18 @@ function queueFaults(board, { items, at, retired = [], gone = new Set() }) {
     }));
   }
 
+  // A seat that joined without a model (no record, or the word unknown) cannot be routed by model or family: name each active one by seat id [C7,#9696].
+  const models = new Map(board.db.prepare("SELECT meta_key AS key, meta_value AS value FROM board_meta WHERE meta_key LIKE 'agent_model:%'").all().map(row => [row.key.slice('agent_model:'.length), String(row.value ?? '').trim().toLowerCase()]));
+  for (const agent of active.filter(candidate => !models.get(candidate.id) || models.get(candidate.id) === 'unknown')) {
+    findings.push(finding('SEAT_NO_MODEL', null, {
+      subject: agent.id, key: `SEAT_NO_MODEL:agent:${agent.id}`, since: new Date(agent.created ? Date.parse(agent.created) : agent.last).toISOString(), now,
+      title: 'joined without a model',
+      why: `${agent.id} in ${agent.lane} has no recorded model, so its work cannot be routed by model`,
+      next: `rejoin ${agent.path} with the model named: in a shell with PULLBOARD_MODEL set, run pullboard join ${agent.lane}`,
+      owner: { role: 'coordinator', who: COORDINATOR }, detail: { lane: agent.lane, route: agent.route },
+    }));
+  }
+
   const open = [...queue.releases.flatMap((release) => release.items), ...queue.unreleased].filter((entry) => entry.status === 'open');
   /** A returned repair belongs with its still-active last builder, not a different occupied holder. */
   const reworkBuilder = item => {
@@ -538,11 +594,16 @@ function queueFaults(board, { items, at, retired = [], gone = new Set() }) {
   for (const claim of items.filter((item) => item.item_status === 'claimed' && Date.parse(item.item_lease_until ?? '') > at)) {
     const holder = agents.find((agent) => agent.id === claim.item_owner);
     if (!holder) continue;
+    // With advice through next on, a claim the coordinator reserved to its holder or held is routed work, so no release advice is given for it [C7,#11704,#1479].
+    if (machineSettings?.health?.adviceThroughNext === true && (claim.item_reservation_holder === holder.id || claim.item_hold_reason)) continue;
     const claimEvent = board.db.prepare("SELECT MAX(event_id) AS id FROM event WHERE item_id=? AND event_by=? AND event_kind='claim'").get(claim.item_id, holder.id)?.id;
     const proved = claimEvent && board.db.prepare(`SELECT 1 FROM event WHERE event_id>? AND event_by=? AND
       ((item_id=? AND event_kind='proof-run') OR (event_kind='gate-run' AND json_extract(event_detail,'$.run.proof.item')=?)) LIMIT 1`)
       .get(claimEvent, holder.id, claim.item_id, claim.item_id);
     if (proved) continue;
+    // A builder fixing its own rejected item is not queue-jumping: rejected work is fixed by the builder that built it, so its rank does not matter.
+    const before = claimEvent && board.db.prepare("SELECT event_kind FROM event WHERE item_id=? AND event_id<? AND event_kind IN ('reject','reopen','submit') ORDER BY event_id DESC LIMIT 1").get(claim.item_id, claimEvent);
+    if (before?.event_kind === 'reject' && claim.item_built_by === holder.id) continue;
     // Model exactly the release printed below: legal child or returned claims remain occupied.
     const releasedClaims = [claim.item_id];
     const compare = buildOrder(board, { releasedClaims, agentId: holder.id, tierFirst: true });
@@ -599,8 +660,34 @@ function finding(cause, item, { subject, key, since, now, title, why, next, comm
   const label = subject ?? `#${item.item_id}`;
   return {
     key: key ?? `${cause}:item:${item.item_id}`, cause, item: item?.item_id ?? null, subject: label, title,
-    since, ageMinutes: Math.max(0, Math.floor((now - Date.parse(since)) / 60_000)), why, next, command, owner, detail,
+    since, ageMinutes: Math.max(0, Math.floor((now - Date.parse(since)) / 60_000)), why: capText(why), next: capText(next), command, owner, detail,
   };
+}
+
+/** The longest text a health receipt keeps for one finding field; the store refuses more [#3113]. */
+const FINDING_TEXT_CAP = 8192;
+
+/**
+ * Cut a finding's text to the receipt cap, saying how many characters were left out.
+ * Why: one oversized finding made the receipt refuse the whole health scan [#3113].
+ */
+function capText(text) {
+  if (typeof text !== 'string' || text.length <= FINDING_TEXT_CAP) return text;
+  const kept = FINDING_TEXT_CAP - 48;
+  return `${text.slice(0, kept)} ... ${text.length - kept} more characters omitted`;
+}
+
+/**
+ * Join seat lines with "; " while they fit the receipt cap, then say how many seats were left out.
+ * Why: a board with hundreds of excluded seats wrote a finding longer than the cap and stopped the scan [#3113].
+ */
+function listedSeats(lines) {
+  if (!lines.length) return 'no joined agents';
+  const budget = FINDING_TEXT_CAP - 400;
+  let used = 0, shown = 0;
+  while (shown < lines.length && used + lines[shown].length + 2 <= budget) used += lines[shown++].length + 2;
+  const omitted = lines.length - shown;
+  return lines.slice(0, shown).join('; ') + (omitted ? `; and ${omitted} more seats omitted` : '');
 }
 
 /**
@@ -786,6 +873,28 @@ function ageText(minutes) {
   if (minutes < 60) return `${minutes}m`;
   if (minutes < 48 * 60) return `${Math.floor(minutes / 60)}h`;
   return `${Math.floor(minutes / 1440)}d`;
+}
+
+/**
+ * One finding per seat shout to the coordinator that nobody answered within the stuck threshold. Why: a builder's own
+ * free-text blocker matches none of the sentinel phrasings the next footer counts, so it was never escalated [C7].
+ *
+ * @param {any} db An open board connection.
+ * @param {number} limitMs The health.stuck threshold in milliseconds.
+ * @param {Date} now
+ * @param {typeof finding} make
+ * @returns {Finding[]}
+ */
+function unansweredShoutFindings(db, limitMs, now, make) {
+  const rows = db.prepare(`SELECT shout_id, shout_from, shout_text, shout_at, shout_evidence_item FROM shout
+    WHERE shout_to = ? AND shout_from NOT IN (?, ?) AND shout_answers IS NULL AND shout_decision = 0
+      AND NOT EXISTS (SELECT 1 FROM shout reply WHERE reply.shout_answers = shout.shout_id) ORDER BY shout_id`).all(COORDINATOR, COORDINATOR, PERSON);
+  return rows.filter(row => now.getTime() - Date.parse(row.shout_at) >= limitMs).map(row => make('SHOUT_UNANSWERED', row.shout_evidence_item === null ? null : { item_id: row.shout_evidence_item }, {
+    subject: `shout #${row.shout_id} from ${row.shout_from}${row.shout_evidence_item === null ? '' : ` about #${row.shout_evidence_item}`}`, key: `SHOUT_UNANSWERED:shout:${row.shout_id}`, since: row.shout_at, now: now.getTime(),
+    title: 'unanswered shout to the coordinator',
+    why: `${row.shout_from} shouted to the coordinator and nobody has answered: ${capText(row.shout_text).slice(0, 200)}`,
+    next: `answer shout #${row.shout_id} with pullboard answer`, owner: { role: 'coordinator', who: COORDINATOR }, detail: { shout: row.shout_id, from: row.shout_from, item: row.shout_evidence_item },
+  }));
 }
 
 /**

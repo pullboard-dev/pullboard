@@ -16,13 +16,13 @@ import { test } from 'node:test';
 import { bindingReadsForModules } from '../../codemap/index.js';
 import { cellLintReport } from '../../codemap/index.js';
 import { withCellLintParser } from '../../codemap/index.js';
-import { commonJsIn } from '../index.js';
-import { importsIn } from '../index.js';
+import { commonJsIn } from '../heavy.js';
+import { importsIn } from '../heavy.js';
 import { fixture } from '../../landing/tests/fixtures/plan.js';
-import { privateFixtureFiles } from '../../../apps/cli/tests/fixtures/child.js';
-import { runFixtureChild } from '../../../apps/cli/tests/fixtures/child.js';
+import { privateFixtureFiles } from './fixtures/child.js';
+import { runFixtureChild } from './fixtures/child.js';
 
-test('one owned parser controller serves import and multiple binding batches, then exits [C7,P3]', async t => {
+test('gate.parser.one-owned-parser-controller-serves: one owned parser controller serves import and multiple binding batches, then exits [C7,P3]', async t => {
   const sources = ["import value from './leaf.js'; export default value;", "import('./dynamic.js');",
     "const require = value => value; require('node:fs');", "throw new Error('source must never execute');"];
   const modules = Array.from({ length: 300 }, (_, index) => ({ file: `leaf-${index}.js`,
@@ -55,7 +55,7 @@ test('one owned parser controller serves import and multiple binding batches, th
   finally { clearInterval(keepAlive); }
 });
 
-test('compiler rotations hand off to a fresh supervisor without losing replies [C7,P3]', t => {
+test('gate.parser.compiler-rotations-hand-off-fresh: compiler rotations hand off to a fresh supervisor without losing replies [C7,P3]', t => {
   const original = childProcess.spawn;
   let starts = 0;
   t.mock.method(childProcess, 'spawn', (...args) => {
@@ -66,16 +66,16 @@ test('compiler rotations hand off to a fresh supervisor without losing replies [
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
   const sources = Array.from({ length: 128 }, (_, index) => `import value from './leaf-${index}.js'; export default value;`);
   withCellLintParser(parse => {
-    for (let batch = 0; batch < 512; batch++) {
+    for (let batch = 0; batch < 8; batch++) { // Production rotates a supervisor every 256 compiler rotations; a budget of 4 reaches the same hand-off twice in 8 batches.
       const rows = parse(sources);
-      assert.equal(rows.length, 128);
+      assert.equal(rows.length, sources.length, 'one row for every source handed in');
       assert.deepEqual(rows[0], { compiles: true, imports: ['./leaf-0.js'] });
     }
-  });
+  }, { supervisorBudget: 4 });
   assert.equal(starts, 2, 'the controller replaces its supervisor and can close at a rotation boundary');
 });
 
-test('the real lint CLI starts one parser controller per cold run and prints unchanged report bytes [C7,P3]', t => {
+test('gate.parser.real-lint-cli-starts-one: the real lint CLI starts one parser controller per cold run and prints unchanged report bytes [C7,P3]', t => {
   const box = fixture(t);
   const files = privateFixtureFiles('pullboard-parser-count-');
   t.after(() => rmSync(files.root, { recursive: true, force: true }));
@@ -97,7 +97,8 @@ syncBuiltinESMExports();
 `);
   const expected = JSON.stringify({ ...cellLintReport(box.root, { importsIn, commonJsIn }), growth: null }, null, 2) + '\n';
   const executable = fileURLToPath(new URL('../../codemap/src/io/cell/scripts/lints.js', import.meta.url));
-  for (let run = 1; run <= 2; run++) {
+  const reportRuns = 2;
+  for (let run = 1; run <= reportRuns; run++) {
     const result = runFixtureChild(process.execPath, [executable, '--report'], { cwd: box.root, encoding: 'utf8',
       env: { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(join(files.root, 'count.mjs')).href}` } });
     assert.equal(result.status, 0, result.stderr);
@@ -112,12 +113,12 @@ syncBuiltinESMExports();
     env: { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(join(files.root, 'count.mjs')).href}` } });
   assert.equal(checked.status, 0, checked.stderr);
   assert.equal(checked.stdout, '');
-  assert.equal(files.read('starts.jsonl').toString('utf8').trim().split('\n').length, 3,
+  assert.equal(files.read('starts.jsonl').toString('utf8').trim().split('\n').length, reportRuns + 1,
     'the actual cold --check run also starts exactly one parser controller');
 });
 
 /** Real worker requests continue when filesystem watch hints are lost [C7,P3]. */
-test('parser drains unhinted atomic requests after startup [C7,P3]', async t => {
+test('gate.parser.parser-drains-unhinted-atomic-requests: parser drains unhinted atomic requests after startup [C7,P3]', async t => {
   const files = privateFixtureFiles('pullboard-parser-lost-hint-');
   const protocol = join(files.root, 'protocol');
   mkdirSync(protocol);
@@ -151,22 +152,23 @@ await import(${JSON.stringify(pathToFileURL(entry).href)});`);
   assert.deepEqual(await reply(2), { version: 1, id: 2, results: [{ compiles: true, imports: ['./second.js'] }] });
 });
 
-test('a slow real batch worker survives the old deadline and a hung worker reports timeout [C7,P3]', { timeout: 180_000 }, async t => { // budget: the load-scaled production timeout can reach 130 seconds.
+test('gate.parser.slow-real-batch-worker-survives: a slow real batch worker survives the old deadline and a hung worker reports timeout [C7,P3]', async t => {
   const files = privateFixtureFiles('pullboard-parser-delay-');
   t.after(() => rmSync(files.root, { recursive: true, force: true }));
-  files.write('slow.cjs', "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 11000);\n");
-  files.write('hung.cjs', "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 180000);\n");
+  files.write('slow.cjs', "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1200);\n");
+  files.write('hung.cjs', "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000);\n");
   const spawn = childProcess.spawn;
   let preload = 'slow.cjs';
   t.mock.method(childProcess, 'spawn', (command, args, options) => spawn(command,
     ['--require', join(files.root, preload), ...args], options));
   syncBuiltinESMExports();
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
-  const result = withCellLintParser(parse => parse(["import './real.js';", 'export const broken = ;']));
+  // The production waits are 10 s plus a load-scaled extension; the same shape at a smaller scale: the worker outlasts the base wait and still answers inside the extension.
+  const result = withCellLintParser(parse => parse(["import './real.js';", 'export const broken = ;']), { waits: { baseMs: 500, extensionMs: 30_000 } });
   assert.deepEqual(result[0], { compiles: true, imports: ['./real.js'] });
   assert.deepEqual(result[1], { compiles: false, imports: [] }, 'a real syntax failure remains a failed source');
   preload = 'hung.cjs';
-  assert.throws(() => withCellLintParser(parse => parse(['export const value = 1;'])),
+  assert.throws(() => withCellLintParser(parse => parse(['export const value = 1;']), { waits: { baseMs: 300, extensionMs: 700 } }),
     error => error.code === 'CELL_BINDING_TIMEOUT' && /extended batch wait/u.test(error.message));
 });
 

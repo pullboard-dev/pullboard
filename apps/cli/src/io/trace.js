@@ -3,16 +3,16 @@
  * so an agent's behaviour, refusals and timings can be rebuilt from one folder shared by all worktrees [C7].
  * Tracing never fails or slows a command: one synchronous append, every error swallowed.
  */
-import { appendFileSync } from 'node:fs';
-import { existsSync } from 'node:fs';
-import { mkdirSync } from 'node:fs';
-import { readFileSync } from 'node:fs';
-import { readdirSync } from 'node:fs';
-import { statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { join } from 'node:path';
 import { resolve } from 'node:path';
-import { storeName } from './store-names.js';
+import { environmentAdapter } from '../../../../packages/env/index.js';
+import { fileSystemAdapter } from '../../../../packages/fs/index.js';
+
+const fs = fileSystemAdapter();
+
+/** The store file name for the record held under a key, with its extension; local so a cold command loads one module fewer (closure-budget) [C7]. */
+function storeName(key, ext = '.json') { return key + ext; }
 
 /** Environment names that carry an agent session id (kept literal so a trace loads no discovery module). */
 const SESSION_ENV = ['CLAUDE_CODE_SESSION_ID', 'CLAUDE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID'];
@@ -67,23 +67,31 @@ export function itemOf(argv) {
 /** The worktree root, its git dir and the common git dir for cwd, or null outside a repository. */
 function locate(cwd) {
   let root = resolve(cwd);
-  while (!existsSync(join(root, '.git'))) { const parent = dirname(root); if (parent === root) return null; root = parent; }
+  while (!fs.exists(join(root, '.git'))) { const parent = dirname(root); if (parent === root) return null; root = parent; }
   const marker = join(root, '.git');
   let gitDir = marker;
-  if (!statSync(marker).isDirectory()) {
-    const match = /^gitdir:\s*(.+)\s*$/u.exec(readFileSync(marker, 'utf8').trim());
+  if (!fs.stat(marker).isDirectory()) {
+    const match = /^gitdir:\s*(.+)\s*$/u.exec(fs.readFile(marker, 'utf8').trim());
     if (!match) return null;
     gitDir = resolve(root, match[1]);
   }
   const commonFile = join(gitDir, 'commondir');
-  const common = existsSync(commonFile) ? resolve(gitDir, readFileSync(commonFile, 'utf8').trim()) : gitDir;
+  const common = fs.exists(commonFile) ? resolve(gitDir, fs.readFile(commonFile, 'utf8').trim()) : gitDir;
   return { root, gitDir, common };
 }
 
 /** The checked-out branch name from HEAD, or null when detached or unreadable. */
 function branchOf(gitDir) {
-  try { return /^ref: refs\/heads\/(.+)$/mu.exec(readFileSync(join(gitDir, 'HEAD'), 'utf8'))?.[1] ?? null; }
+  try { return /^ref: refs\/heads\/(.+)$/mu.exec(fs.readFile(join(gitDir, 'HEAD'), 'utf8'))?.[1] ?? null; }
   catch { return null; }
+}
+
+/** Retain trace provenance before final-step cleanup removes the command's checkout. */
+export function captureTraceContext(cwd) {
+  try {
+    const where = locate(cwd);
+    return where ? { ...where, branch: branchOf(where.gitDir) } : null;
+  } catch { return null; /* Unavailable trace provenance never fails a command. */ }
 }
 
 /**
@@ -91,24 +99,24 @@ function branchOf(gitDir) {
  * a Refused the command reported; `seat` is the registered agent id when known; `why` is the agent's stated intent. It returns the line written, or
  * null when nothing could be written; it never throws.
  */
-export function appendTrace({ argv, cwd, startedAt, status, error, refusal, seat = null, why = null, env = process.env, now = Date.now }) {
+export function appendTrace({ argv, cwd, startedAt, status, error, refusal, seat = null, why = null, context = null, env = environmentAdapter().all(), now = Date.now }) {
   try {
-    const where = locate(cwd);
+    const where = context ?? locate(cwd);
     if (!where) return null;
     const at = new Date(startedAt);
     const refused = refusal ?? (error && typeof error.code === 'string' && error.name === 'Refused' ? error : null);
     const item = itemOf(argv);
     const line = {
       at: at.toISOString(), agent: seat, model: firstEnv(MODEL_ENV, env), session: firstEnv(SESSION_ENV, env),
-      worktree: where.root, branch: branchOf(where.gitDir), command: argv[0] ?? 'help', item,
+      worktree: where.root, branch: context ? context.branch : branchOf(where.gitDir), command: argv[0] ?? 'help', item,
       args: redactArgs(argv.slice(1)), why, exit: status,
       refusal: refused ? { code: refused.code, message: String(refused.message) } : null,
       error: error && !refused ? String(error.message ?? error) : undefined,
       ms: Math.max(0, now() - startedAt),
     };
     const dir = join(where.common, 'pullboard', 'trace');
-    mkdirSync(dir, { recursive: true });
-    appendFileSync(join(dir, `${storeName(at.toISOString().slice(0, 10), '.jsonl')}`), `${JSON.stringify(line)}\n`);
+    fs.mkdir(dir, { recursive: true });
+    fs.appendFile(join(dir, `${storeName(at.toISOString().slice(0, 10), '.jsonl')}`), `${JSON.stringify(line)}\n`);
     return line;
   } catch { return null; }
 }
@@ -126,10 +134,10 @@ export function sinceCutoff(value, now = Date.now()) {
 export function readTraceLines(commonDir) {
   const dir = join(commonDir, 'pullboard', 'trace');
   let names;
-  try { names = readdirSync(dir).filter(name => name.endsWith('.jsonl')).sort(); } catch { return []; }
+  try { names = fs.list(dir).filter(name => name.endsWith('.jsonl')).sort(); } catch { return []; }
   const lines = [];
   for (const name of names) {
-    for (const text of readFileSync(join(dir, name), 'utf8').split('\n')) {
+    for (const text of fs.readFile(join(dir, name), 'utf8').split('\n')) {
       if (!text) continue;
       try { lines.push(JSON.parse(text)); } catch { /* A torn line is skipped; the rest of the day still reads. */ }
     }
@@ -141,6 +149,19 @@ export function readTraceLines(commonDir) {
 function eventWhy(detail) {
   for (const key of ['reason', 'note', 'text', 'message', 'title']) if (typeof detail?.[key] === 'string' && detail[key]) return detail[key];
   return '';
+}
+
+/**
+ * The one line a `lapsed` job step prints: the runner that held the earlier claim, its attempt, when its lease ended and
+ * the last step it wrote. A payload this reader cannot parse prints as before. Why: a lapse left no readable reason, so six
+ * claims of one job looked like a runner that never started [C7,#9248].
+ */
+function lapseWhy(row) {
+  let lapse;
+  try { lapse = JSON.parse(row.payload); } catch { lapse = null; }
+  const at = value => Number.isFinite(value) ? new Date(value).toISOString() : 'unknown';
+  if (!lapse || typeof lapse !== 'object') return `job ${String(row.job).slice(0, 8)} attempt ${row.attempt}${row.payload ? ` ${row.payload}` : ''}`;
+  return `job ${String(row.job).slice(0, 8)} lapsed: runner ${lapse.runner ?? 'unknown'} attempt ${lapse.attempt ?? 'unknown'} lease ended ${at(lapse.leaseUntil)} last step ${lapse.lastStep ?? 'none'} at ${at(lapse.lastAt)}`;
 }
 
 /**
@@ -175,7 +196,7 @@ export function traceTimeline({ lines, events, subject, since = null, jobs = [] 
       const gap = previous.has(row.job) ? row.at - previous.get(row.job) : null;
       previous.set(row.job, row.at);
       entries.push({ time: new Date(row.at).toISOString(), source: 'job', agent: row.owner ?? 'gate', command: `${row.kind}:${row.step}`, item: row.item,
-        outcome: 'ok', ms: gap, why: `job ${String(row.job).slice(0, 8)} attempt ${row.attempt}${row.payload ? ` ${row.payload}` : ''}` });
+        outcome: 'ok', ms: gap, why: row.step === 'lapsed' ? lapseWhy(row) : `job ${String(row.job).slice(0, 8)} attempt ${row.attempt}${row.payload ? ` ${row.payload}` : ''}` });
     }
   }
   const kept = since === null ? entries : entries.filter(entry => Date.parse(entry.time) >= since);
@@ -192,10 +213,23 @@ export function traceLine(entry) {
  * Every gate job step on the board with its job's item, attempt and lease owner, oldest first; empty on a board that
  * has no job tables yet. Why: the trace shows a gate's internals beside the item's calls and events [C7].
  *
+ * With `runs` (runs_store on) the steps come from the runs file, read only, and each finished run adds one outcome step
+ * from the board's run row [B2,#9013].
+ *
  * @param {import('node:sqlite').DatabaseSync} db
+ * @param {{ runs?: { db: import('node:sqlite').DatabaseSync | null } | null }} [options]
  * @returns {{ id: number, job: string, step: string, at: number, payload: string, kind: string, item: number, attempt: number, owner: string|null }[]}
  */
-export function readJobSteps(db) {
+export function readJobSteps(db, { runs = null } = {}) {
+  if (runs) {
+    const live = runs.db ? readJobSteps(runs.db) : [];
+    let outcomes = [];
+    try {
+      outcomes = db.prepare("SELECT rowid AS n, * FROM run WHERE run_state != 'queued' AND run_item IS NOT NULL ORDER BY run_updated, rowid").all()
+        .map(row => ({ id: 1e9 + row.n, job: row.run_job, step: `outcome:${row.run_outcome ?? row.run_state}`, at: row.run_updated, payload: '', kind: row.run_kind, item: row.run_item, attempt: row.run_attempt, owner: null }));
+    } catch { outcomes = []; }
+    return [...live, ...outcomes].sort((left, right) => left.at - right.at || left.id - right.id);
+  }
   let rows;
   try {
     rows = db.prepare(`SELECT s.job_step_id AS id, s.job_step_job AS job, s.job_step_name AS step, s.job_step_at AS at, s.job_step_payload AS payload,

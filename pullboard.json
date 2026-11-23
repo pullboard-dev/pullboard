@@ -1,14 +1,20 @@
 {
   "name": "pullboard",
   "itemSizeBudget": 150,
+  "map": {
+    "slice": true
+  },
   "gate": "npm run gate",
   "affectedTests": "node packages/gate/src/io/run/tests.js",
   "submitGate": "landing",
   "submitDeferAbove": 20,
+  "confinedImportSelection": "tests",
   "landingShards": 6,
   "pushGate": { "shardMinutes": 40 },
   "landing": {
     "manualOverride": false,
+    "ledgerMainReds": true,
+    "shardProof": true,
     "publish": "separate",
     "perItem": false,
     "parallel": true,
@@ -54,7 +60,7 @@
     ],
     "auditOnly": [
       "apps/cli/journeys/verify/machine.test.js",
-      "apps/cli/journeys/submit/steps.test.js",
+      "apps/cli/tests/io/submit/steps.test.js",
       "apps/cli/journeys/merged/e2e.test.js",
       "docs/formats.test.js",
       "apps/cli/journeys/verify/check.test.js"
@@ -69,7 +75,7 @@
     "returnToBoard": true
   },
   "submitInvariants": [
-    "apps/cli/journeys/submit/steps.test.js",
+    "apps/cli/tests/io/submit/steps.test.js",
     "apps/cli/journeys/verify/machine.test.js"
   ],
   "registryGuards": [
@@ -142,7 +148,10 @@
     "unrelatedTrunkMoves": true,
     "composeAtAdmission": true,
     "family": "prefer",
-    "familyRelaxAt": 5
+    "familyRelaxAt": 5,
+    "folderTicks": true,
+    "titleTicks": true,
+    "queueAccept": true
   },
   "check": {
     "timeout": "60m"
@@ -308,6 +317,7 @@
         "apps/cli/journeys/shout/overlap.test.js",
         "apps/cli/journeys/shout/prose.test.js",
         "apps/cli/journeys/shout/references.test.js",
+        "apps/cli/journeys/shout/references-part2.test.js",
         "apps/cli/journeys/shout/rows.test.js",
         "apps/cli/journeys/shout/journeys/search-ages.test.js",
         "apps/cli/journeys/shout/journeys/search-capture.test.js",
@@ -391,7 +401,8 @@
     "packages/gate/data/baselines/cli-launches.json",
     "packages/codemap/data/plan/45-app-view.json",
     "packages/codemap/data/plan/47-app-view.json",
-    "apps/cli/journeys/view/detail.test.js"
+    "apps/cli/journeys/view/detail.test.js",
+    "packages/gate/tests/fixtures/registry.json"
   ],
   "commits": {
     "requireIds": [
@@ -411,7 +422,8 @@
     "outbox": true
   },
   "cells": {
-    "cache": true
+    "cache": true,
+    "plan": "packages/codemap/data/plan/cells.json"
   },
   "worktreeMaintenance": {
     "enabled": true,
@@ -425,7 +437,7 @@
   "claims": {
     "releaseGone": false,
     "releaseCooldownMinutes": 30,
-    "perSeat": 5
+    "perSeat": 1
   },
   "protect": {
     "blocked": [

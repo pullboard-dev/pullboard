@@ -4,6 +4,8 @@ import { scanSource } from '../../../../codemap/index.js';
 import { lex } from '../../../../kernel/index.js';
 
 const EXTERNAL_IO = /^(?:(?:node:)?(?:fs(?:\/promises)?|child_process|https?|net|tls|dns(?:\/promises)?|dgram)|global:network)$/u;
+// The runs store is a separate file from the board: opening it inside an atomic board write holds the write lock across a second database [C7,#7430].
+const RUNS_OPENER = Object.freeze({ file: 'packages/store/src/io/board/sqlite.js', barrel: 'packages/store/index.js', name: 'openRunsStore' });
 // These builtin address/header validators perform no network operation.
 const PURE_NETWORK_CALLS = new Set(['net#isIP', 'net#isIPv4', 'net#isIPv6',
   'http#validateHeaderName', 'http#validateHeaderValue']);
@@ -105,6 +107,24 @@ function functions(source, facts, code) {
 }
 
 /**
+ * The frozen objects a module builds by spreading another binding, such as a store wrapped to record some of its moves: each
+ * name to the bindings it spreads. A member call on the object may reach any of them, so the trace follows each [C7,#7613].
+ */
+function wrappers(code) {
+  const found = new Map();
+  for (const match of code.matchAll(/\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*(?:Object\.freeze\(\s*)?\{/gu)) {
+    const open = match.index + match[0].length - 1, end = closing(code, open);
+    if (end < 0) continue;
+    const spread = [...code.slice(open + 1, end).matchAll(/(?:^|,)\s*\.\.\.\s*([A-Za-z_$][\w$]*)\s*(?=,|$)/gu)].map(row => row[1]);
+    if (spread.length) found.set(match[1], spread);
+  }
+  return found;
+}
+
+/** One module model per file and exact source text, so scans of a tree that differs by a file reuse every other file's model (models are read-only). */
+const MODEL_CACHE = new Map();
+
+/**
  * Index every product source's functions, imports and aliases, and resolve a call name to its provider without running code.
  * @param {{file:string,source:string}[]} sources Runtime source inventory.
  * @param {{barrels?:boolean}} [options] `barrels` also reads each package's top-level index, so cross-package imports resolve.
@@ -116,6 +136,8 @@ export function callGraph(sources, { barrels = false } = {}) {
     if (!(/^(?:src\/|packages\/[^/]+\/src\/|apps\/[^/]+\/)/u.test(file) || (barrels && /^packages\/[^/]+\/[^/]+\.js$/u.test(file))) || !/\.[cm]?js$/u.test(file)) continue;
     // Product source only: the old root test/ folder was never read, and it now lives in apps' journeys/ and tests/ [V32].
     if (!/(?:^|\/)src\//u.test(file) && /(?:^|\/)(?:tests?|journeys)\//u.test(file)) continue;
+    const cached = MODEL_CACHE.get(file);
+    if (cached?.source === source) { modules.set(file, cached.model); continue; }
     const facts = scanSource(file, source), { code } = lex(source);
     // code-map's inventory is line-oriented; valid adjacent import declarations still need binding coverage.
     const importRows = [...facts.imports];
@@ -127,7 +149,9 @@ export function callGraph(sources, { barrels = false } = {}) {
       .map(name => [name.local, { from: row.from, imported: name.imported }])));
     const aliases = new Map();
     for (const match of code.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*;/gu)) aliases.set(match[1], match[2]);
-    modules.set(file, { file, source, code, facts, imports, aliases, functions: functions(source, facts, code) });
+    const model = { file, source, code, facts, imports, aliases, spreads: wrappers(code), functions: functions(source, facts, code) };
+    MODEL_CACHE.set(file, { source, model });
+    modules.set(file, model);
   }
   /** Resolve only repository-relative modules and actual declarations/reexports, without module evaluation. */
   function exported(file, name, seen = new Set()) {
@@ -162,9 +186,12 @@ export function callGraph(sources, { barrels = false } = {}) {
     const binding = model.imports.get(base);
     if (binding && (member || binding.imported !== '*')) {
       const symbol = member ?? binding.imported;
-      return binding.from.startsWith('.')
-        ? exported(posix.normalize(posix.join(posix.dirname(file), binding.from)), symbol)
-        : [{ builtin: binding.from, name: symbol }];
+      if (!binding.from.startsWith('.')) return [{ builtin: binding.from, name: symbol }];
+      const from = posix.normalize(posix.join(posix.dirname(file), binding.from));
+      // A member of an imported wrapper object (`store.submit`) is reached through whatever the wrapper spreads [#7613].
+      const through = member && binding.imported !== '*' ? modules.get(from)?.spreads.get(binding.imported) : null;
+      const wrapped = through?.flatMap(inner => targets(from, inner + '.' + member, seen)) ?? [];
+      return [...exported(from, symbol), ...wrapped];
     }
     if (model.functions.has(name)) return [{ file, name }];
     if (['fetch', 'WebSocket', 'EventSource', 'globalThis.fetch', 'globalThis.WebSocket', 'globalThis.EventSource'].includes(name)) {
@@ -189,10 +216,17 @@ export function boardWriteIoProblems(sources, { pending = PENDING_WRITE_REPAIRS 
     const repair = pending[key] ?? pending[writeIdentity(key)];
     return typeof repair === 'number' || Boolean(repair && chain.some(identity => writeIdentity(identity) === repair.via));
   }
+  /** Package barrels are not read in this graph, so the store's front door is matched by its import binding to the runs opener. */
+  function barrelTargets(file, model, name) {
+    const binding = model.imports.get(name);
+    const viaBarrel = binding?.imported === RUNS_OPENER.name && binding.from.startsWith('.')
+      && posix.normalize(posix.join(posix.dirname(file), binding.from)) === RUNS_OPENER.barrel;
+    return viaBarrel ? [{ file: RUNS_OPENER.file, name: RUNS_OPENER.name }] : null;
+  }
   /** Keep direct source and its causal imported-call chain, without board data or private arguments. */
   function inspect(file, start, end, chain, visited) {
     const model = modules.get(file), body = model.code.slice(start, end);
-    for (const call of calls(body, model.source.slice(start, end))) for (const target of targets(file, call.name)) {
+    for (const call of calls(body, model.source.slice(start, end))) for (const target of barrelTargets(file, model, call.name) ?? targets(file, call.name)) {
       const key = target.file + '#' + target.name;
       if (target.builtin && EXTERNAL_IO.test(target.builtin)) {
         if (PURE_NETWORK_CALLS.has(target.builtin.replace(/^node:/u, '') + '#' + target.name)) continue;
@@ -209,6 +243,9 @@ export function boardWriteIoProblems(sources, { pending = PENDING_WRITE_REPAIRS 
 
         const detail = { file, line: model.source.slice(0, start + call.at).split('\n').length,
           call: target.builtin + '#' + target.name, chain };
+        problems.set(chain[0] + ':' + detail.file + ':' + detail.line + ':' + detail.call, detail);
+      } else if (target.file === RUNS_OPENER.file && target.name === RUNS_OPENER.name) {
+        const detail = { file, line: model.source.slice(0, start + call.at).split('\n').length, call: RUNS_OPENER.name, chain };
         problems.set(chain[0] + ':' + detail.file + ':' + detail.line + ':' + detail.call, detail);
       } else if (target.file && !visited.has(key) && !pendingRepair(key, chain)
           && writeIdentity(key) !== 'packages/store/src/io/board/event/log.js#atomic') {

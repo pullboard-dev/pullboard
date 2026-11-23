@@ -6,13 +6,13 @@ import { chmodSync } from 'node:fs';
 import { mkdirSync } from 'node:fs';
 import { readFileSync } from 'node:fs';
 import { rmSync } from 'node:fs';
-import { privateFixtureFiles } from '../../../../../apps/cli/tests/fixtures/child.js';
+import { privateFixtureFiles } from '../../../../gate/tests/fixtures/child.js';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runnerServiceInstaller } from '../../../src/io/service.js';
 import { SERVICE_LABEL } from '../../../src/io/service.js';
 
-/** Run the installer in this process against a fake launchctl that logs its arguments and a throwaway HOME; no real launchctl runs. */
+/** Run the installer in this process against a fake launchctl that logs its arguments and a throwaway HOME and daemons folder; no real launchctl runs and no machine daemon plist is seen. */
 async function install(t) {
   const base = privateFixtureFiles('pb6070-').root;
   t.after(() => rmSync(base, { recursive: true, force: true }));
@@ -20,7 +20,7 @@ async function install(t) {
   mkdirSync(bin); mkdirSync(home);
   writeFileSync(join(bin, 'launchctl'), `#!/bin/sh\necho "$@" >> '${log}'\nexit 0\n`);
   chmodSync(join(bin, 'launchctl'), 0o755);
-  const plan = { label: SERVICE_LABEL, root: join(base, 'root'), remove: false, board: 'http://127.0.0.1:1/api/v1/boards/b', key: 'k', entry: 'svc.js', files: { 'svc.js': '' } };
+  const plan = { label: SERVICE_LABEL, root: join(base, 'root'), daemons: join(base, 'daemons'), remove: false, board: 'http://127.0.0.1:1/api/v1/boards/b', key: 'k', entry: 'svc.js', files: { 'svc.js': '' } };
   const saved = { PATH: process.env.PATH, HOME: process.env.HOME }, stdin = Object.getOwnPropertyDescriptor(process, 'stdin'), write = process.stdout.write;
   t.after(() => { Object.assign(process.env, saved); Object.defineProperty(process, 'stdin', stdin); process.stdout.write = write; });
   Object.assign(process.env, { PATH: `${bin}:${saved.PATH}`, HOME: home });
@@ -31,13 +31,13 @@ async function install(t) {
   return { plist, calls: readFileSync(log, 'utf8').trim().split('\n') };
 }
 
-test('6070 clause 1: the generated plist PATH holds /usr/bin, /bin, /usr/sbin and /sbin so ps and lsof resolve [P7]', async t => {
+test('runners.path.n6070-clause-1-the-generated-plist: 6070 clause 1: the generated plist PATH holds /usr/bin, /bin, /usr/sbin and /sbin so ps and lsof resolve [P7]', async t => {
   const { plist } = await install(t);
   const path = plist.match(/<key>PATH<\/key><string>([^<]*)<\/string>/u)?.[1].split(':');
   for (const directory of ['/usr/bin', '/bin', '/usr/sbin', '/sbin']) assert.ok(path.includes(directory), `${directory} in ${path}`);
 });
 
-test('6070 clause 3: the service is booted out, then bootstrapped, and kickstart is never issued [P7]', async t => {
+test('runners.path.n6070-clause-3-the-service-is: 6070 clause 3: the service is booted out, then bootstrapped, and kickstart is never issued [P7]', async t => {
   const { calls } = await install(t);
   const verbs = calls.map(call => call.split(' ')[0]);
   assert.ok(verbs.includes('bootout') && verbs.includes('bootstrap'));

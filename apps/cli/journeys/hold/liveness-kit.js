@@ -30,6 +30,20 @@ async function readItem(box, id) {
   return shown.document;
 }
 
+/** Whether the board moved a job off the runner that held it: another runner holds it, or it ended. The board's lease expiry does this alone, with no person acting [C7]. */
+function jobMoved(box, job, runner) {
+  const row = box.board.db.prepare('SELECT job_lease_owner AS owner, job_step AS step FROM job WHERE job_id = ?').get(job);
+  return !row || !['offered', 'claimed'].includes(row.step) || (row.owner !== runner && row.step === 'claimed');
+}
+
+/** A live fixture runner polling for the job each tick, as a real runner does; it takes the job once the dead holder's lease has lapsed. */
+function livePoll(box, id, kind) {
+  return async () => {
+    const taken = claimJob(box.board.db, { runner: `runner-live-${id}`, kinds: [kind], now: box.clock.now().getTime() });
+    return { code: taken ? 0 : 1, out: taken ? `took ${taken.job}` : 'no job free yet', err: '' };
+  };
+}
+
 /**
  * The flow steps the kit can break. Each runs the real CLI up to its step and returns the item and the holder it left.
  * Children for land add their step here.
@@ -68,7 +82,22 @@ const STEPS = {
     const runner = `runner-fixture-${id}`;
     const claim = claimJob(box.board.db, { runner, kinds: ['gate'], now });
     if (claim?.job !== job) throw new Refused('LIVENESS_STEP_FAILED', `the fixture runner could not take gate job ${job}`);
-    return { holder: { id: runner, path, lane: 'runner' }, job, done: item => item.item_status !== 'submitted' };
+    return { holder: { id: runner, path, lane: 'runner' }, job, done: item => item.item_status !== 'submitted' || jobMoved(box, job, runner), recover: livePoll(box, id, 'gate') };
+  },
+  async land(box, id) {
+    box.submit(id); // an accepted item is the land job's input: the real submit comes first, then the one land job the board offers for it
+    const head = box.git(box.seats.builder.path, 'rev-parse', 'HEAD');
+    const job = `land-${id}`;
+    const now = box.clock.now().getTime();
+    offerJob(box.board.db, { id: job, kind: 'land', item: id, candidate: head, now });
+    // A fixture lander: its checkout is a folder a kill removes; a cut link only stops it renewing the lease it holds on the land job.
+    const path = join(box.root, '..', `lander-${id}`);
+    mkdirSync(path, { recursive: true });
+    const runner = `lander-fixture-${id}`;
+    const claim = claimJob(box.board.db, { runner, kinds: ['land'], now });
+    if (claim?.job !== job) throw new Refused('LIVENESS_STEP_FAILED', `the fixture lander could not take land job ${job}`);
+    // Done: the item landed, or the board freed the job so a live lander took it over. The item itself never waits on a dead lander.
+    return { holder: { id: runner, path, lane: 'runner' }, job, done: item => ['verified', 'withdrawn', 'open'].includes(item.item_status) || jobMoved(box, job, runner), recover: livePoll(box, id, 'land') };
   },
 };
 
@@ -94,6 +123,10 @@ function seeded(seed) {
 export async function runLivenessFlow(t, { step, fault = 'kill', seed = 1 } = {}) {
   if (!STEPS[step]) throw new Refused('LIVENESS_STEP', `unknown step "${step}": choose one of ${STEP_NAMES.join(', ')}`);
   if (!FAULTS.includes(fault)) throw new Refused('LIVENESS_FAULT', `unknown fault "${fault}": choose one of ${FAULTS.join(', ')}`);
+  // A claim launches a detached beater that beats its seat on the wall clock; on this fake-clock board it stamps the holder from the future, so a cut holder never reads gone. Under load it lands after the holder's last fake beat [C7].
+  const beater = process.env.PULLBOARD_CLAIM_BEATER;
+  process.env.PULLBOARD_CLAIM_BEATER = '0';
+  t.after(() => { if (beater === undefined) delete process.env.PULLBOARD_CLAIM_BEATER; else process.env.PULLBOARD_CLAIM_BEATER = beater; });
   const box = await fixture(t);
   const id = box.add(`Liveness flow broken at ${step}`);
   const flow = await STEPS[step](box, id);

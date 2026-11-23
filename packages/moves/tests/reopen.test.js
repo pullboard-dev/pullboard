@@ -1,3 +1,4 @@
+/** @pullboard-test-input source-cell packages/moves */
 /** @pullboard-test-loads packages/store/src/io/board.js src/claims.js packages/state/src/io/engine.js src/exchange.js packages/state/src/io/machine.js */
 /** Real Git, SQLite and ordered-engine coverage for coordinator criterion reopen, called as the board move [V2,V6,H16]. */
 import assert from 'node:assert/strict';
@@ -36,15 +37,15 @@ import { correctedNoVerdictReopen } from '../../items/index.js';
 import { firstRefusalArgs } from '../../items/index.js';
 import { loadConfig } from '../../config/index.js';
 import { criterionFreezer } from '../index.js';
-import { cellBoard } from '../../store/tests/fixtures/cell.js';
+import { cellBoard } from '../../board/tests/fixtures/cell-board.js';
 import { cellClaim } from '../../store/tests/fixtures/cell.js';
 import { cellItem } from '../../store/tests/fixtures/cell.js';
 import { cellProject } from '../../store/tests/fixtures/cell.js';
 import { cellSeat } from '../../store/tests/fixtures/cell.js';
-import { closeCellBoard } from '../../store/tests/fixtures/cell.js';
-import { openCellBoard } from '../../store/tests/fixtures/cell.js';
+import { closeCellBoard } from '../../board/tests/fixtures/cell-board.js';
+import { openCellBoard } from '../../board/tests/fixtures/cell-board.js';
 import { submitFixture as submitBoardStateFixture } from '../../store/tests/fixtures/submit.js';
-import { unpackRelease } from '../../../apps/cli/tests/fixtures/release/archive.js';
+import { unpackRelease } from '../../gate/tests/fixtures/release/archive.js';
 
 /** The model name the builder seat joins with. */
 const BUILDER_MODEL = 'Fixture builder';
@@ -63,7 +64,7 @@ function commitFile(fx, cwd, file, body, message) {
  * landing behavior test and its source on main; no CLI runs. `at` moves the board clock, so a window is read on its own time.
  */
 function fixture(t, { config = {} } = {}) {
-  const project = cellProject(t, { gate: 'true', config });
+  const project = cellProject(t, { real: true, gate: 'true', config });
   mkdirSync(join(project.repo, 'web'), { recursive: true });
   writeFileSync(join(project.repo, 'web', 'feature.js'), 'export const status = "PASS";\n');
   writeFileSync(join(project.repo, 'web', 'landing.test.js'), [
@@ -78,7 +79,7 @@ function fixture(t, { config = {} } = {}) {
   const web = join(project.dir, 'web');
   project.git(project.repo, 'worktree', 'add', '-q', web, '-b', 'web/one');
   const clock = { time: Date.parse('2026-10-10T12:00:00Z'), now() { return new Date(this.time); } };
-  const board = cellBoard(t, project.boardFile, clock, { gitRoot: project.repo });
+  const board = cellBoard(t, project.boardFile, clock, { real: true, gitRoot: project.repo });
   cellSeat(board, { lane: 'coordinator', path: project.repo });
   const builder = cellSeat(board, { lane: 'web', path: web, model: BUILDER_MODEL });
   const reviewer = cellSeat(board, { lane: 'api', path: join(project.dir, 'reviewer'), model: BUILDER_MODEL });
@@ -142,7 +143,7 @@ function readItem(fx, id) {
 function replicaPair(t, fx) {
   const snapshot = exportBoard(fx.board);
   return ['one', 'two'].map((name) => {
-    const replica = cellBoard(t, join(fx.project.dir, `${name}.sqlite`));
+    const replica = cellBoard(t, join(fx.project.dir, `${name}.sqlite`), undefined, { real: true });
     importBoard(replica, snapshot);
     return replica;
   });
@@ -172,14 +173,16 @@ function legacySnapshot(snapshot) {
 }
 
 /**
- * Drop the derived pipeline stage an archived client never computed.
+ * Drop the derived fields an archived client never computed.
  *
- * Why: c85ddac55a added item_stage to current item reads; clients before it return the same row without it.
+ * Why: c85ddac55a added item_stage and the readiness engine added item_readiness_command to current item reads, and #9181 added the
+ * three item_reservation columns; item_needs is the engine-gated field lookup.js adds; clients before them return the same row without them.
  * @param {any} row
  * @returns {any}
  */
 function withoutStage(row) {
-  const { item_stage: _stage, ...rest } = row;
+  const { item_stage: _stage, item_readiness_command: _readiness, item_reservation_holder: _holder, item_reservation_by: _by,
+    item_reservation_at: _at, item_needs: _needs, ...rest } = row;
   return rest;
 }
 
@@ -256,7 +259,7 @@ async function assertLegacyVerifiedReopen(t, fx, item, note) {
   }
 }
 
-test('clause 1: the coordinator reopens a submitted item without a verdict [V2,V6,O8]', (t) => {
+test('moves.reopen.coordinator-submitted: clause 1: the coordinator reopens a submitted item without a verdict [V2,V6,O8]', (t) => {
   const fx = fixture(t);
   const submitted = submitItem(fx);
   reserve(fx, 1);
@@ -301,7 +304,7 @@ test('clause 1: the coordinator reopens a submitted item without a verdict [V2,V
   assert.equal(store.getItem(fx.board, 1).item_criterion, 'The page renders a heading.');
 });
 
-test('a reopen note can cite a test whose name contains a semicolon [V2,V6,H16]', (t) => {
+test('moves.reopen.note-cites-semicolon-test: a reopen note can cite a test whose name contains a semicolon [V2,V6,H16]', (t) => {
   const fx = fixture(t);
   const item = verifiedItem(fx, 61, 'export const status = "PASS_QUOTED";\n');
   const mergeCommit = 'b'.repeat(40);
@@ -393,7 +396,7 @@ test('a reopen note can cite a test whose name contains a semicolon [V2,V6,H16]'
     'the current CLI preserves unquoted evidence found after prose');
 });
 
-test('clause 2: a verified item returns to its builder on recorded landing evidence and refuses malformed notes [B3,V4]', async (t) => {
+test('moves.reopen.verified-returns-builder: clause 2: a verified item returns to its builder on recorded landing evidence and refuses malformed notes [B3,V4]', async (t) => {
   const fx = fixture(t);
   const item = verifiedItem(fx, 1, 'export const status = "RED";\n');
   const originalAccept = readItem(fx, item.id).thread.find((event) => event.type === 'move' && event.kind === 'accept');
@@ -504,7 +507,7 @@ function manualMergeReturn(t, { file, name, body, noteFor, label }) {
     'the append-only accept remains in history');
 }
 
-test('manual reopen accepts a failing root-level test after an unrecorded two-parent merge [B3,V4]', (t) => {
+test('moves.reopen.manual-root-level-failing: manual reopen accepts a failing root-level test after an unrecorded two-parent merge [B3,V4]', (t) => {
   manualMergeReturn(t, {
     file: 'root.test.js', name: 'root-level landing behavior remains green', label: 'root-level',
     body: [
@@ -518,7 +521,7 @@ test('manual reopen accepts a failing root-level test after an unrecorded two-pa
   });
 });
 
-test('manual reopen records a timestamp-prefixed failing test after an unrecorded two-parent merge [B3,V4]', (t) => {
+test('moves.reopen.manual-timestamp-prefixed: manual reopen records a timestamp-prefixed failing test after an unrecorded two-parent merge [B3,V4]', (t) => {
   manualMergeReturn(t, {
     file: 'test/a.test.js', name: 'keeps it', label: 'released',
     body: [
@@ -537,7 +540,7 @@ function freezer(fx) {
   return criterionFreezer({ root: fx.repo, isMain: true, config: loadConfig(fx.repo) }, { captureVerifyPolicy: true, board: fx.board });
 }
 
-test('a reopened bar takes the same commit again [V2,V6,H16]', async (t) => {
+test('moves.reopen.same-commit-again: a reopened bar takes the same commit again [V2,V6,H16]', async (t) => {
   let engine10Store, engine10Exchange;
   const fx = fixture(t);
   const submitted = submitItem(fx);
@@ -713,7 +716,7 @@ test('a reopened bar takes the same commit again [V2,V6,H16]', async (t) => {
   assert.equal(store.getItem(fx.board, 1).item_verdict, 'REJECT');
 });
 
-test('a reviewer withdraws its own accept before landing and the builder gets the item back [V2,V6,H16]', (t) => {
+test('moves.reopen.reviewer-withdraws-accept: a reviewer withdraws its own accept before landing and the builder gets the item back [V2,V6,H16]', (t) => {
   /** Give an accepted private item a real reviewer and an enabled builder-return window. */
   const withdrawalFixture = () => {
     const fx = fixture(t, { config: { claim: { reopenFirstRefusalMinutes: 30 } } });

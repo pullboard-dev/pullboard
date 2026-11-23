@@ -7,7 +7,7 @@ import { queuedReds } from '../../../../index.js';
 import { queuedRedLines } from '../../../../index.js';
 import { register } from '../../../../index.js';
 import { recordSubmitHandoff } from '../../../../../jobs/index.js';
-import { fixtureBoard } from '../../../../../../apps/cli/tests/fixtures/board.js';
+import { fixtureBoard } from '../../../../../board/tests/fixtures/board.js';
 
 const MINUTE = 60_000;
 
@@ -24,7 +24,7 @@ function redFixture(t, leaseMs) {
   return { board, builder, id };
 }
 
-test('clause 1: queuedReds reads the item through current(), and the notice says the claim lapsed when it did [SM13]', (t) => {
+test('store.io-queued-red-lease.queuedreds-reads-the-item-through-current: clause 1: queuedReds reads the item through current(), and the notice says the claim lapsed when it did [SM13]', (t) => {
   const lapsed = redFixture(t, -MINUTE);
   const [red] = queuedReds(lapsed.board, lapsed.builder);
   assert.equal(red.lapsed, true);

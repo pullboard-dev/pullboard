@@ -33,17 +33,15 @@ function tierImports(sources) {
   }
 }
 
-/** Read optional cell placements so legacy front doors have their actual package ownership. */
+const FOLDER_ROOT = /^(?:packages|apps)\/[^/]+(?=\/)/u;
+
+/** Each file under a package or app folder is owned by that folder root; no cells plan is read, so folders alone place a file [C7,#2467]. */
 export function cellOwners(files) {
+  // A real Map, because the tier snapshot cache serializes it; a file map that cannot list its paths places nothing here and ownerOf falls back to the folder root.
   const owners = new Map();
-  const raw = files.get('packages/codemap/data/plan/cells.json');
-  if (!raw) return owners;
-  const plan = JSON.parse(raw.toString('utf8'));
-  for (const entry of plan.cells ?? []) {
-    const shard = entry.file ? JSON.parse(files.get(entry.file)?.toString('utf8') ?? 'null') : entry;
-    if (!shard) throw new Error(`missing cell plan shard: ${entry.file}`);
-    for (const row of shard.paths ?? []) for (const file of row.slice(0, 2)) owners.set(file, shard.root);
-    if (shard.frontDoor) owners.set(shard.frontDoor, shard.root);
+  for (const file of files.keys?.() ?? []) {
+    const root = FOLDER_ROOT.exec(file)?.[0];
+    if (root) owners.set(file, root);
   }
   return owners;
 }
@@ -51,7 +49,7 @@ export function cellOwners(files) {
 /** Prefer explicit cells, then ordinary package folders, then the closest package.json. */
 export function ownerOf(file, files, owners) {
   if (owners.has(file)) return owners.get(file);
-  const cell = /^(?:packages|apps)\/[^/]+(?=\/)/u.exec(file)?.[0];
+  const cell = FOLDER_ROOT.exec(file)?.[0];
   if (cell) return cell;
   let directory = posix.dirname(file);
   while (directory !== '.') {
@@ -113,8 +111,13 @@ function commonEdges(files, edges, unknown) {
   return rows;
 }
 
-/** Compute every test's reached packages and one stable witness for each journey reason. */
-export function generateTestTiers(root, { onInventory, onReach } = {}) {
+/**
+ * Compute every test's reached packages and one stable witness for each journey reason.
+ * `depth` bounds how many import hops from the test count as reached (default: the whole closure), for callers that only need near neighbours.
+ * `componentTier` (default off) marks a test whose only journey witness is crossing packages, and which crosses only through
+ * each other package's index.js, as T2 with those doors listed; off, every row is as before [C7].
+ */
+export function generateTestTiers(root, { onInventory, onReach, depth = Infinity, componentTier = false } = {}) {
   return withImportParseCache(() => {
     const inventory = cellInventory(root, { importsIn: tierImports, commonJsIn });
     const { files, edges, unknown } = inventory;
@@ -131,10 +134,10 @@ export function generateTestTiers(root, { onInventory, onReach } = {}) {
       evidence.set(row.file, reasons);
     }
     const rows = [...files.keys()].filter(file => TEST.test(file)).sort().map(file => {
-      const reached = new Set(), packages = new Set(), witnesses = new Map();
-      const pending = [file];
-      while (pending.length) {
-        const current = pending.pop();
+      const reached = new Set(), packages = new Set(), witnesses = new Map(), crossings = [];
+      const pending = [file], hops = new Map([[file, 0]]);
+      for (let next = 0; next < pending.length; next++) {
+        const current = pending[next];
         if (reached.has(current)) continue;
         reached.add(current);
         // Helpers do not acquire ownership merely by living beside the repository's root package.json.
@@ -146,11 +149,24 @@ export function generateTestTiers(root, { onInventory, onReach } = {}) {
           const category = reason.split(':')[0];
           if (!witnesses.has(category) || reason < witnesses.get(category)) witnesses.set(category, reason);
         }
-        for (const edge of edges.get(current) ?? []) pending.push(edge.target);
+        if (hops.get(current) >= depth) continue;
+        if (componentTier) {
+          const from = ownerOf(current, files, owners);
+          for (const edge of edges.get(current) ?? []) {
+            const to = ownerOf(edge.target, files, owners);
+            if (to && from !== to) crossings.push({ target: edge.target, owner: to });
+          }
+        }
+        for (const edge of edges.get(current) ?? []) { if (!hops.has(edge.target)) hops.set(edge.target, hops.get(current) + 1); pending.push(edge.target); }
       }
       if (!packages.size) witnesses.set('no package', 'no package: no implementation import');
       if (packages.size > 1) witnesses.set('cross-package', 'cross-package: imports more than one package');
       const row = { file, tier: witnesses.size ? 'T3' : 'T1', packages: [...packages].sort(), reasons: [...witnesses.values()].sort() };
+      if (componentTier && witnesses.size === 1 && witnesses.has('cross-package')
+        && crossings.every(({ target, owner }) => target === `${owner}/index.js`)) {
+        row.tier = 'T2';
+        row.doors = [...new Set(crossings.map(crossing => crossing.target))].sort();
+      }
       onReach?.({ ...row, reached });
       return row;
     });

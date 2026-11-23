@@ -1,11 +1,11 @@
 /** A gate verdict waiting on main ends in a withdrawn step when its item is no longer submitted at its candidate [SM16]. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fixtureBoard } from '../../../../../apps/cli/tests/fixtures/board.js';
+import { fixtureBoard } from '../../../../board/tests/fixtures/board.js';
 import * as jobs from '../../../../jobs/index.js';
-import { finishAwaitingVerdicts } from '../../../index.js';
-import { recordGateVerdict } from '../../../index.js';
-import { returnMainTest } from '../../../index.js';
+import { finishAwaitingVerdicts } from '../../../heavy.js';
+import { recordGateVerdict } from '../../../heavy.js';
+import { returnMainTest } from '../../../heavy.js';
 
 const base = { commit: 'c'.repeat(40), tree: 't'.repeat(40), at: 10_000 };
 const command = 'npm test --';
@@ -19,7 +19,7 @@ const ports = { jobs, mainTestKind: 'main-test', queueMainTest: (db, at) => {
   return id;
 }, itemSubmittedAt: (db, item, candidate) => submitted.get(item) === candidate };
 
-test('clause 1: finishAwaitingVerdicts ends a job whose item is no longer submitted at its candidate with a withdrawn step and no verdict [SM16]', (t) => {
+test('gate.io-main-verdict-item-state.finishawaitingverdicts-ends-a-job-whose-item: clause 1: finishAwaitingVerdicts ends a job whose item is no longer submitted at its candidate with a withdrawn step and no verdict [SM16]', (t) => {
   const db = fixtureBoard(t).db;
   const candidate = 'a'.repeat(40);
   submitted.set(7, candidate);

@@ -1,5 +1,6 @@
 /** Setup refusals the lifecycle audit reaches since the cells moves, each checked before any item move [M1,#2886]. */
 export const SETUP_REFUSALS = {
+  BAD_READINESS: 'a readiness command is validated as text when an item is added or edited, before any lifecycle move',
   BAD_BUILD_ESTIMATE: 'command input parses positive expected minutes before any lifecycle move',
   BOARD_UNAVAILABLE: 'registered repository storage is unavailable before an item move can begin',
   GIT_SYNC_FOLDER: 'board transport storage must be a directory before synchronization',
@@ -26,6 +27,36 @@ export const SETUP_REFUSALS = {
   BRIEF_TOO_LONG: 'only a diagnosis fact routes the item and checks its brief; a release appends a note',
   NO_BRIEF: 'only a diagnosis fact routes the item and checks its brief; a release appends a note',
   CHECK_MASKS_EXIT: 'only a diagnosis fact routes the item and checks its check; a release appends a note',
+  // The move tables (packages/moves) check their own definition and input shape before a rule reads any item state.
+  CLAIM_TABLE_INPUTS: 'the claim table\'s input shape is checked by the table engine before any rule reads item state',
+  RELEASE_TABLE_INPUTS: 'the release table\'s input shape is checked by the table engine before any rule reads item state',
+  SUBMIT_TABLE_INPUTS: 'the submit table\'s input shape is checked by the table engine before any rule reads item state',
+  WITHDRAW_TABLE_INPUTS: 'the withdraw table\'s input shape is checked by the table engine before any rule reads item state',
+  VERIFY_TABLE_INPUTS: 'the verify table\'s input shape is checked by the table engine before any rule reads item state',
+  RULE_SHAPE: 'a table rule with a malformed definition is a table defect found when the table is defined, not an item refusal',
+  RULE_UNDEFINED: 'a table rule that names an undefined fact is a table defect, not an item refusal',
+  RULE_CYCLE: 'a table whose rules depend on each other in a cycle is a table defect, not an item refusal',
+  RULE_UNDECLARED_READ: 'a table rule reading a fact it did not declare is a table defect, not an item refusal',
+  RULE_NOT_BOOLEAN: 'a table rule that returns a non-boolean is a table defect, not an item refusal',
+  // A reject on a landed item opens a follow-up item the move composes itself: lane, title, criterion and brief come from the
+  // rejected item, with no check, parent, spec row, dependency or reference, so none of the add validations can refuse it.
+  NO_TITLE: 'the landed-reject follow-up item is composed by the move with a title, so the add validation cannot refuse it',
+  PARENT_LANE: 'the landed-reject follow-up item has no parent',
+  PARENT_CLOSED: 'the landed-reject follow-up item has no parent',
+  BAD_CHECK: 'the landed-reject follow-up item is composed with no check',
+  BAD_CHECK_BASELINE: 'the landed-reject follow-up item is composed with no check',
+  COORDINATOR_CHECK: 'the landed-reject follow-up item is composed with no check',
+  LANE_CHECK_FOREIGN: 'the landed-reject follow-up item is composed with no check',
+  BAD_REVIEW_FAMILY: 'the landed-reject follow-up item declares no reviewer family',
+  BAR_PARENT_UNKNOWN: 'the landed-reject follow-up item records its bar under the verifying seat\'s own identity',
+  CLAUSE_EVIDENCE_REQUIRED: 'the landed-reject follow-up item is composed with one clause that declares its evidence kind',
+  REFERENCE_IS_BOARD: 'the landed-reject follow-up item is composed with no reference lines',
+  REFERENCE_AUTHOR: 'the landed-reject follow-up item is composed with no reference lines',
+  B26_PERSON_CHANNEL: 'the landed-reject follow-up item is composed with no person-only reference',
+  S10: 'the landed-reject follow-up item is composed with a per-item criterion',
+  WITHDRAWN: 'the landed-reject follow-up item waits on no other item',
+  DEPENDENCY_CYCLE: 'the landed-reject follow-up item waits on no other item',
+  RUNNER_UNATTRIBUTED: 'machine-wide setting gate.requireRunnerAttribution is checked when a runner accepts a request, before any item move',
 };
 
 
@@ -35,6 +66,7 @@ export const SETUP_REFUSALS = {
  */
 export const NOT_MOVES = {
   ...SETUP_REFUSALS,
+  MOVE_TABLES_MISSING: 'the store runs its move tables through the board composition root; opening the board without it is a wiring fault, not an item move',
   USAGE: 'how a command was typed',
   NO_FILE: 'how a command was typed: a --note-file that does not exist',
   ALREADY_JOINED: 'registering who is asking, before any move',
@@ -42,6 +74,8 @@ export const NOT_MOVES = {
   PARENT_SESSION_CHANGED: 'preserving the joined seat’s immutable parent/session identity, before any move',
   FAMILY_DECLARED: 'a seat\u2019s declared vendor family is final, checked at join before any move',
   BAD_ROUTE: 'registering who is asking, before any move',
+  BAD_ROLE: 'validating the optional --role declaration at join, before any move',
+  BOARD_LINK_FORMAT: 'validating the wire format of a board-link record, before any item move',
   ONE_COORDINATOR: 'registering who is asking, before any move',
   BAD_SEAT_ID: 'registering who is asking, before any move; only a creator naming a new worktree seat raises it',
   MACHINE_HOME_NOT_WRITABLE: 'machine-wide storage must be writable before a command runs',
@@ -53,6 +87,7 @@ export const NOT_MOVES = {
   BAD_BROWSER_SLOTS: 'machine-wide browser capacity checked before a command runs',
   BAD_SHORT_SLOTS: 'machine-wide short gate slot count checked before a command runs',
   BAD_SHORT_SLOT_REQUEST: 'only a machine gate run that names its test files may ask for a short slot, checked before admission',
+  SELECTION_UNIT_COMMAND: 'the affected-tests command is checked against gate.selectionUnit when selection builds it, a gate setting error rather than an item guard',
   BAD_RESOURCE_NAME: 'machine resource names are validated before admission',
   RESERVED_RUNNER_RESOURCE: 'runner resource rows are managed by machine admission rather than item moves',
   BAD_RESOURCE_CAPACITY: 'machine resource capacity is validated before admission',

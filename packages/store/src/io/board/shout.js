@@ -17,6 +17,7 @@ import { itemShoutReader } from "../../logic/board/audience.js";
 import { atomic } from "./event/log.js";
 import { logEvent } from "./event/log.js";
 import { COORDINATOR } from "../../../../config/index.js";
+import { compactShoutsEnabled } from "../../../../config/index.js";
 import { loadConfig } from "../../../../config/index.js";
 import { ENGINE_VERSION } from "../../../../state/index.js";
 import { Refused } from "../../../../kernel/index.js";
@@ -40,10 +41,13 @@ export function insertShout(board, { from, to, text, lanes, item, decision = fal
   }
   const validatedDecision = itemDecisions.itemDecisionDetail(board, { options, decision, item, from, effects }, { itemShoutReader }, engine);
   detail = { ...detail, ...validatedDecision };
+  // inbox.keepUntilActed: the kind rides on the shout event so the inbox can name the actions it allows [C7,#8519].
+  if (board.inboxKeep && kind !== undefined && detail.messageKind === undefined) detail = { ...detail, messageKind: kind };
   if (item !== undefined) {
     if (engine < ITEM_SHOUT_ENGINE) throw new Refused('ENGINE_VERSION', 'item messages require engine 93; upgrade every linked device before sending one');
     to = itemShoutTarget(board.db, item);
-    detail = { ...detail, item, text: text.trim() };
+    // board.compactShouts (#9336): the event keeps the shout id (set in persistShout) and the thread reads the text from the shout table.
+    detail = { ...detail, item, ...(compactShoutsEnabled() ? {} : { text: text.trim() }) };
   }
   const coordinationOnly = engine >= ITEM_SHOUT_ENGINE && to === 'all' && from !== COORDINATOR && from !== PERSON
     && Boolean(board.db.prepare('SELECT 1 FROM agent WHERE agent_id = ?').get(from));
@@ -107,9 +111,12 @@ export function persistShout(board, { from, to, text, decision = false, answers 
     )
     .run(from, to, text.trim(), now(board), decision ? 1 : 0, answers, evidence?.kind ?? null, evidence ? evidence.outcome.trim() : null, evidence?.item ?? null, evidence?.commit ?? null, request ? 1 : 0, outcome);
   const id = Number(result.lastInsertRowid);
-  logEvent(board, from, answers === null ? (news ? 'shout_news' : 'shout') : decision ? 'pass' : 'answer', detail.item ?? null, { shout: id, to, decision: Boolean(decision), request: Boolean(request), answers, ...(outcome ? { outcome } : {}), ...(personAnswer ? { channel } : {}), ...detail });
+  if (answers !== null) {
+    board.db.prepare('UPDATE shout SET shout_answered_at = ? WHERE shout_id = ? AND shout_answered_at IS NULL').run(now(board), answers);
+  }
+  const trigger = logEvent(board, from, answers === null ? (news ? 'shout_news' : 'shout') : decision ? 'pass' : 'answer', detail.item ?? null, { shout: id, to, decision: Boolean(decision), request: Boolean(request), answers, ...(outcome ? { outcome } : {}), ...(personAnswer ? { channel } : {}), ...detail });
   if (from === COORDINATOR && answers === null && (board.executionEngineVersion ?? ENGINE_VERSION) >= RIGOR_INSTRUCTIONS_ENGINE) {
-    if (rigorAutoDraftOn(board)) board.nativePorts.recordAutomaticRigorDrafts(board, board.lastEvent, persistShout);
+    if (rigorAutoDraftOn(board)) board.nativePorts.recordAutomaticRigorDrafts(board, trigger, persistShout);
   }
   itemDecisions.recordItemDecision(board, id, { decision, answers, record: decisionRecord });
   return id;

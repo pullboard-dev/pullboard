@@ -1,4 +1,4 @@
-/** @pullboard-test-input source-tree */
+/** @pullboard-test-input source-cell api */
 /**
  * A big board's state loads in seconds: a read of an unchanged board is served from the record kept for it with no
  * build, a first page load may take the kept record while the next build runs, and the reply is gzip-encoded when the
@@ -16,9 +16,12 @@ import { fileURLToPath } from 'node:url';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { createApiHandler } from '../../../index.js';
-import { privateFixtureFiles } from '../../../../../apps/cli/tests/fixtures/child.js';
+import { privateFixtureFiles } from '../../../../gate/tests/fixtures/child.js';
 
 const MATERIALIZER = fileURLToPath(new URL('../../../src/io/state/materializer.js', import.meta.url));
+const ENV_FRONT_DOOR = fileURLToPath(new URL('../../../../env/index.js', import.meta.url));
+const ENV_ADAPTER = fileURLToPath(new URL('../../../../env/src/io/env.js', import.meta.url));
+const STATE_DIR = 'packages/api/src/io/state';
 /** How long the stub worker takes over each build, standing in for a big board's build. */
 const BUILD_MS = 400;
 
@@ -29,8 +32,10 @@ const BUILD_MS = 400;
 async function stubbedMaterializer(t, { restored = false } = {}) {
   const files = privateFixtureFiles('pullboard-kept-');
   t.after(() => rmSync(files.root, { recursive: true, force: true }));
-  files.write('materializer.js', readFileSync(MATERIALIZER));
-  files.write('materializer/worker.js', `import { parentPort } from 'node:worker_threads';
+  files.write(`${STATE_DIR}/materializer.js`, readFileSync(MATERIALIZER));
+  files.write('packages/env/index.js', readFileSync(ENV_FRONT_DOOR));
+  files.write('packages/env/src/io/env.js', readFileSync(ENV_ADAPTER));
+  files.write(`${STATE_DIR}/materializer/worker.js`, `import { parentPort } from 'node:worker_threads';
 let built = 0;
 let restored = ${restored};
 parentPort.on('message', (message) => {
@@ -55,7 +60,7 @@ parentPort.on('message', (message) => {
   }, ${BUILD_MS});
 });
 `);
-  return (await import(pathToFileURL(join(files.root, 'materializer.js')).href)).startStateMaterializer;
+  return (await import(pathToFileURL(join(files.root, STATE_DIR, 'materializer.js')).href)).startStateMaterializer;
 }
 
 /** A materializer over one stub board whose revision the test sets, counting the builds it starts. */
@@ -85,7 +90,7 @@ async function stubBoard(t, options = {}) {
   return { materializer, board, builds, watched, read, built, probe };
 }
 
-test('clause 1: a second state read with no board change is served from the kept record without a build [A2,C7]', async (t) => {
+test('api.state-kept.second-state-read-board-change: clause 1: a second state read with no board change is served from the kept record without a build [A2,C7]', async (t) => {
   const { builds, read, probe } = await stubBoard(t);
   const first = await read();
   assert.equal(builds.length, 1, 'the first read waits on one build');
@@ -97,7 +102,7 @@ test('clause 1: a second state read with no board change is served from the kept
   assert.equal(after.sequence, first.sequence + 1, 'the next build is the first after the first read');
 });
 
-test('clause 3: a kept read after a change serves the kept record at once and starts the build, and a plain read still waits for the write [A2,C7]', async (t) => {
+test('api.state-kept.kept-read-after-change-serves: clause 3: a kept read after a change serves the kept record at once and starts the build, and a plain read still waits for the write [A2,C7]', async (t) => {
   const { watched, read, built, probe } = await stubBoard(t);
   const first = await read();
   watched.revision = 'r2';
@@ -137,7 +142,7 @@ function rawRead(port, headers) {
   });
 }
 
-test('clause 2: the state reply is gzip-encoded when the request accepts gzip, with the same validator [A2,C7]', async (t) => {
+test('api.state-kept.state-reply-gzip-encoded-when: clause 2: the state reply is gzip-encoded when the request accepts gzip, with the same validator [A2,C7]', async (t) => {
   const { port, state } = await stateServer(t, 200_000);
   const plain = await rawRead(port, {});
   assert.equal(plain.status, 200);
@@ -164,7 +169,7 @@ async function timedDelta(materializer, board, since) {
   return { sequence: answer.sequence, ms: performance.now() - started };
 }
 
-test('#6850 clause 1: a delta read after a change answers at once from the last build and starts the build that catches up [A2,C7]', async (t) => {
+test('api.state-kept.delta-read-after-change-answers: #6850 clause 1: a delta read after a change answers at once from the last build and starts the build that catches up [A2,C7]', async (t) => {
   const { materializer, board, watched, read } = await stubBoard(t);
   const first = await read();
   watched.revision = 'r2';
@@ -177,7 +182,7 @@ test('#6850 clause 1: a delta read after a change answers at once from the last 
   assert.ok(later.sequence > first.sequence, 'the build the change started catches the next delta up');
 });
 
-test('#6850 clause 1: on a restarted server a restored snapshot answers the waiting kept read, though the board moved after it was saved [A2,C7]', async (t) => {
+test('api.state-kept.restarted-server-restored-snapshot-answers: #6850 clause 1: on a restarted server a restored snapshot answers the waiting kept read, though the board moved after it was saved [A2,C7]', async (t) => {
   const { read } = await stubBoard(t, { restored: true });
   const kept = await read({ kept: true });
   assert.equal(kept.sequence, 0, 'the kept read takes the restored record, saved at an older revision');
@@ -186,7 +191,7 @@ test('#6850 clause 1: on a restarted server a restored snapshot answers the wait
   assert.ok(plain.sequence > 0, 'a plain read still waits for a build of the board as it is');
 });
 
-test('#6850 clause 2: the build that lands after a read answered from an older one is announced once, and a plain read still returns the write it follows [A2,C7]', async (t) => {
+test('api.state-kept.build-lands-after-read-answered: #6850 clause 2: the build that lands after a read answered from an older one is announced once, and a plain read still returns the write it follows [A2,C7]', async (t) => {
   const { materializer, board, watched, read } = await stubBoard(t);
   const first = await read();
   const landed = materializer.landed(board);

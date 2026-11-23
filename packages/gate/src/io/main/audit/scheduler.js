@@ -1,4 +1,5 @@
 /** One repository-owned wake timer; native audit admission remains entirely in the worker [C7]. */
+import { fileSystemAdapter } from '../../../../../fs/index.js';
 import {
   execFileSync,
 } from 'node:child_process';
@@ -11,9 +12,6 @@ import {
 import {
   join,
 } from 'node:path';
-import {
-  rmSync,
-} from 'node:fs';
 import {
   setTimeout as pause,
 } from 'node:timers/promises';
@@ -29,7 +27,10 @@ import {
 import {
   readMainAudit,
   saveMainAudit,
+  timerFiles,
 } from './state.js';
+
+const fs = fileSystemAdapter();
 
 /** Actual OS process start identity prevents mistaking a recycled PID for the timer we own. */
 function started(pid) {
@@ -45,8 +46,9 @@ export async function scheduleMainAudit(root, directory, dueAt, workerUrl) {
   const due = Date.parse(dueAt);
   if (!Number.isFinite(due) || due <= Date.now()) return;
   if (!(workerUrl instanceof URL) || workerUrl.protocol !== 'file:') throw new TypeError('main audit scheduler requires its actual process entry URL');
-  await withFileLock(join(directory, 'timer.guard.sqlite'), async () => {
-    const file = join(directory, 'timer.json'), old = readMainAudit(file);
+  const { guard, timer } = timerFiles(directory);
+  await withFileLock(guard, async () => {
+    const file = timer, old = readMainAudit(file);
     if (old) {
       try {
         process.kill(old.pid, 0);
@@ -78,10 +80,11 @@ export async function waitMainAudit(directory, token, dueAt) {
     await pause(step);
     remaining -= step;
   }
-  return withFileLock(join(directory, 'timer.guard.sqlite'), () => {
-    const file = join(directory, 'timer.json'), owner = readMainAudit(file);
+  const { guard, timer } = timerFiles(directory);
+  return withFileLock(guard, () => {
+    const file = timer, owner = readMainAudit(file);
     if (owner?.token !== token || owner.pid !== process.pid || owner.dueAt !== dueAt) return false;
-    rmSync(file);
+    fs.rm(file);
     return true;
   });
 }

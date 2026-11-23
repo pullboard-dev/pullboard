@@ -13,14 +13,6 @@ import { gitBoardDataPush } from "../logic/board.js";
 import { rootTestRefusal } from './listing.js';
 import { hostname } from 'node:os';
 import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import {
   join,
   relative,
   resolve,
@@ -41,13 +33,16 @@ import {
   configFromSource,
   DOCTRINE_FILE,
   LEGACY_DOCTRINE_FILE,
+  loadConfig,
 } from "../../../config/index.js";
 import { Refused } from "../../../kernel/index.js";
 import { parseCommitMessage } from "../logic/message.js";
+import { quotedPersonProblems } from "../logic/message.js";
+import { quotedAddedLineProblems } from "../logic/message.js";
 import { outOfLane } from "../../../seats/index.js";
 import { movedImportOnlyChange } from "../logic/import-only-change.js";
 import { movedImportTargets } from "../logic/import-only-change.js";
-import { planRowChange } from "../logic/change/row/plan.js";
+import { secretsIn } from "../logic/secrets.js";
 import { baselineRowChange } from "../logic/change/row/tier.js";
 import { tierRowChange } from "../logic/change/row/tier.js";
 import {
@@ -59,6 +54,8 @@ import {
 } from "../../../spec/index.js";
 import { approvedRowProblems } from "../../../spec/index.js";
 import { specGateMoveOnly } from "../../../spec/index.js";
+import { fileSystemAdapter } from '../../../fs/index.js';
+const fs = fileSystemAdapter();
 
 export const HOOKS = ['pre-commit', 'pre-merge-commit', 'commit-msg', 'pre-push', 'post-commit'];
 export const HOOKS_DIR = '.githooks';
@@ -69,24 +66,6 @@ const EMOJI_RE = /\p{Extended_Pictographic}|\p{Regional_Indicator}|⃣|️/u;
 const EXEMPT_RE = /^(Merge |Revert "|fixup! |squash! |amend! )/;
 const ZERO_SHA = /^0+$/;
 const MAX_SECRET_DIFF_BYTES = 8 * 1024 * 1024;
-
-/**
- * Secrets by kind, most specific first, so a line is named once by what it most likely is.
- */
-const SECRETS = [
-  ['Anthropic key', /sk-ant-[A-Za-z0-9_-]{20,}/],
-  ['OpenAI key', /sk-proj-[A-Za-z0-9_-]{32,}/],
-  ['OpenAI key', /(?<![A-Za-z0-9-])sk-(?:None-|svcacct-|admin-)?[A-Za-z0-9_-]{32,}/],
-  ['AWS access key', /AKIA[0-9A-Z]{16}/],
-  ['private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
-  ['GitHub token', /gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}/],
-  ['Slack token or webhook', /xox[abprs]-[A-Za-z0-9-]{10,}|hooks\.slack\.com\/services\/[A-Za-z0-9/]+/],
-  ['Stripe live key', /(sk|rk)_live_[A-Za-z0-9]{20,}/],
-  ['Cloudflare token', /cfut_[A-Za-z0-9_-]{20,}/],
-  ['npm token', /npm_[A-Za-z0-9]{36}/],
-  ['assigned secret', /(api[_-]?key|secret|token|password)['"]?\s*[:=]\s*['"]([A-Za-z0-9/+_=-]{20,})['"]/i],
-  ['env-style secret', /^\s*(export\s+)?[A-Z][A-Z0-9_]*(SECRET|KEY|TOKEN|PASSWORD)[A-Z0-9_]*\s*=\s*[A-Za-z0-9/+_=-]{20,}\s*$/],
-];
 
 /**
  * Problems with a commit message's header: format, length, case, trailing period.
@@ -117,6 +96,18 @@ function headerProblems(header, rules) {
   }
   if (subject.endsWith('.')) problems.push('remove the period at the end of the subject');
   return { problems, type: match[1] };
+}
+
+/**
+ * Header problems alone (format, length, case, period) for one commit header; git-written merges, reverts and fixups are exempt.
+ * Why: trusted re-checks need the header rule without a spec or a claim (A8).
+ *
+ * @param {string} header
+ * @param {any} rules - The `commits` settings.
+ * @returns {string[]}
+ */
+export function commitHeaderProblems(header, rules) {
+  return EXEMPT_RE.test(header) ? [] : headerProblems(header, rules).problems;
 }
 
 /** Name usable approved citations, or the real draft-and-approval path when none are available. */
@@ -171,6 +162,7 @@ export function commitMsgProblems(raw, { rules, spec, doctrine = null, claimedIt
   }
   if (rules.noEmoji && EMOJI_RE.test(all)) problems.push('remove the emoji');
   if (rules.noCoAuthor && /^\s*co-authored-by\s*:/im.test(all)) problems.push('remove the Co-Authored-By trailer');
+  problems.push(...quotedPersonProblems(all, rules.quotedNames));
   return problems;
 }
 
@@ -232,6 +224,9 @@ export function machineNameProblems(root, range, { refuse, say, names = machineN
   }
 }
 
+// The range message scan lives in signoff.js, which the light commits door already loads, so that door can run it without this file's closure.
+export { rangeMessageProblems } from './signoff.js';
+
 /**
  * Colliding bare citations keep their SPEC.md meaning, but tell the author how to name doctrine.
  *
@@ -282,8 +277,6 @@ export function stagedPaths(root, base = null) {
 
 /** The reads one pre-commit run shares, so git is asked once per kind of fact instead of once per path (#2232). */
 let readCache = null;
-/** The cells plan folder, listed with the first read of each revision once the shim check runs. */
-const PLAN_DIRECTORY = 'packages/codemap/data/plan/';
 
 /**
  * Run a check with shared git reads: one batched tree or index listing per revision, one resolve-undo
@@ -305,12 +298,10 @@ function withSharedReads(root, paths, check) {
 const sharedReads = (root) => (readCache?.root === root ? readCache : null);
 
 /** List the records of many literal paths at one revision in a few git calls. */
-function fillRecords(root, revision, map, paths, directory = null) {
+function fillRecords(root, revision, map, paths) {
   for (const path of paths) if (!map.has(path)) map.set(path, []);
   for (let start = 0; start < paths.length || start === 0; start += 400) {
     const specs = paths.slice(start, start + 400).map((path) => `:(literal)${path}`);
-    // The cells plan and its shards are read at every revision by the shim check: list them in the same call [C7].
-    if (directory && start === 0) specs.push(directory);
     if (!specs.length) continue;
     const raw = revision === ':index'
       ? git(root, ['ls-files', '--stage', '-z', '--', ...specs])
@@ -318,8 +309,8 @@ function fillRecords(root, revision, map, paths, directory = null) {
     for (const record of raw.split('\0').filter(Boolean)) {
       const tab = record.indexOf('\t');
       const path = record.slice(tab + 1);
-      if (directory && !map.has(path)) map.set(path, []);
-      map.get(path)?.push(record);
+      const records = map.get(path);
+      if (records && !records.includes(record)) records.push(record);
     }
   }
 }
@@ -336,9 +327,8 @@ function treeRaw(root, revision, path) {
       : git(root, ['ls-tree', '-z', revision, '--', `:(literal)${path}`]);
   }
   let map = shared.maps.get(revision);
-  if (!map) { map = new Map(); map.planListed = Boolean(shared.plan); shared.maps.set(revision, map); fillRecords(root, revision, map, shared.paths, shared.plan ? PLAN_DIRECTORY : null); }
-  // A revision listed with the plan folder already knows every plan file it has; the rest are absent.
-  if (!map.has(path) && !(map.planListed && path.startsWith(PLAN_DIRECTORY))) fillRecords(root, revision, map, [path]);
+  if (!map) { map = new Map(); shared.maps.set(revision, map); fillRecords(root, revision, map, shared.paths); }
+  if (!map.has(path)) fillRecords(root, revision, map, [path]);
   const records = map.get(path) ?? [];
   return records.length ? `${records.join('\0')}\0` : '';
 }
@@ -355,6 +345,14 @@ function resolveUndoRaw(root, path) {
     }
   }
   return (shared.undo.get(path) ?? []).join('\0');
+}
+
+/** Every path Git's resolve-undo index records, from the one listing conflictedInMerge reads; none outside a pre-commit run. */
+function resolveUndoPaths(root) {
+  const shared = sharedReads(root);
+  if (!shared) return [];
+  resolveUndoRaw(root, '');
+  return [...shared.undo].filter(([, records]) => records.some(record => /^\d{6} [0-9a-f]{40,64} [123]\t/iu.test(record))).map(([path]) => path);
 }
 
 /** Merge bases of HEAD and one merge head, asked once per head. */
@@ -466,29 +464,28 @@ export function addedLines(diff) {
   return added;
 }
 
-/** Recognize only the complete public negative-auth object property, never a literal prefix or continuation. */
-function publicFixtureAssignment(match, text) {
-  return /^secret[ \t]*:[ \t]*(['"])not-the-listener-secret\1$/u.test(match[0])
-    && /[{,][ \t]*$/u.test(text.slice(0, match.index))
-    && /^[ \t]*\}/u.test(text.slice(match.index + match[0].length));
-}
-
 /**
- * Added lines that look like secrets, named by kind and place. Values are never echoed back.
+ * Re-check every commit in base..head for committed secrets and header-rule breaks, reading git directly so a
+ * skipped hook (`--no-verify`) hides nothing. Reuses the SECRETS table and the header rule above (A8).
  *
- * @param {{ path: string, line: number, text: string }[]} added
- * @returns {string[]}
+ * @param {string} repo - A checkout root the trusted caller owns.
+ * @param {string} base - Exclusive start of the range.
+ * @param {string} head - Inclusive end of the range.
+ * @param {{ rules?: any }} [options] - `rules` defaults to the repo's `commits` settings, or the built-in ones when it has none.
+ * @returns {{ commit: string, kind: 'secret' | 'header', problem: string }[]} Findings, empty when the range is clean.
  */
-export function secretsIn(added) {
-  return added.flatMap((entry) => {
-    const found = SECRETS.find(([kind, pattern]) => kind === 'assigned secret'
-      // This public negative-auth fixture predates history transfer; it is never a credential.
-      // Inspect every assignment so the sentinel cannot conceal a second value on the same line.
-      ? [...entry.text.matchAll(new RegExp(pattern.source, 'gi'))]
-        .some(match => !publicFixtureAssignment(match, entry.text))
-      : pattern.test(entry.text));
-    return found ? [`${found[0]} at ${entry.path}:${entry.line}`] : [];
-  });
+export function recheckRange(repo, base, head, { rules } = {}) {
+  const commitRules = rules ?? (fs.exists(join(repo, CONFIG_FILE)) ? loadConfig(repo) : configFromSource('{}')).commits;
+  const listed = tryGit(repo, ['rev-list', '--reverse', `${base}..${head}`]);
+  if (listed.status !== 0) throw new Refused('RANGE_UNREADABLE', `cannot list ${base}..${head}: ${listed.stderr}; pass commits this checkout holds`);
+  const findings = [];
+  for (const commit of listed.stdout.split('\n').filter(Boolean)) {
+    const header = git(repo, ['log', '-1', '--format=%s', commit]);
+    for (const problem of commitHeaderProblems(header, commitRules)) findings.push({ commit, kind: 'header', problem });
+    const diff = git(repo, ['diff-tree', '--root', '-p', '-m', '--first-parent', '-U0', '--no-commit-id', '--no-ext-diff', '--no-textconv', '--no-color', commit], { maxBuffer: MAX_SECRET_DIFF_BYTES });
+    for (const problem of secretsIn(addedLines(diff))) findings.push({ commit, kind: 'secret', problem });
+  }
+  return findings;
 }
 
 /**
@@ -529,14 +526,49 @@ export function blockedPaths(paths, protect) {
  * @returns {string[]}
  */
 export function preCommitProblems(context) {
-  return withSharedReads(context.root, stagedPaths(context.root).touched, () => checkStagedChange(context));
+  const checked = checkedStagedPaths(context.root, context.preMergeHook ?? false);
+  return withSharedReads(context.root, checked.touched, () => checkStagedChange({ ...context, checked }));
+}
+
+/**
+ * The staged paths the pre-commit judges. For a merge of accepted main, only the paths whose staged content differs
+ * from that main side (with several main heads, from every one): what the item and the merge resolution changed. A
+ * file that arrives unchanged from main was judged when it landed there. Any other commit is judged in full.
+ * Why: on 20 Nov a stale item branch merging main staged 455-2,138 files, every one went through the shim, blocked-file,
+ * quoted-line and ownership checks, and the hook hit its 120 s timeout on every try (#11358, #12032) [C7].
+ *
+ * @param {string} root
+ * @param {boolean} preMergeHook Whether the CLI was invoked for pre-merge-commit.
+ * @returns {{ touched: string[], written: string[] }}
+ */
+function checkedStagedPaths(root, preMergeHook) {
+  const heads = mainMergeHeads(root, preMergeHook);
+  if (!heads) return stagedPaths(root);
+  const [first, ...others] = heads.map((head) => stagedPaths(root, head));
+  /** Keep the paths of one kind that differ from every main head. */
+  const fromEveryHead = (kind) => others.reduce((paths, other) => {
+    const differs = new Set(other[kind]);
+    return paths.filter((path) => differs.has(path));
+  }, first[kind]);
+  return { touched: fromEveryHead('touched'), written: fromEveryHead('written') };
+}
+
+/**
+ * The ITEM_FOLDER_OFF_BRANCH refusal when this checkout is an item folder (a path ending -item-<id>) whose HEAD is not on a `<lane>/item-<id>` branch, else null.
+ * Why: the folder's identity needs that exact branch, so a probe commit on any other branch looked like an unjoined worktree [C7,#10799].
+ */
+function itemFolderOffBranch(root) {
+  const item = /-item-([1-9]\d*)$/u.exec(root)?.[1];
+  if (!item) return null;
+  const branch = tryGit(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']).stdout.trim();
+  if (branch.endsWith(`/item-${item}`)) return null;
+  return `ITEM_FOLDER_OFF_BRANCH: this is the item folder of #${item} but HEAD is ${branch ? `on ${branch}` : 'detached'}; switch back to <lane>/item-${item}, or probe in a separate worktree (git worktree add <path> <commit> --detach)`;
 }
 
 /** The body of preCommitProblems, run with the shared git reads open (#2232). */
-function checkStagedChange({ root, isMain, config, agent, boardFile, preMergeHook = false, onNotice, approvedRowPorts, shimImports }) {
+function checkStagedChange({ root, isMain, config, agent, boardFile, preMergeHook = false, onNotice, approvedRowPorts, shimImports, ceilingTables = {}, checked }) {
   if (!isMain) refuseGrafts(root);
-  const { touched, written } = stagedPaths(root);
-  const touchedPaths = new Set(touched), writtenPaths = new Set(written);
+  const { touched, written } = checked;
   const problems = blockedPaths(written, config.protect).map(
     (path) => `${path} is a blocked file (env or secrets); keep it out of git`,
   );
@@ -556,12 +588,13 @@ function checkStagedChange({ root, isMain, config, agent, boardFile, preMergeHoo
     }
     problems.push(...secretsIn(added).map((where) => `possible secret: ${where}`));
   }
+  // Added lines only, and no git call when commits.quotedNames is empty [C7,#11301].
+  if (config.commits?.quotedNames?.length) problems.push(...quotedAddedLineProblems(addedLinesInBatches(root, written), config.commits.quotedNames));
   problems.push(...deletedRowProblems(root, [config.spec, config.practice]), ...deletedGateProblems(root, config));
   const rootTests = rootTestRefusal(written, { isTest: path => (config.claim?.barTestFiles ?? []).some(pattern => matchesPattern(pattern.split('/').at(-1), path)), known: path => ['HEAD', 'refs/heads/main'].some(revision => tryGit(root, ['cat-file', '-e', `${revision}:${path}`]).status === 0), read: path => { const shown = tryGit(root, ['show', `:${path}`]); return shown.status === 0 ? shown.stdout : null; } }); if (rootTests) throw new Refused(rootTests.code, rootTests.message, rootTests.next); // #4005
   problems.push(...approvedRowProblems(root, config, boardFile, approvedRowPorts));
   if (shimImports) {
     const revisions = new Map();
-    if (readCache) readCache.plan = true;
     problems.push(...shimImports({ paths: written,
       read: (revision, path) => {
         // An initial commit has an index but no HEAD; do not invent historical source or read the worktree.
@@ -578,25 +611,32 @@ function checkStagedChange({ root, isMain, config, agent, boardFile, preMergeHoo
   }
   if (isMain) return problems;
   if (!agent) {
-    problems.push('this worktree has not joined a lane: pullboard join <lane> --model "<model name>"');
+    const offBranch = itemFolderOffBranch(root);
+    problems.push(offBranch ?? 'this worktree has not joined a lane: pullboard join <lane> --model "<model name>"');
     return problems;
   }
   const mergeHeads = mainMergeHeads(root, preMergeHook);
   const ownershipConfig = committedLaneConfig(root);
+  // laneMode off: the lane folders are only labels, so the cells of the files the claimed item's bar names are its own [C7,#8907].
+  const ownCells = ownershipConfig.laneMode === 'off' ? claimedCells(root, boardFile, agent, approvedRowPorts) : new Set();
+  /** The lane labels of a path this seat may not change; none when its cell is one of the claimed item's. */
+  const outside = (path) => (ownCells.has(cellOfPath(path)) ? [] : outOfLane(ownershipConfig, agent.agent_lane, [path]));
   const mergeTouched = mergeHeads ? [...new Set([...touched, ...mergeHeads.flatMap((mergeHead) => stagedPaths(root, mergeHead).touched)])] : touched;
   if (readCache) readCache.paths = [...new Set([...readCache.paths, ...mergeTouched])];
   // Keeping either parent's exact content of a foreign file is accepted unchanged; when that file had a real conflict
   // in this merge, the resolution still names its owner (#860).
+  // The checked set leaves out a path resolved to main's exact content, so its conflict is found in resolve-undo instead.
   const kept = mergeHeads && !preMergeHook
-    ? mergeTouched.filter((path) => outOfLane(ownershipConfig, agent.agent_lane, [path]).length && unchangedMergePath(root, path, mergeHeads) && conflictedInMerge(root, path))
+    ? [...new Set([...mergeTouched, ...resolveUndoPaths(root).filter((path) => stagedObject(root, path) !== committedObject(root, 'HEAD', path))])]
+      .filter((path) => outside(path).length && unchangedMergePath(root, path, mergeHeads) && conflictedInMerge(root, path))
     : [];
   kept.forEach((path) => onNotice?.(`resolved accepted-main conflict in ${path}; the coordinator owns ${path}`));
   const ownershipTouched = mergeHeads
-    ? mergeTouched.filter((path) => !outOfLane(ownershipConfig, agent.agent_lane, [path]).length || !unchangedMergePath(root, path, mergeHeads))
+    ? mergeTouched.filter((path) => !outside(path).length || !unchangedMergePath(root, path, mergeHeads))
     : touched;
   const mainOnlyStaged = mergeHeads ? new Set() : stagedMainOnlyPaths(root, ownershipTouched);
   const foreignPaths = ownershipTouched.filter((path) => !mainOnlyStaged.has(path)
-    && outOfLane(ownershipConfig, agent.agent_lane, [path]).length);
+    && outside(path).length);
   const resolved = mergeHeads && !preMergeHook
     ? foreignPaths.filter((path) => resolvedMergeConflictPath(root, path, mergeHeads))
     : [];
@@ -609,19 +649,13 @@ function checkStagedChange({ root, isMain, config, agent, boardFile, preMergeHoo
     return entry && { ...entry, bytes: importFileBlob(root, entry.oid) };
   };
   prefetchBlobs(root, checkedForeign.flatMap(path => ['HEAD', ':index'].map(revision => importFileEntry(root, revision, path)?.oid).filter(Boolean)));
-  const planChanges = new Map(checkedForeign.map(path => [path, planRowChange(path, {
-    before: path => planRead('HEAD', path), after: path => planRead(':index', path),
-    ownNewFile: path => !outOfLane(ownershipConfig, agent.agent_lane, [path]).length
-      && ((writtenPaths.has(path) && Boolean(importFileEntry(root, ':index', path)))
-        || (!touchedPaths.has(path) && Boolean(treeRaw(root, 'HEAD', path)))),
-  })]));
   const tierChanges = new Map(checkedForeign.map(path => [path, tierRowChange(path, {
     before: path => planRead('HEAD', path), after: path => planRead(':index', path),
-    ownsFile: file => !outOfLane(ownershipConfig, agent.agent_lane, [file]).length,
+    ownsFile: file => !outside(file).length,
   })]));
   const baselineChanges = new Map(checkedForeign.map(path => [path, baselineRowChange(path, {
-    before: path => planRead('HEAD', path), after: path => planRead(':index', path),
-    ownsFile: file => !outOfLane(ownershipConfig, agent.agent_lane, [file]).length,
+    before: path => planRead('HEAD', path), after: path => planRead(':index', path), read: planRead,
+    ownsFile: file => !outside(file).length, tables: ceilingTables,
   })]));
   const moves = movedImportTargets(git(root, ['diff', '--cached', '--name-status', '-z', '-M']),
     path => { const entry = importFileEntry(root, 'HEAD', path); return entry && importFileBlob(root, entry.oid); },
@@ -635,13 +669,13 @@ function checkStagedChange({ root, isMain, config, agent, boardFile, preMergeHoo
   ) }));
   const mechanical = checkedForeign.filter(path => stagedImportOnlyChange(root, path, moves)
     || mergeMoves.some(({ parent, moves: parentMoves }) => stagedImportOnlyChange(root, path, parentMoves, parent))
-    || planChanges.get(path).allowed || tierChanges.get(path).allowed || baselineChanges.get(path).allowed);
-  for (const path of mechanical) onNotice?.(`cross-lane mechanical ${planChanges.get(path).allowed ? 'new-file placement' : tierChanges.get(path).allowed ? 'own-lane tier row' : baselineChanges.get(path).allowed ? 'own-lane baseline row' : 'import edit'}: ${JSON.stringify(path)}; this path will be flagged for the reviewer on submit`);
+    || tierChanges.get(path).allowed || baselineChanges.get(path).allowed);
+  for (const path of mechanical) onNotice?.(`cross-lane mechanical ${tierChanges.get(path).allowed ? 'own-lane tier row' : baselineChanges.get(path).allowed ? 'own-lane baseline row' : 'import edit'}: ${JSON.stringify(path)}; this path will be flagged for the reviewer on submit`);
   problems.push(...checkedForeign.filter(path => !mechanical.includes(path))
-    .flatMap((path) => outOfLane(ownershipConfig, agent.agent_lane, [path]).map(label => ({ path, label })))
+    .flatMap((path) => outside(path).map(label => ({ path, label })))
     .map(({ path, label }) => {
       const lines = stagedChangedLines(root, path);
-      return `outside the ${agent.agent_lane} lane: ${label}; shout its owner instead${lines.length ? `; changed at ${lines.join(', ')}` : ''}${planChanges.get(path).problem || tierChanges.get(path).problem || baselineChanges.get(path).problem ? ` (${planChanges.get(path).problem ?? tierChanges.get(path).problem ?? baselineChanges.get(path).problem})` : ''}; only exact moved-file or deleted-shim path updates, or canonical rows for owned new files, are permitted mechanically`;
+      return `outside the ${agent.agent_lane} lane: ${label}; shout its owner instead${lines.length ? `; changed at ${lines.join(', ')}` : ''}${tierChanges.get(path).problem || baselineChanges.get(path).problem ? ` (${tierChanges.get(path).problem ?? baselineChanges.get(path).problem})` : ''}; only exact moved-file or deleted-shim path updates, or canonical rows for owned new files, are permitted mechanically`;
     }));
   return problems;
 }
@@ -689,6 +723,32 @@ export function deletedGateProblems(root, config) {
   return problems;
 }
 
+/** A path's cell, the codemap cell rule kept here so the hook loads no further module [C7,#8907]. */
+function cellOfPath(path) {
+  return /^(?:apps|packages)\/[^/]+(?=\/)/u.exec(path)?.[0] ?? null;
+}
+
+/** The cells of the files a claimed item's bar names: its `Files:` brief list and its recorded file inventory [C7,#8907]. */
+function namedCells(item) {
+  const listed = /^[ \t]*Files:[ \t]*\n((?:[ \t]*-[ \t]+[^\n]*(?:\n|$))+)/mu.exec(item.item_brief ?? '')?.[1] ?? '';
+  const lines = [...listed.split('\n').map(line => line.replace(/^[ \t]*-[ \t]+/u, '').trim().split(/\s+/u)[0]), ...(item.item_files ?? '').split('\n').map(line => line.trim())];
+  return new Set(lines.map(line => cellOfPath(line.replaceAll('`', ''))).filter(Boolean));
+}
+
+/** The cells the seat's claimed item owns, read from the board without changing it; none when the board cannot say [C7,#8907]. */
+function claimedCells(root, boardFile, agent, { openBoardReadOnly } = {}) {
+  if (!boardFile || !openBoardReadOnly) return new Set();
+  const folder = /-item-([1-9]\d*)$/u.exec(root)?.[1];
+  let db;
+  try {
+    db = openBoardReadOnly(boardFile);
+    const claimed = db.prepare("SELECT item_brief, item_files FROM item WHERE item_status='claimed' AND item_owner=?" + (folder ? ' AND item_id=?' : ''))
+      .all(...(folder ? [agent.agent_id, Number(folder)] : [agent.agent_id]));
+    return new Set(claimed.flatMap(item => [...namedCells(item)]));
+  } catch { return new Set(); }
+  finally { db?.close(); }
+}
+
 /** Read lane ownership from the committed checkout, so unstaged settings cannot grant new folders [L1,L3]. */
 function committedLaneConfig(root) {
   const source = tryGit(root, ['show', 'HEAD:' + CONFIG_FILE]);
@@ -699,7 +759,7 @@ function committedLaneConfig(root) {
 /** Report a missing merge check at Git's effective hook path without changing files [L3,A6]. */
 export function preMergeHookProblems(root) {
   const file = gitPath(root, 'hooks/pre-merge-commit');
-  return existsSync(file) ? [] : [{ code: 'HOOK_MISSING', message: `merge hook ${file} is missing`, next: 'run pullboard hooks to install pre-merge-commit, then commit the hook files' }];
+  return fs.exists(file) ? [] : [{ code: 'HOOK_MISSING', message: `merge hook ${file} is missing`, next: 'run pullboard hooks to install pre-merge-commit, then commit the hook files' }];
 }
 
 /** Resolve Git's effective hook directory, letting Git apply core.hooksPath itself.
@@ -815,8 +875,8 @@ export function unwiredHookProblems(root) {
     const file = join(dir, hook);
     let source;
     try {
-      if ((statSync(file).mode & 0o111) === 0) return [];
-      source = readFileSync(file, 'utf8');
+      if ((fs.stat(file).mode & 0o111) === 0) return [];
+      source = fs.readFile(file, 'utf8');
     } catch { return []; }
     if (delegatesHook(source, hook)) return [];
     const path = relative(root, file);
@@ -841,7 +901,7 @@ function mainMergeHeads(root, preMergeHook) {
   try { mergeFile = gitPath(root, 'MERGE_HEAD'); } catch { return null; }
   let merges;
   try {
-    if (existsSync(mergeFile)) merges = readFileSync(mergeFile, 'utf8').split(/\r?\n/u).filter(Boolean);
+    if (fs.exists(mergeFile)) merges = fs.readFile(mergeFile, 'utf8').split(/\r?\n/u).filter(Boolean);
     else if (preMergeHook) {
       const names = Object.keys(process.env).filter((name) => name.startsWith('GITHEAD_'));
       if (names.some((name) => !/^GITHEAD_(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(name))) return null;
@@ -1014,7 +1074,7 @@ export function applyFixers(root, fixers) {
   const covers = (fixer, path) => (fixer.files ?? ['*']).some((pattern) => matchesPattern(pattern, path));
   const notes = [];
   for (const fixer of fixers) {
-    const files = written.filter((path) => covers(fixer, path) && !unstaged.has(path) && existsSync(join(root, path)));
+    const files = written.filter((path) => covers(fixer, path) && !unstaged.has(path) && fs.exists(join(root, path)));
     if (!files.length) continue;
     const result = spawnSync(`${fixer.run} ${files.map(shellQuote).join(' ')}`, {
       cwd: root,
@@ -1094,7 +1154,7 @@ let cachedInstallerVersion;
 
 /** Read installer metadata only when generating a hook, so importing board helpers needs no package. */
 function installerVersion() {
-  return cachedInstallerVersion ??= JSON.parse(readFileSync(new URL("../../../../package.json", import.meta.url), 'utf8')).version;
+  return cachedInstallerVersion ??= JSON.parse(fs.readFile(new URL("../../../../package.json", import.meta.url), 'utf8')).version;
 }
 
 /**
@@ -1160,11 +1220,11 @@ export function hookScript(hook, version = installerVersion()) {
  */
 export function installHooks(root, onWrite = () => {}) {
   const dir = join(root, HOOKS_DIR);
-  mkdirSync(dir, { recursive: true });
+  fs.mkdir(dir, { recursive: true });
   const notes = [];
   for (const hook of HOOKS) {
     const file = join(dir, hook);
-    const existing = existsSync(file) ? readFileSync(file, 'utf8') : null;
+    const existing = fs.exists(file) ? fs.readFile(file, 'utf8') : null;
     if (existing !== null && !existing.includes(HOOK_MARK)) {
       const isWired = existing.includes(`hook ${hook}`) && existing.includes('pullboard');
       notes.push(
@@ -1176,15 +1236,15 @@ export function installHooks(root, onWrite = () => {}) {
     }
     const script = hookScript(hook);
     if (existing === script) {
-      if ((statSync(file).mode & 0o777) !== 0o755) {
-        chmodSync(file, 0o755);
+      if ((fs.stat(file).mode & 0o777) !== 0o755) {
+        fs.chmod(file, 0o755);
         onWrite(`${HOOKS_DIR}/${hook}`);
         notes.push(`restored executable mode for ${HOOKS_DIR}/${hook}`);
       } else notes.push(`kept ${HOOKS_DIR}/${hook}`);
       continue;
     }
-    writeFileSync(file, script);
-    chmodSync(file, 0o755);
+    fs.writeFile(file, script);
+    fs.chmod(file, 0o755);
     onWrite(`${HOOKS_DIR}/${hook}`);
     notes.push(`wrote ${HOOKS_DIR}/${hook}`);
   }

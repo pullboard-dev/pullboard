@@ -6,22 +6,22 @@ import { rmSync } from 'node:fs';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { privateFixtureFiles } from '../../../apps/cli/tests/fixtures/child.js';
-import { runFixtureGit } from '../../../apps/cli/tests/fixtures/child.js';
+import { privateFixtureFiles } from './fixtures/child.js';
+import { runFixtureGit } from './fixtures/child.js';
 import { policyRepository } from '../../store/tests/fixtures/submit.js';
-import { fixtureMachineSettings } from '../../../apps/cli/tests/fixtures/testkit.js';
-import { fixtureProjectPolicy } from '../../../apps/cli/tests/fixtures/testkit.js';
-import { executionServices } from '../../../apps/cli/tests/fixtures/gate/execution.js';
-import { HOST } from '../../../apps/cli/tests/fixtures/runner/ssh.js';
-import { installSshStandIn } from '../../../apps/cli/tests/fixtures/runner/ssh.js';
+import { fixtureMachineSettings } from './fixtures/testkit.js';
+import { fixtureProjectPolicy } from './fixtures/testkit.js';
+import { executionServices } from './fixtures/execution.js';
+import { HOST } from './fixtures/runner/ssh.js';
+import { installSshStandIn } from './fixtures/runner/ssh.js';
 import { measureBaseline } from '../src/io/check/baseline/worker.js';
 import { CHECK_BASELINE_KIND } from '../../api/index.js';
 import { offerCheckBaseline } from '../../api/index.js';
-import { openKitBoard } from '../../../apps/cli/tests/fixtures/testkit.js';
+import { openKitBoard } from '../../board/tests/fixtures/board.js';
 
 const EXPECTED = { command: 'node apps/cli/src/io/run/tests.js test/a.test.js', main: 'a'.repeat(40) };
 
-test('clause 2: the in-process measurement runs nothing with no registered runner; the check is a pulled job, never inline on the host [C7,V2,#6560]', async () => {
+test('gate.add-check-baseline-runner.process-measurement-runs-nothing-registered: clause 2: the in-process measurement runs nothing with no registered runner; the check is a pulled job, never inline on the host [C7,V2,#6560]', async () => {
   // No execution services at all: nothing may run locally.
   assert.equal(await measureBaseline('/nonexistent-root', 1, EXPECTED, {}), null);
   // Services whose runner list is empty: still nothing runs locally.
@@ -31,7 +31,7 @@ test('clause 2: the in-process measurement runs nothing with no registered runne
   assert.equal(touched, 1, 'the registered-runner list was consulted');
 });
 
-test('clause 1: the in-process measurement never starts a local test process; a result comes from a runner [C7,V2,#6560]', async () => {
+test('gate.add-check-baseline-runner.process-measurement-never-starts-local: clause 1: the in-process measurement never starts a local test process; a result comes from a runner [C7,V2,#6560]', async () => {
   const services = { gateExecutionServices: async () => ({ runners: { effectiveRunners: () => [], runOnRunnerAsync: () => { throw new Error('no run without a runner'); } }, landing: {} }) };
   assert.equal(await measureBaseline('/nonexistent-root', 2, EXPECTED, services), null);
 });
@@ -73,7 +73,7 @@ function runnerFixture(t) {
   return { ...paths, env, requests, main: runFixtureGit(['rev-parse', 'HEAD'], { cwd: paths.repo, env }).trim() };
 }
 
-test('clause 1: with a registered runner the baseline runs there and returns its measured result [C7,V2]', { timeout: 90000 }, async t => {
+test('gate.add-check-baseline-runner.registered-runner-baseline-runs-there: clause 1: with a registered runner the baseline runs there and returns its measured result [C7,V2]', { timeout: 90000 }, async t => {
   const box = runnerFixture(t);
   const prior = { home: process.env.PULLBOARD_HOME, machine: process.env.PULLBOARD_MACHINE_HOME, agent: process.env.PULLBOARD_AGENT,
     path: process.env.PATH, accountHome: process.env.HOME };
@@ -93,7 +93,32 @@ test('clause 1: with a registered runner the baseline runs there and returns its
   assert.ok(readFileSync(box.requests, 'utf8').trim().length > 0, 'the run went through the runner transport, not a local process');
 });
 
-test('clause 3: with no registered runner the baseline is offered as a check-baseline pull job that carries the check and main, never run here [C7,V2,#6560]', t => {
+test('gate.add-check-baseline-runner.hung-runner-ends-at-cap: clause 1: a runner call that never settles until aborted ends as unavailable at a 50 ms cap, and the call saw its signal abort [C7,V2]', { timeout: 10000 }, async t => {
+  const box = runnerFixture(t);
+  const prior = { home: process.env.PULLBOARD_HOME, machine: process.env.PULLBOARD_MACHINE_HOME, agent: process.env.PULLBOARD_AGENT,
+    path: process.env.PATH, accountHome: process.env.HOME };
+  Object.assign(process.env, { PULLBOARD_HOME: box.home, PULLBOARD_MACHINE_HOME: box.machine, PULLBOARD_AGENT: 'baseline-runner-fixture',
+    PATH: box.env.PATH, HOME: box.home });
+  t.after(() => {
+    for (const [name, value] of [['PULLBOARD_HOME', prior.home], ['PULLBOARD_MACHINE_HOME', prior.machine], ['PULLBOARD_AGENT', prior.agent], ['PATH', prior.path], ['HOME', prior.accountHome]]) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  });
+  let sawAbort = false;
+  const hung = { ...executionServices, runners: { ...executionServices.runners,
+    /** A runner that never reports READY: it settles only when the caller aborts it. */
+    runOnRunnerAsync: (_root, _command, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => { sawAbort = true; reject(new Error('aborted by the cap')); }, { once: true });
+    }) } };
+  const expected = { command: 'node test/runner.js ./test/failing.test.js', main: box.main };
+  const baseline = await measureBaseline(box.repo, 8, expected, { gateExecutionServices: async () => hung }, { capMs: 50 });
+  assert.equal(baseline.result, 'unavailable', 'a capped baseline is unavailable, neither red nor green');
+  assert.match(baseline.reason, /exceeded/u);
+  assert.equal(baseline.main, box.main);
+  assert.equal(sawAbort, true, 'the runner call saw its signal abort');
+});
+
+test('gate.add-check-baseline-runner.registered-runner-baseline-offered-check: clause 3: with no registered runner the baseline is offered as a check-baseline pull job that carries the check and main, never run here [C7,V2,#6560]', t => {
   const directory = privateFixtureFiles('pullboard-baseline-offer-').root;
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const board = openKitBoard(join(directory, 'board.sqlite'));

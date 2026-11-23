@@ -1,7 +1,7 @@
 import { receiptRecorder } from "./receipts.js";
-import { recordRun } from "../../../../gate/index.js";
+import { recordRun } from "../../../../gate/heavy.js";
 /** CLI diagnostic adapters keep policy capture, execution and evidence inside the existing gate admission. */
-import { readFileSync } from 'node:fs';
+import { fileSystemAdapter } from "../../../../fs/index.js";
 import { COORDINATOR } from "../../../../config/index.js";
 import { mappedCheck } from "../../../../codemap/index.js";
 import { laneOf } from "../../../../seats/index.js";
@@ -9,13 +9,13 @@ import {
   mainPolicy,
   policyAt,
 } from "../../../../sandbox/index.js";
-import { pinRunMain } from "../../../../gate/index.js";
+import { pinRunMain } from "../../../../gate/heavy.js";
 import {
   readGateReceipt,
   receiptStore,
-} from "../../../../gate/index.js";
-import { runProfiledShell } from "../../../../gate/index.js";
-import { runFrozenProof } from "../../../../gate/index.js";
+} from "../../../../gate/heavy.js";
+import { runProfiledShellAsync } from "../../../../gate/heavy.js";
+import { runFrozenProof } from "../../../../gate/heavy.js";
 import { recordNativeProof } from "../../../../verify/index.js";
 import { proofRunReceipt } from "../../../../store/index.js";
 import { quarantineVerdictSnapshot } from "../quarantine.js";
@@ -24,6 +24,8 @@ import {
   flakeSource,
   observeNativeFailure,
 } from "../native.js";
+
+const fs = fileSystemAdapter();
 export { flakesCommand as command } from "../command.js";
 
 /** Record the canonical direct-suite receipt through the existing authenticated board move. */
@@ -89,7 +91,7 @@ export function check(ctx, item, command, services) {
     pinRunMain(lease, observe);
     lease.quarantines = await services.withBoard(ctx, quarantineVerdictSnapshot);
     lease.proof = { item: item.item_id, frozenDigest: item.item_frozen_digest ?? null, seat: services.resourceAgent(ctx), kind: 'check' };
-    const run = runProfiledShell(ctx.info.root, command, { waitMs: lease.waitMs, artifactPrefix: `pullboard-check-${item.item_id}`, persistLog: true, gateLease: lease, stages: lease.quarantines.length > 0 });
+    const run = await runProfiledShellAsync(ctx.info.root, command, { waitMs: lease.waitMs, artifactPrefix: `pullboard-check-${item.item_id}`, persistLog: true, gateLease: lease, stages: lease.quarantines.length > 0 });
     await recordNativeProof(ctx, item, run, { ...services, proofRunReceipt });
     await recordRun(observe, run);
     if (!run.isGreen) await observe(run, { command, lease });
@@ -104,10 +106,14 @@ export function verify(ctx, item, command, options, services) {
     pinRunMain(lease, observe);
     lease.quarantines = options.board ? quarantineVerdictSnapshot(options.board) : await services.withBoard(ctx, quarantineVerdictSnapshot);
     lease.proof = { seat: services.resourceAgent(ctx) };
-    const result = runFrozenProof(ctx.info.root, item, { waitMs: lease.waitMs, gateLease: lease }, services);
+    const appendFact = (id, fact) => {
+      const write = board => services.ordered(ctx, board, 'appendFact', [id, { agentId: services.resourceAgent(ctx), ...fact }]);
+      return options.board ? write(options.board) : services.withBoard(ctx, write);
+    };
+    const result = await runFrozenProof(ctx.info.root, item, { waitMs: lease.waitMs, gateLease: lease }, { ...services, appendFact });
     await recordNativeProof(ctx, item, result, { ...services, proofRunReceipt }, options.board);
     await recordRun(observe, result);
-    if (result.state === 'red') await observe({ isGreen: false, output: result.outputPath ? readFileSync(result.outputPath, 'utf8') : result.output,
+    if (result.state === 'red') await observe({ isGreen: false, output: result.outputPath ? fs.readFile(result.outputPath, 'utf8') : result.output,
       log: result.outputPath, profilePath: result.profilePath, executionRoot: result.executionRoot, executionSourceUnchanged: result.executionSourceUnchanged, executionRunner: result.executionRunner,
       executionLoad: result.executionLoad, executionMain: result.executionMain, executionSource: result.executionSource,
       environment: result.environment, profile: result.profile, rawOutputPath: result.rawOutputPath, rawOutputSha256: result.rawOutputSha256 }, { root: ctx.info.root, command, lease });

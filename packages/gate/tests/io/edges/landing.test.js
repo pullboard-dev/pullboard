@@ -6,13 +6,13 @@ import { fileURLToPath } from 'node:url';
 import { cellInventory } from '../../../../codemap/index.js';
 import { mappedPath } from '../../../../codemap/index.js';
 import { readPathMap } from '../../../../codemap/index.js';
-import { commonJsIn } from '../../../index.js';
-import { importsIn } from '../../../index.js';
+import { commonJsIn } from '../../../heavy.js';
+import { importsIn } from '../../../heavy.js';
 import { readPlan } from '../../../../codemap/index.js';
 
 const ROOT = fileURLToPath(new URL('../../../../../', import.meta.url));
 
-test('the actual landing import graph has no edge into native quarantine [C7,CD64]', () => {
+test('gate.io-edges-landing.the-actual-landing-import-graph-has: the actual landing import graph has no edge into native quarantine [C7,CD64]', () => {
   const plan = readPlan(ROOT), map = readPathMap(ROOT);
   const landing = plan.cells.find(cell => cell.name === 'landing');
   assert.ok(landing, 'the real committed plan identifies landing');

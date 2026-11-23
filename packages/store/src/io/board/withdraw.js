@@ -3,58 +3,41 @@ import { logEvent } from "./event/log.js";
 import { IN_STATE } from "../../../../state/index.js";
 import { Refused } from "../../../../kernel/index.js";
 import { moveItem } from "../board.js";
-import { onlyCoordinator } from "../board.js";
 import { endWithdrawnHandoff } from "../submit/handoff/retry.js";
 import { endReviewLease } from "./review/lease.js";
 import { closeItemAsks } from "./decision/answer.js";
-import { createHash } from 'node:crypto';
-
-/** Bind an audit-triggered withdrawal to the exact open frozen Main red observed by its writer. */
-function expectedMainRedProblem(found, id, expected) {
-  if (expected === null || expected === undefined) return null;
-  let frozen;
-  try { frozen = JSON.parse(found.item_frozen ?? 'null'); } catch { frozen = null; }
-  const matches = expected.status === 'open' && typeof expected.title === 'string' && expected.title.startsWith('Main red:')
-    && typeof expected.check === 'string' && /^[a-f0-9]{64}$/u.test(expected.frozenDigest ?? '')
-    && typeof expected.head === 'string' && /^[a-f0-9]{40,64}$/u.test(expected.head)
-    && found.item_status === expected.status && found.item_title === expected.title
-    && found.item_check === expected.check && found.item_frozen_digest === expected.frozenDigest
-    && createHash('sha256').update(found.item_frozen ?? '').digest('hex') === expected.frozenDigest
-    && frozen?.title === expected.title && frozen?.check === expected.check;
-  return matches ? null : new Refused('STALE_MAIN_RED', `item #${id} changed after its Main red audit`);
-}
-
-/** Keep the required cause fact in the withdrawal transaction, with one replay-stable identity. */
-function recordMainRedFix(board, id, agentId, expected) {
-  const hash = createHash('sha256').update(JSON.stringify(['main-red-fixed', id, expected.frozenDigest, expected.head])).digest('hex');
-  const factId = [hash.slice(0, 8), hash.slice(8, 12), '5' + hash.slice(13, 16), '8' + hash.slice(17, 20), hash.slice(20, 32)].join('-');
-  logEvent(board, agentId, 'fact', id, { id: factId, kind: 'measurement', ref: null, supersedes: null,
-    text: `Fixed on main by ${expected.head}; every file named in the frozen check passed in the current-tip audit.` });
-}
+import { MOVES } from "../../../../state/index.js";
+import { itemById } from "./query.js";
+import { withdrawDecision } from "./withdraw-table.js";
+import { COORDINATOR } from "../../../../config/index.js";
+import { endItemGateJobs } from "../../../../jobs/index.js";
 
 /**
  * Withdraw an item nobody should build: a duplicate, or no longer wanted.
  *
  * @param {any} board
  * @param {number} id
- * @param {{ agentId: string, reason: string }} why
+ * @param {{ agentId: string, reason: string, expected?: any, endGateJobs?: boolean, cause?: string, metCommit?: string, commitCarriesWork?: (commit: string) => boolean }} why - cause, metCommit and commitCarriesWork: the system actor's withdraw as met [#12552]. The command passes commitCarriesWork (the commit is on main and is a Merge #N onto main commit for the item, or the item check passes there) because the store reads no repository; without it, or when it is not true, the cited commit is dropped and the table refuses the system actor as it refuses any non-coordinator. endGateJobs: gate.withdrawCancelsJob, passed in by the command because a move never reads a machine setting; the item's open gate and gate-shard jobs end with it [#11819].
  */
-export function withdraw(board, id, { agentId, reason, expected = null }) {
+export function withdraw(board, id, { agentId, reason, expected = null, endGateJobs = false, cause, metCommit, commitCarriesWork }) {
   atomic(board, () => {
+    // The withdraw table decides every refusal, in the order the move declares its guards, and the events the withdrawal writes.
+    const met = typeof commitCarriesWork === 'function' && typeof metCommit === 'string' && commitCarriesWork(metCommit) === true;
+    const decided = withdrawDecision(board, id, { agentId, reason, expected, cause: met ? cause : undefined, metCommit: met ? metCommit : undefined }, MOVES.find(move => move.verb === 'withdraw').from);
+    if (decided.refused?.code === 'NO_ITEM') itemById(board, id);
+    if (decided.refused) throw new Refused(decided.refused.code, decided.refused.message);
     moveItem(board, id, 'withdraw', {
-      checks: {
-        joined: null,
-        coordinatorOnly: () => onlyCoordinator(agentId, 'withdraws items'),
-        noteGiven: () => (reason.trim() ? null : new Refused('NOTE_REQUIRED', 'say why it is withdrawn')),
-        mainRedUnchanged: found => expectedMainRedProblem(found, id, expected),
-        [IN_STATE]: (found) => new Refused('CLOSED', `item #${id} is ${found.item_status}`),
-      },
+      checks: { joined: null, coordinatorOnly: null, noteGiven: null, mainRedUnchanged: null, [IN_STATE]: null },
       set: () => ({ item_withdrawn_reason: reason.trim(), item_owner: null, item_lease_until: null }),
     });
     endWithdrawnHandoff(board, id);
     endReviewLease(board, id);
-    logEvent(board, agentId, 'withdraw', id, { reason: reason.trim() });
+    if (endGateJobs === true) endItemGateJobs(board.db, { item: id, reason: 'the item was withdrawn' });
+    const [withdrawn, ...after] = decided.events;
+    // A withdraw the system actor made as met names the cited main commit, so a reader sees what met it [#12552].
+    const asMet = met && agentId !== COORDINATOR;
+    logEvent(board, withdrawn.by, withdrawn.kind, id, asMet ? { ...withdrawn.detail, commit: metCommit } : withdrawn.detail);
     closeItemAsks(board, id, { agentId, reason: `withdrawn: ${reason.trim()}` });
-    if (expected) recordMainRedFix(board, id, agentId, expected);
+    for (const event of after) logEvent(board, event.by, event.kind, id, event.detail);
   });
 }

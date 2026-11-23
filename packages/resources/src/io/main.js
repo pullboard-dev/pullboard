@@ -1,4 +1,5 @@
 import { recordGateSpan } from './spans/gate.js';
+import { withEnvironment } from './environment.js';
 import { repoRoot } from './admission/testseats.js';
 import { holdingTestSeats } from './admission/testseats.js';
 import { isSeatTest } from './admission/testseats.js';
@@ -19,13 +20,6 @@ import { controllerRegistrationPorts } from './controller/custody.js';
 import { consumeControllerDisposition } from './controller/disposition.js';
 import { settleControllerCancellation } from './controller/disposition.js';
 /** Machine and repository queues persist leases; landings first, then arrival order, or by class (landing, review, submit, other) aging up over time where the machine opts in [Q1,Q2,Q3]. */
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from 'node:fs';
 import { execFile } from 'node:child_process';
 import { execFileSync } from 'node:child_process';
 import {
@@ -44,6 +38,7 @@ import {
   withMachineHomeWrite,
 } from './home.js';
 import { Refused } from '../../../kernel/light.js';
+import { environmentAdapter } from '../../../env/index.js';
 import { capturedRequestOf } from './liveness.js';
 import { dispatchRelaunch } from './liveness.js';
 import { LIVENESS_RELAUNCH_ENV } from './liveness.js';
@@ -60,8 +55,10 @@ import {
 import { writeWhileLocked } from './lock.js';
 import { gateQueueSettings } from '../../../queue/light.js';
 import { parseMachineSettings } from '../../../queue/light.js';
+import { hasRequiredToolchains } from './runner/pick.js';
 import { pickTieredRunner } from './runner/pick.js';
 import { troubledRunners } from './runner/pick.js';
+import { unsuppliedToolchainsMessage } from './runner/pick.js';
 import { reservedTimingRunner } from './runner/reserve.js';
 import { timingReserveAllows } from './runner/reserve.js';
 import { duringWriteTurn } from './identities.js';
@@ -90,13 +87,15 @@ import {
   queueClass,
   releaseOrderInEffect,
 } from '../../../queue/light.js';
+import { fileSystemAdapter } from '../../../fs/index.js';
+
+const fs = fileSystemAdapter();
 export { QUEUE_CLASSES, QUEUE_AGE_MS, queueClass } from '../../../queue/light.js';
 
 const LEASE_MS = 20_000;
 /**
- * The startup budget of a lease admitted after its queue deadline, in ms. Why a fixed budget: the queue wait setting
- * (30 min for a submit, 30 s for a proof batch lane) says how long to wait for a slot, not how long a loaded
- * coordinator needs to reach a runner; reusing it gave 34 admission deadline misses and 95 dropped batches in 3 h (#3832, 8 Nov).
+ * The startup budget of a lease admitted after its queue deadline, in ms. Fixed because the queue wait setting says how
+ * long to wait for a slot, not how long a loaded coordinator needs to reach a runner: 34 deadline misses, 95 dropped batches (#3832).
  */
 export const LATE_STARTUP_MS = 90_000;
 const GATE_WAITER_HEARTBEAT_MS = 120_000;
@@ -107,9 +106,9 @@ const queueFiles = new WeakMap(); // Each open queue database's file: every writ
 const SLOT_DB_BUSY_MS = 2_000; // the longest one SQLite lock wait; a turn itself takes milliseconds [C7]
 /** How long a queued run keeps retrying a locked slot database before it stops, never having run. */
 export const SLOT_DB_LOCK_DEADLINE_MS = 5_000; // was 300 s: a runner controller sat 5 min on one write (9 Nov) [C7]
-/** The longest one attempt waits for its queue turn; a step retries with backoff until the deadline. */
+/** The longest one attempt waits for its queue turn; a step retries until the deadline. */
 const SLOT_DB_ATTEMPT_MS = 2_000;
-/** Overrides that deadline in milliseconds; tests use it to reach the deadline quickly. */
+/** Overrides that deadline in milliseconds, for tests. */
 export const SLOT_DB_LOCK_ENV = 'PULLBOARD_SLOT_DB_LOCK_MS';
 /** The exit status of a run that never started because the slot database stayed locked (EX_TEMPFAIL). */
 export const NEVER_RAN_EXIT_CODE = 75;
@@ -118,9 +117,9 @@ export const GATE_SLOT_HELD_ENV = 'PULLBOARD_GATE_SLOT_HELD';
 export const GATE_SLOT_POOL_ENV = 'PULLBOARD_GATE_SLOT_POOL';
 export const GATE_SLOT_TOKEN_ENV = 'PULLBOARD_GATE_SLOT_TOKEN';
 export const BROWSER_SLOT_HELD_ENV = 'PULLBOARD_BROWSER_SLOT_HELD';
-/** Where a runner asks the lease guard to record its own browser-slot refusal (#1043). */
+/** Where a runner asks the lease guard to record its own browser-slot refusal (#1043), and that receipt file name, its one home [CD2]. */
 export const BROWSER_REFUSAL_FILE_ENV = 'PULLBOARD_BROWSER_REFUSAL_FILE';
-
+export const BROWSER_REFUSAL_FILE = 'browser-refusal.json';
 /** Reserve a distinct resource row for each configured remote host. */
 function runnerResourceName(host) { return `runner:${host}`; }
 
@@ -156,7 +155,7 @@ function canonicalResourceFile(file) {
   const missing = [];
   while (true) {
     try {
-      return resolve(realpathSync(candidate), ...missing);
+      return resolve(fs.realpath(candidate), ...missing);
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
       const parent = dirname(candidate);
@@ -208,12 +207,14 @@ function adoptLegacyRows(db) {
 
 /** Initialize a queue, leaving machine-storage error translation to its caller. */
 function openQueue(file) {
-  mkdirSync(dirname(file), { recursive: true });
+  fs.mkdir(dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   queueFiles.set(db, file);
   let transaction = false, leave;
   try {
-    db.exec(`PRAGMA journal_mode = WAL; PRAGMA busy_timeout = ${Math.min(SLOT_DB_BUSY_MS, slotLockDeadlineMs())}`); // WAL: readers never wait on the census writer; inside the try so a lock here closes the handle [C7,#3338].
+    db.exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = ${Math.min(SLOT_DB_BUSY_MS, slotLockDeadlineMs())}`); // WAL: readers never wait on the census writer; inside the try so a lock here closes the handle [C7,#3338].
+    // NORMAL: a commit appends to the WAL without an fsync; only a checkpoint syncs. Why: on a loaded runner one commit's
+    // fsync stalled a slot take 20-65 ms, past the 50 ms p99 (#8699). WAL stays consistent; a power cut can lose the last leases, which liveness re-takes [C7].
     if (db.prepare('PRAGMA user_version').get().user_version === resourceSchemaVersion()) return db; // current schema: an open takes no write turn
     leave = enterResourceQueue(file, { apply: queuedWrites(db), deadlineMs: slotAttemptMs() });
     beginResourceWrite(db, { file, timeoutMs: Math.min(SLOT_DB_BUSY_MS, slotLockDeadlineMs()) });
@@ -307,7 +308,7 @@ function openQueue(file) {
 
 /** The configured slot-database lock deadline, or the default when unset or invalid. */
 function slotLockDeadlineMs() {
-  const value = Number(process.env[SLOT_DB_LOCK_ENV]);
+  const value = Number(environmentAdapter().get(SLOT_DB_LOCK_ENV));
   return Number.isSafeInteger(value) && value > 0 ? value : SLOT_DB_LOCK_DEADLINE_MS;
 }
 /** How long one synchronous attempt may wait for its queue turn: a blocked thread also freezes the process's timers. */
@@ -321,7 +322,7 @@ function slotDatabaseLocked(error) {
 
 /** Name other processes with the database open; SQLite does not record which one holds its lock. lsof scans every process, slowly on a loaded machine; it gets 2 s, and names whoever it found by then. */
 async function slotDatabaseOpeners(file) {
-  const lsof = ['/usr/sbin/lsof', '/usr/bin/lsof'].find(path => existsSync(path));
+  const lsof = ['/usr/sbin/lsof', '/usr/bin/lsof'].find(path => fs.exists(path));
   if (!lsof) return [];
   // Asynchronous, so the scan never freezes this process's timers; a failed or timed-out scan still yields what it printed.
   const output = await new Promise(resolve => {
@@ -392,7 +393,7 @@ function custodyProcessMatches(pid, started) {
 
 /** Run a short database update as this file's single queued writer, so no caller contends for the SQLite lock [C7,#3084]. */
 function update(db, action, sweep = true) {
-  if (sweep && !openWrites) refreshIdentities(livenessPids(db)); // one batched ps before the turn, so the sweep inside it reads only the cache
+  if (sweep && !openWrites) refreshIdentities(livenessPids(db), db); // one batched ps before the turn, and a fresh read of each suspect holder, so the sweep inside it spawns nothing
   const started = Date.now();
   for (let backoff = 50; ; backoff = Math.min(backoff * 2, 400)) {
     // Each attempt waits at most about 2 s; a busy machine gets retries with backoff until the deadline, never minutes.
@@ -476,7 +477,7 @@ function removeEmptyViewPortResources(db) {
 function queueOrder(scope) {
   if (scope !== 'machine') return ARRIVAL_ORDER;
   const file = machineSettingsFile();
-  const { reviewsFirst, currentReleaseFirst, agingMinutes } = gateQueueSettings(parseMachineSettings(existsSync(file) ? readFileSync(file, 'utf8') : null, file), file);
+  const { reviewsFirst, currentReleaseFirst, agingMinutes } = gateQueueSettings(parseMachineSettings(fs.exists(file) ? fs.readFile(file, 'utf8') : null, file), file);
   return { reviewsFirst, currentReleaseFirst, ageMs: agingMinutes * 60_000 };
 }
 
@@ -576,7 +577,7 @@ function validatedRunners(value) {
       throw new Refused('BAD_RUNNER_POOL', 'runners require unique nonempty hosts, positive slots, and browser capacity from zero through slots');
     }
     seen.add(runner.host);
-    return { host: runner.host, slots: runner.slots, browser: runner.browser, ...(runner.cpuLoad ? { cpuLoad: runner.cpuLoad } : {}), ...(Number.isSafeInteger(runner.cores) ? { cores: runner.cores } : {}), ...(runner.gui !== undefined ? { gui: runner.gui } : {}),
+    return { host: runner.host, slots: runner.slots, browser: runner.browser, ...(runner.cpuLoad ? { cpuLoad: runner.cpuLoad } : {}), ...(Number.isSafeInteger(runner.cores) ? { cores: runner.cores } : {}), ...(runner.gui !== undefined ? { gui: runner.gui } : {}), ...(runner.toolchains && typeof runner.toolchains === 'object' ? { toolchains: runner.toolchains } : {}),
       ...(typeof runner.node === 'string' ? { node: runner.node } : {}),
       ...(typeof runner.root === 'string' ? { root: runner.root } : {}) };
   });
@@ -660,7 +661,7 @@ function gateAdmission(db, ticket, capacity, shortCapacity, runners, runnersFirs
       /** Whether this runner has a free compatible slot; with the line, it asks the kept timing runner to lend one [C7,#3500]. */
       const fits = (runner, lendingTo) => {
         if (!runnerAllowedNow(waiter, runner, runners, unavailable) || !timingReserveAllows(reserved, waiter, runner, lendingTo) || !runnerCompatible(db, runner, waiter, unavailable)) return false;
-        if (runner.drain === true) return false; // `pullboard runner drain`: no new job while it finishes the running ones
+        if (runner.drain === true || !hasRequiredToolchains(runner, loadPolicy.requiredToolchains)) return false; // `pullboard runner drain`: no new job while it finishes the running ones; runners.requiredToolchains (#3969) names toolchains it must record
         const used = usage.get(runner.host), drained = drain && (waiter.token === drain.token ? runner.host !== drain.host : runner.host === drain.host);
         return !drained && !used.timing && (waiter.timing !== 1 || used.slots === 0)
           && used.slots < runner.slots - Number(reserve && runner.slots > 1) && (waiter.browser !== 1 || used.browsers < runner.browser);
@@ -678,8 +679,7 @@ function gateAdmission(db, ticket, capacity, shortCapacity, runners, runnersFirs
       let selected = compatible[0], dispatch;
       if (loadPolicy.enabled === true) {
         // Live load: skip overloaded runners, prefer healthy ones, take the most headroom, or queue (#2509).
-        ({ selected, dispatch } = pickTieredRunner(compatible, troubled, waiter.browser === 1, host => usage.get(host), loadPolicy, now));
-        if (!selected) return null;
+        if (!({ selected, dispatch } = pickTieredRunner(compatible, troubled, waiter.browser === 1, host => usage.get(host), loadPolicy, now)).selected) return null;
       } else if (waiter.browser !== 1 && compatible.some(runner => runner.browser === 0)
         && !(restriction?.kind === 'ssh' && restriction.hosts && compatible[0].host === restriction.host)) {
         // Flexible work preserves browser capacity whenever a compatible browser-free host is available,
@@ -878,6 +878,10 @@ export function runnerResourceStatus(runners) {
   } finally { db.close(); }
 }
 
+/** Try to bring back every runner marked unavailable on the machine resource file.
+ * @param {any} r the validated runner pool
+ * @param {{ file?: string }} [o] options; file overrides the machine resource file */
+export const recoverIdleRunners = async (r, o = {}) => { const db = open(o.file ?? machineResourceFile()); return recoverUnavailableRunners(db, validatedRunners(r), o).finally(() => db.close()); };
 /** Persist a configured host's authenticated GUI observation; unknown replaces stale positive capability. */
 export function recordRunnerGui(host, gui) {
   if (typeof host !== 'string' || !host.trim() || ![true, false, null].includes(gui)) throw new Refused('BAD_RUNNER_POOL', 'runner GUI observations require a host and true, false, or unknown');
@@ -944,13 +948,18 @@ export function requiredExecutorOf(value) {
 /**
  * Join the queue in its admission class (landing, review, submit, other), aging up over time; FIFO by ticket within a class.
  *
- * @param {{ name: string, capacity: number, loopHeartbeat?: boolean, capacityProvider?: () => number, shortCapacityProvider?: () => number, browserCapacityProvider?: () => number, scope?: 'machine'|'repo'|'board', root?: string, agent?: string, repo?: string, landing?: boolean, itemCheck?: boolean, shortEligible?: boolean, diagnostic?: boolean, browser?: boolean, remote?: boolean, requiredExecutor?: {kind:'local'}|{kind:'ssh',host:string,hosts?:string[]}, runnerOnly?: boolean, runnerDeadlineAt?: number, runnerExecution?: boolean, timing?: boolean, capturedRequest?: {argv: string[], cwd?: string}, runnerProvider?: () => Array<{host:string,slots:number,browser:number}>, item?: string, kind?: string, onWait?: (state: object) => any | Promise<any>, allowIdleCapacityUpdate?: boolean, memory?: () => Promise<{ checked: boolean, held: boolean, line: string, warning?: string }>, infrastructureRetry?: boolean, _resume?: object }} options - Resource identity, queue class, short-slot eligibility, optional remote executor pool and memory check. An awaited wait callback may return {leaseUntil} and then receives a final {admitted:true} callback before work starts.
+ * @param {{ env?: Record<string,string>, name: string, capacity: number, scope?: 'machine'|'repo'|'board', root?: string, agent?: string, requiredExecutor?: {kind:'local'}|{kind:'ssh',host:string,hosts?:string[]}, onWait?: (state: object) => any }} options - Resource identity and queue class flags; env stands in for process.env. An awaited wait callback may return {leaseUntil} and then receives a final {admitted:true} callback before work starts.
  *   memory, when given, is read before each admission: a held verdict blocks ordinary and short local
  *   executors while compatible remote slots remain eligible; an unchecked one is passed to onWait once
  *   so the caller can warn.
- * @returns {Promise<{ name: string, scope: string, token: string, pool: string, browser: boolean, slotClass: 'gate'|'short', runner?: {host:string,slots:number,browser:number}, waitMs: number, release: () => void, renew: () => void, handOver: (pid: number) => boolean, requeueRunner?: (reason?: string, options?: { local?: boolean }) => Promise<object> }>}
+ * @returns {Promise<{ name: string, scope: string, token: string, pool: string, browser: boolean, slotClass: 'gate'|'short', runner?: object, waitMs: number, release: () => void, renew: () => void, handOver: (pid: number) => boolean, requeueRunner?: Function }>}
  */
 export async function takeResource(options) {
+  return withEnvironment(options.env, () => takeResourceIn(options));
+}
+
+/** The admission under its environment. */
+async function takeResourceIn(options) {
   const { name, capacity, scope = 'machine', root = process.cwd(), allowIdleCapacityUpdate = false, allowCapacityGrowth = false, allowCapacityShrink = false, loopHeartbeat = false } = options;
   if (typeof name !== 'string' || !name.trim() || name.trim() !== name) throw new Refused('BAD_RESOURCE_NAME', 'resource name must be nonempty trimmed text');
   if (name.startsWith('runner:')) throw new Refused('RESERVED_RUNNER_RESOURCE', 'runner resource rows are managed by the machine gate; request name "gate"');
@@ -1025,7 +1034,7 @@ export async function takeResource(options) {
   const infrastructureAttempts = [...(resume?.infrastructureAttempts ?? [])];
   const infrastructureRetryCount = resume?.infrastructureRetryCount ?? 0;
   const pid = process.pid;
-  const agent = options.agent ?? process.env.PULLBOARD_AGENT ?? `pid-${pid}`;
+  const agent = options.agent ?? environmentAdapter().get('PULLBOARD_AGENT') ?? `pid-${pid}`;
   const started = processStarted(pid);
   let repo;
   try { repo = isSeatTest(kind) ? seatTestRepo(root, options.repo ?? repoRoot(root)) : options.repo ?? repoRoot(root); } catch (error) { db.close(); throw error; }
@@ -1060,7 +1069,7 @@ export async function takeResource(options) {
       if (row && row.capacity !== currentCapacity) {
         const state = snapshot(db, name);
         const activeHolders = name === 'gate' ? state.holders.filter(holder => !holder.runner).length : state.holders.length;
-        // Growing a pool never strands a holder, so a caller that allows growth may raise it while held (3 Nov: handoff workers grew from 4 to 10 with jobs running).
+        // Growing a pool never strands a holder, so a caller that allows growth may raise it while held.
         const grows = allowCapacityGrowth && currentCapacity > row.capacity;
         // A pool whose target fell (fewer runners) may shrink: holders above it finish, new takes wait [C7,#2944].
         const shrinks = allowCapacityShrink && currentCapacity < row.capacity;
@@ -1146,7 +1155,7 @@ export async function takeResource(options) {
         if (runnerDeadlineAt && (runnerDeadlinePassed || !waiter.runnerWaitBranch)) {
           const state = snapshot(db, name, order, now);
           const diagnosticRunners = restriction?.kind === 'ssh' ? runners.filter(runner => runnerAllowedNow({ requiredExecutor: restriction }, runner, runners, unavailable)) : runners;
-          runnerDeadline = { at: runnerDeadlineAt, runners: runnerWaitReasons(db, diagnosticRunners, { ...waiter, timing: Number(timing) }, unavailable),
+          runnerDeadline = { at: runnerDeadlineAt, runners: runnerWaitReasons(db, diagnosticRunners, { ...waiter, timing: Number(timing) }, unavailable, { policy: options.runnerLoadPolicyProvider?.(), now }),
             branch: localWaitBranch({ capacity: limit, browserCapacity: options.browserCapacityProvider?.() ?? 1,
               runnerOnly, browser, timing, memoryHeld: memory?.held === true, holders: state.holders }) };
           db.prepare('UPDATE waiter SET runner_wait_branch = ?, runner_wait_reasons = ? WHERE token = ?')
@@ -1172,9 +1181,8 @@ export async function takeResource(options) {
             throw refused;
           }
         }
-        if (!executor && runnerOnly && gui && runners.length && !runners.some(runner => runnerAllowed(waiter, runner) && runnerHasGui(db, runner))) {
-          throw new Refused('RUNNER_WAIT_DEADLINE', `no registered runner has a GUI session (${runners.map(runner => runner.host).join(', ')}); log one in or register one, then retry`);
-        }
+        const noToolchain = !executor && runnerOnly ? unsuppliedToolchainsMessage(runners, options.runnerLoadPolicyProvider?.().requiredToolchains) : null; if (noToolchain) throw new Refused('RUNNER_TOOLCHAIN_MISSING', noToolchain);
+        if (!executor && runnerOnly && gui && runners.length && !runners.some(runner => runnerAllowed(waiter, runner) && runnerHasGui(db, runner))) throw new Refused('RUNNER_WAIT_DEADLINE', `no registered runner has a GUI session (${runners.map(runner => runner.host).join(', ')}); log one in or register one, then retry`);
         if (executor) {
           const lateDispatch = runnerDeadlinePassed && executor.host ? { host: executor.host,
             queueDeadlineAt: runnerDeadlineAt, admittedAt: now, budgetMs: options.runnerStartupMs ?? LATE_STARTUP_MS,
@@ -1183,14 +1191,14 @@ export async function takeResource(options) {
           db.prepare('DELETE FROM waiter WHERE token = ?').run(token);
           const acquiredAt = new Date().toISOString();
           const holderName = executor.host ? runnerResourceName(executor.host) : name;
-          db.prepare('INSERT INTO holder(token, name, pid, started, agent, repo, since, heartbeat, landing, item_check, diagnostic, browser, item, kind, runner, short_slot, timing, timing_aware, request, relaunched) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(token, holderName, pid, started, agent, repo, acquiredAt, Date.now(), Number(landing), Number(itemCheck || diagnostic), Number(diagnostic), Number(browser), item, kind, executor.host, Number(executor.shortSlot === true), Number(timing), 1, capturedRequest, Number(process.env[LIVENESS_RELAUNCH_ENV] === '1'));
+          db.prepare('INSERT INTO holder(token, name, pid, started, agent, repo, since, heartbeat, landing, item_check, diagnostic, browser, item, kind, runner, short_slot, timing, timing_aware, request, relaunched) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(token, holderName, pid, started, agent, repo, acquiredAt, Date.now(), Number(landing), Number(itemCheck || diagnostic), Number(diagnostic), Number(browser), item, kind, executor.host, Number(executor.shortSlot === true), Number(timing), 1, capturedRequest, Number(environmentAdapter().get(LIVENESS_RELAUNCH_ENV) === '1'));
           db.prepare('UPDATE holder SET runner_execution = ? WHERE token = ?').run(Number(options.runnerExecution === true), token);
           return { acquired: true, state: { ...spot, position: 0, ...(runnerDeadline ? { runnerDeadline } : {}) }, ticket: waiter.ticket, queueTicket, runner: executor.host ? executor : undefined, lateRunnerDispatch: lateDispatch, shortSlot: executor.shortSlot === true, capacity: limit, admittedAt: acquiredAt };
         }
         let runnerWait;
         if (name === 'gate' && waiter.remote === 1) {
           const diagnosticRunners = restriction?.kind === 'ssh' ? runners.filter(runner => runnerAllowedNow({ requiredExecutor: restriction }, runner, runners, unavailable)) : runners;
-          runnerWait = { browser, gui, timing, runners: runnerWaitReasons(db, diagnosticRunners, { ...waiter, timing: Number(timing) }, unavailable) };
+          runnerWait = { browser, gui, timing, runners: runnerWaitReasons(db, diagnosticRunners, { ...waiter, timing: Number(timing) }, unavailable, { policy: options.runnerLoadPolicyProvider?.(), now }) };
           db.prepare('UPDATE waiter SET runner_wait_reasons = ? WHERE token = ?').run(JSON.stringify(runnerWait.runners), token);
         }
         const runnerHolders = name === 'gate' ? db.prepare("SELECT name, repo FROM holder WHERE name GLOB 'runner:*' ORDER BY since, token").all().map(({ name, repo }) => ({ host: name.slice('runner:'.length), repo })) : [];
@@ -1391,21 +1399,20 @@ function dropWaiterRow(db, token) {
 }
 
 /** Reuse a same-machine gate lease in a child without queueing or acquiring a partial browser slot.
- * The live holder row says whether the lease is a short slot; only a run that names its test files
- * (namedFiles) may reuse one, so a whole suite started under a short check queues for a real slot.
+ * The live holder row says whether the lease is a short slot; only a run that names its test files (namedFiles) may reuse one, so a whole suite started under a short check queues for a real slot.
  */
 export function inheritedGateSlot({ root = process.cwd(), browser = false, namedFiles = false, timing = false } = {}) {
   // Taken by the first guard in this process, so nothing it starts (a test body) can write the receipt.
-  const refusalFile = process.env[BROWSER_REFUSAL_FILE_ENV] ?? '';
-  delete process.env[BROWSER_REFUSAL_FILE_ENV];
-  const markedPool = process.env[GATE_SLOT_POOL_ENV] ?? '';
-  const token = process.env[GATE_SLOT_TOKEN_ENV] ?? '';
+  const refusalFile = environmentAdapter().get(BROWSER_REFUSAL_FILE_ENV, '');
+  environmentAdapter().delete(BROWSER_REFUSAL_FILE_ENV);
+  const markedPool = environmentAdapter().get(GATE_SLOT_POOL_ENV, '');
+  const token = environmentAdapter().get(GATE_SLOT_TOKEN_ENV, '');
   if (!markedPool && !token) return null;
   if (!markedPool) throw new Refused('GATE_SLOT_MARKER_INVALID', 'the inherited gate token has no pool marker; start the child with gateSlotEnvironment(lease)');
   const pool = canonicalResourceFile(machineResourceFile());
   // A process with a different PULLBOARD_MACHINE_HOME is independent and must join its own queue.
   if (canonicalResourceFile(markedPool) !== pool) return null;
-  if (process.env[GATE_SLOT_HELD_ENV] !== '1') throw new Refused('GATE_SLOT_MARKER_INVALID', 'the inherited gate lease is missing its legacy held marker; start the child with gateSlotEnvironment(lease)');
+  if (environmentAdapter().get(GATE_SLOT_HELD_ENV) !== '1') throw new Refused('GATE_SLOT_MARKER_INVALID', 'the inherited gate lease is missing its legacy held marker; start the child with gateSlotEnvironment(lease)');
   if (!token) throw new Refused('GATE_SLOT_TOKEN_REQUIRED', 'the inherited gate pool marker has no lease token; restart the child with gateSlotEnvironment(lease)');
   const db = open(pool, true);
   let holder;
@@ -1417,8 +1424,8 @@ export function inheritedGateSlot({ root = process.cwd(), browser = false, named
   const slotClass = holder.shortSlot === 1 ? 'short' : 'gate';
   if (slotClass === 'short' && !namedFiles) throw new Refused('SHORT_SLOT_FULL_SUITE', 'a run that does not name its test files cannot reuse a short gate slot; start it outside the short check so it queues for an ordinary slot');
   const expectedBrowserMarker = holder.browser === 1 ? '1' : '';
-  if (process.env[BROWSER_SLOT_HELD_ENV] !== expectedBrowserMarker) throw new Refused('GATE_SLOT_MARKER_INVALID', 'the inherited browser marker does not match its live gate lease; restart the child with gateSlotEnvironment(lease)');
-  if (browser && holder.browser !== 1 && refusalFile) writeFileSync(refusalFile, '{"code":"BROWSER_SLOT_REQUIRED"}\n', { mode: 0o600 });
+  if (environmentAdapter().get(BROWSER_SLOT_HELD_ENV) !== expectedBrowserMarker) throw new Refused('GATE_SLOT_MARKER_INVALID', 'the inherited browser marker does not match its live gate lease; restart the child with gateSlotEnvironment(lease)');
+  if (browser && holder.browser !== 1 && refusalFile) fs.writeFile(refusalFile, '{"code":"BROWSER_SLOT_REQUIRED"}\n', { mode: 0o600 });
   if (browser && holder.browser !== 1) throw new Refused('BROWSER_SLOT_REQUIRED', 'the inherited gate lease does not hold the browser slot; release it and reacquire gate with browser: true before launching Chrome');
   return {
     name: 'gate', scope: 'machine', token, pool, runnerExecution: holder.runnerExecution === 1, browser: holder.browser === 1, timing: holder.timing === 1, slotClass, waitMs: 0,

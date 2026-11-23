@@ -9,22 +9,11 @@ import {
   loadavg,
 } from 'node:os';
 import {
-  closeSync,
-  constants,
-  copyFileSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readSync,
-  readdirSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import {
   dirname,
   join,
 } from 'node:path';
 import { pairReds } from './pair.js';
+import { fileSystemAdapter } from '../../../fs/index.js';
 import {
   addWorktree,
   headCommit,
@@ -39,13 +28,16 @@ import {
   mainPolicy,
 } from "../../../sandbox/index.js";
 import { fileURLToPath } from 'node:url';
-import { runProfiledShell } from "../../../gate/index.js";
-import { runFrozenProof } from "../../../gate/index.js";
+import { environmentAdapter } from "../../../env/index.js";
+import { runProfiledShellAsync } from "../../../gate/heavy.js";
+import { runFrozenProof } from "../../../gate/heavy.js";
+import { tapFailures } from "../../../gate/index.js";
 import {
   committedTest,
-  tapFailures,
   tapTests,
-} from "../../../gate/index.js";
+} from "../../../gate/heavy.js";
+
+const fs = fileSystemAdapter();
 
 /** Hash immutable bytes without retaining a potentially credential-bearing command in board data. */
 function digest(value) { return createHash('sha256').update(value).digest('hex'); }
@@ -53,12 +45,12 @@ function digest(value) { return createHash('sha256').update(value).digest('hex')
 /** Hash large raw evidence in bounded chunks rather than loading another complete log into memory. */
 function fileDigest(file) {
   const hash = createHash('sha256');
-  const descriptor = openSync(file, 'r');
+  const descriptor = fs.open(file, 'r');
   const buffer = Buffer.alloc(65536);
   try {
     let length;
-    while ((length = readSync(descriptor, buffer, 0, buffer.length, null))) hash.update(buffer.subarray(0, length));
-  } finally { closeSync(descriptor); }
+    while ((length = fs.read(descriptor, buffer, 0, buffer.length, null))) hash.update(buffer.subarray(0, length));
+  } finally { fs.close(descriptor); }
   return hash.digest('hex');
 }
 
@@ -132,14 +124,14 @@ function knownRunner(root, pin, runner) {
 function saveReceipt(directory, id, label, run) {
   const file = join(directory, label + '.log');
   const source = run.log || run.logPath;
-  if (source) copyFileSync(source, file, constants.COPYFILE_EXCL);
-  else writeFileSync(file, run.output ?? '', { flag: 'wx', mode: 0o600 });
+  if (source) fs.copyFile(source, file, fs.constants.COPYFILE_EXCL);
+  else fs.writeFile(file, run.output ?? '', { flag: 'wx', mode: 0o600 });
   let profileSha256 = null;
   if (run.profilePath) {
-    copyFileSync(run.profilePath, join(directory, label + '.profile.json'), constants.COPYFILE_EXCL);
+    fs.copyFile(run.profilePath, join(directory, label + '.profile.json'), fs.constants.COPYFILE_EXCL);
     profileSha256 = fileDigest(run.profilePath);
   }
-  return { green: run.isGreen, sha256: fileDigest(file), bytes: statSync(file).size, artifact: 'flake-evidence/' + id + '/' + label + '.log', profileSha256 };
+  return { green: run.isGreen, sha256: fileDigest(file), bytes: fs.stat(file).size, artifact: 'flake-evidence/' + id + '/' + label + '.log', profileSha256 };
 }
 
 /**
@@ -160,10 +152,10 @@ function targetResults(run, root, names) {
 }
 
 /** Run an exact-target private source comparison, preserving the trusted check's full receipt. */
-function privateProbe(root, commit, command, lease, policyCommit, checkAtCommit, submitDiagnostic = false) {
+async function privateProbe(root, commit, command, lease, policyCommit, checkAtCommit, submitDiagnostic = false) {
   const item = { item_id: submitDiagnostic ? lease.proof.item : 0, item_commit: commit, item_claim_head: policyCommit, item_frozen: JSON.stringify({ check: command }) };
-  const check = submitDiagnostic ? runFrozenProof(root, item, { gateLease: lease, diagnostic: true }, { checkAtCommit }) : checkAtCommit(root, item, { gateLease: lease });
-  const output = check.outputPath ? readFileSync(check.outputPath, 'utf8') : '';
+  const check = submitDiagnostic ? await runFrozenProof(root, item, { gateLease: lease, diagnostic: true }, { checkAtCommit }) : await checkAtCommit(root, item, { gateLease: lease });
+  const output = check.outputPath ? fs.readFile(check.outputPath, 'utf8') : '';
   return { ...(check.proofReceiptId ? { proofReceiptId: check.proofReceiptId } : {}), isGreen: check.state === 'pass', unverified: check.state === 'unverified', output, log: check.outputPath,
     executionRoot: check.executionRoot, executionSourceUnchanged: check.executionSourceUnchanged, profilePath: check.profilePath, profile: check.profile,
     executionRunner: check.executionRunner, executionLoad: check.executionLoad, executionMain: check.executionMain,
@@ -221,11 +213,11 @@ async function observeFailure({ root, outputRoot = root, config, pin, run, comma
   const common = tryGit(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
   if (common.status !== 0) throw new Error('Cannot retain flake evidence without the board Git directory.');
   const evidence = join(common.stdout.trim(), 'pullboard', 'flake-evidence');
-  mkdirSync(evidence, { recursive: true, mode: 0o700 });
+  fs.mkdir(evidence, { recursive: true, mode: 0o700 });
   // Every case's original receipt is durable before any diagnostic executes.
   const cases = failures.map(failure => {
     const id = randomUUID();
-    const directory = join(evidence, id); mkdirSync(directory, { mode: 0o700 });
+    const directory = join(evidence, id); fs.mkdir(directory, { mode: 0o700 });
     return { failure, id, directory, started: Date.now(), original: saveReceipt(directory, id, 'original', run),
       named: Boolean(failure.file && failure.name && committedTest(root, pin.head, failure.file)), paired: null, mainReceipt: null,
       classification: 'unclassified',
@@ -250,7 +242,7 @@ async function observeFailure({ root, outputRoot = root, config, pin, run, comma
   }
   const pairedReceipts = [];
   for (const [file, group] of groups) {
-    const pairedRun = probeFile(root, pin, lease, prefix, checkAtCommit, file, group, cachedMain);
+    const pairedRun = await probeFile(root, pin, lease, prefix, checkAtCommit, file, group, cachedMain);
     if (kind === 'submit' && pairedRun?.proofReceiptId) pairedReceipts.push(pairedRun.proofReceiptId);
   }
   const observations = [];
@@ -261,9 +253,9 @@ async function observeFailure({ root, outputRoot = root, config, pin, run, comma
       kind, classification, reason, commandSha256: digest(command), at: observedAt, diagnosticMs: Date.now() - entry.started,
       // A remote run records its own host's load; without one, the observer's sample stands and the reason says so.
       load: lease?.runner && run.executionLoad ? run.executionLoad : load, original, paired, mainReceipt };
-    writeFileSync(join(directory, 'observation.json'), JSON.stringify(observation, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-    const manifest = Object.fromEntries(readdirSync(directory).map(name => [name, fileDigest(join(directory, name))]));
-    writeFileSync(join(directory, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    fs.writeFile(join(directory, 'observation.json'), JSON.stringify(observation, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    const manifest = Object.fromEntries(fs.list(directory).map(name => [name, fileDigest(join(directory, name))]));
+    fs.writeFile(join(directory, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     observations.push({ id, classification, file: observation.file, name: observation.name, paired: paired !== null, recorded: false });
     pending.push({ observation, directory });
   }
@@ -298,13 +290,13 @@ export function recordedMainResults(cachedMain, file, names) {
  * Run one candidate probe and one main probe for every failing case of one file, selecting the cases by exact name,
  * then classify each case from its own result in those two shared receipts.
  */
-function probeFile(root, pin, lease, prefix, checkAtCommit, file, group, cachedMain) {
+async function probeFile(root, pin, lease, prefix, checkAtCommit, file, group, cachedMain) {
   const names = group.map(entry => entry.failure.name);
   const pattern = '^(?:' + names.map(name => name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('|') + ')$';
   const selected = prefix + ' --test-name-pattern ' + word(pattern) + ' ' + word(file);
   const submitDiagnostic = lease?.proof?.kind === 'submit' && Boolean(lease.proof.diagnosticAdmission);
-  const pairRun = pin.privateCheck || submitDiagnostic ? privateProbe(root, pin.head, selected, lease, pin.main ?? pin.head, checkAtCommit, submitDiagnostic)
-    : runProfiledShell(root, selected, { gateLease: lease });
+  const pairRun = pin.privateCheck || submitDiagnostic ? await privateProbe(root, pin.head, selected, lease, pin.main ?? pin.head, checkAtCommit, submitDiagnostic)
+    : await runProfiledShellAsync(root, selected, { gateLease: lease });
   // Every remote receipt a classification rests on carries both facts, the paired rerun's and main's included; a
   // probe that ran in a local private copy has no remote receipt to check.
   const gaps = [];
@@ -315,7 +307,7 @@ function probeFile(root, pin, lease, prefix, checkAtCommit, file, group, cachedM
   const recorded = pin.main && pin.main !== pin.head && committedTest(root, pin.main, file) ? recordedMainResults(cachedMain, file, names) : null;
   if (recorded) mainResults = recorded;
   else if (pin.main && pin.main !== pin.head && committedTest(root, pin.main, file)) {
-    mainRun = privateProbe(root, pin.main, selected, lease, pin.main, checkAtCommit);
+    mainRun = await privateProbe(root, pin.main, selected, lease, pin.main, checkAtCommit);
     const mainGap = mainRun.executionRunner ? remoteGap(mainRun, pin, 'main remote') : null;
     if (mainGap) gaps.push(mainGap);
     if (!mainRun.unverified && !mainGap) mainResults = targetResults(mainRun, root, names);
@@ -352,7 +344,7 @@ async function recordObservations(pending, observations, { record, recordBatch }
     // The completed evidence manifests remain immutable; each unrecorded case gets its own addendum.
     for (const [index, row] of pending.entries()) {
       if (observations[index].recorded) continue;
-      try { writeFileSync(join(row.directory, 'recording-error.addendum.json'), JSON.stringify({ code: diagnosticCode(error), originalRetained: true }) + '\n', { flag: 'wx', mode: 0o600 }); }
+      try { fs.writeFile(join(row.directory, 'recording-error.addendum.json'), JSON.stringify({ code: diagnosticCode(error), originalRetained: true }) + '\n', { flag: 'wx', mode: 0o600 }); }
       catch { /* A failing disk cannot justify replacing the original verdict. */ }
     }
     throw error;
@@ -390,7 +382,7 @@ export async function diagnoseLandingRed({ root, base, output, role, flakes, hea
   if (flakes.rerun === true) {
     let main = null;
     try {
-      const { NODE_TEST_CONTEXT, ...env } = process.env;
+      const { NODE_TEST_CONTEXT, ...env } = environmentAdapter().all();
       pairs = await pairReds({ root, phases: [{ role, status: 1, failures }], flakes, mainRoot: () => (main = baseTree(root, base)), env });
     } catch { pairs = null; } finally { if (main) dropBaseTree(root, main); }
   }

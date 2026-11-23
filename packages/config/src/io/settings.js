@@ -1,31 +1,27 @@
 /** Machine-wide settings shared by every Pullboard checkout on this machine. */
-import {
-  chmodSync,
-  existsSync,
-  statSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { availableParallelism } from 'node:os';
+import { loadavg } from 'node:os';
 import { dirname } from 'node:path';
 import { join } from 'node:path';
-import { createHash } from 'node:crypto';
 import { randomBytes } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
 import {
   setResourceCapacity,
   updateRunnerSettings,
-} from '../../../resources/index.js';
+} from '../../../resources/light.js';
 import { validateRunner } from '../logic/settings.js';
 import { PERSON_SET } from '../logic/settings.js';
 import { parsePersonSet } from '../logic/settings.js';
 import { loadMachineSettings } from '../logic/settings.js';
+import { MACHINE_DEFAULTS } from './settings/machine-defaults.js';
 import { parseRunnerRate } from '../logic/runner-rates.js';
 import { validateServe } from '../logic/settings.js';
 import { validateBoardRemote } from '../logic/settings.js';
+export { routeReservations, nextReturnedFirst } from '../logic/settings.js';
 export { loadMachineSettings };
+export { browserFreeChecksEnabled } from '../logic/settings.js';
+export { reofferInfraEndEnabled } from '../logic/settings.js';
+export { boardRemote } from '../logic/settings.js';
 import { Refused } from '../../../kernel/index.js';
 import { relayCanaryConfig } from '../logic/settings.js';
 import {
@@ -37,8 +33,10 @@ import {
   readGateQueueSettings,
   readMachineSettingsFile,
 } from '../../../queue/index.js';
-import { machineSettingsFile } from '../../../resources/index.js';
-import { machineHome } from '../../../resources/index.js';
+import { machineSettingsFile } from '../../../resources/light.js';
+import { machineHome } from '../../../resources/light.js';
+import { fileSystemAdapter } from '../../../fs/index.js';
+const fileSystem = fileSystemAdapter();
 
 // The gate queue's settings live in the queue cell so the runner runtime can read them too.
 export { machineSettingsFile };
@@ -55,14 +53,314 @@ export function gateQueueSettings() {
 
 const DEFAULT_SHORT_SLOTS = 0;
 
-/** Browser-free check admission is deliberately opt-in per machine. */
-export function browserFreeChecksEnabled() {
-  return loadMachineSettings().gate?.browserFreeChecks === true;
-}
-
 /** Runner-first admission is machine-wide and remains off unless explicitly enabled. */
 export function gateRunnersFirstEnabled() {
   return loadMachineSettings().gate?.runnersFirst === true;
+}
+
+/** Run test processes at a lower scheduling priority than board writers only when this machine opted in [C7,#8509]. */
+export function testNiceEnabled() {
+  return loadMachineSettings().gate?.testNice === true;
+}
+
+/** Replay a changed move table in the submit gate only when this machine opted in [C7,#8073]. */
+export function tableReplayEnabled() {
+  return loadMachineSettings().gate?.tableReplay === true;
+}
+
+/** Start the submit proof while the cells step runs only when this machine opted in [C7,#9576]. */
+export function overlapStaticProofEnabled() {
+  return loadMachineSettings().gate?.overlapStaticProof === true;
+}
+
+/** Let a gate red only in files red on main at the same input key settle for review, only when this machine opted in [C7,#12129]; off by default, and only an exact true turns it on. */
+export function excuseMainRedFilesEnabled() {
+  return loadMachineSettings().gate?.excuseMainRedFiles === true;
+}
+
+/** Whether gate.excuseMainTimingReds is on (#9753): off by default; only an exact `true` turns it on. */
+export function excuseMainTimingReds() {
+  return loadMachineSettings().gate?.excuseMainTimingReds === true;
+}
+
+/** Whether submit.recoverFromJobRow is on (#9824): off by default; only an exact `true` turns it on. */
+export function recoverFromJobRow() {
+  return loadMachineSettings().submit?.recoverFromJobRow === true;
+}
+
+/** Whether submit.residentChecks is on (#10275): on by default; only an exact `false` turns it off. */
+export function residentChecks() {
+  return loadMachineSettings().submit?.residentChecks !== false;
+}
+
+/** Whether submit.pendingFromJobRow is on (#9741): off by default; only an exact `true` turns it on. */
+export function pendingFromJobRow() {
+  return loadMachineSettings().submit?.pendingFromJobRow === true;
+}
+
+/** Whether gate.componentTier is on (#9786): off by default; only an exact `true` turns it on. */
+export function gateComponentTier() {
+  return loadMachineSettings().gate?.componentTier === true;
+}
+
+/** Whether landing.cargoFailures is on (#10384): off by default; only an exact `true` turns it on. */
+export function landingCargoFailures() {
+  return loadMachineSettings().landing?.cargoFailures === true;
+}
+
+/** Whether landing.junitFailures is on (#9763): off by default; only an exact `true` turns it on. */
+export function landingJunitFailures() {
+  return loadMachineSettings().landing?.junitFailures === true;
+}
+
+/** The path gate.junitReport names (#9700), or null when it is blank or not a string. */
+export function gateJunitReport() {
+  const path = loadMachineSettings().gate?.junitReport;
+  return typeof path === 'string' && path.trim() ? path.trim() : null;
+}
+
+/** Write gate hops through the fenced, compare-and-set hop row unless this machine turned it off [C7,#8269,#8327]. */
+export function fencedHopEnabled() {
+  return loadMachineSettings().gate?.fencedHop !== false;
+}
+
+/** Whether moves.judgeByRelease is on (U150): off by default; only an exact `true` turns it on, so replay judges by the last release only when asked. */
+export function judgeByReleaseEnabled() {
+  return loadMachineSettings().moves?.judgeByRelease === true;
+}
+
+/** Whether gate.recaptureHandoff is on (#8989): off by default; nothing reads it yet, and only an exact `true` turns it on. */
+export function recaptureHandoffEnabled() {
+  return loadMachineSettings().gate?.recaptureHandoff === true;
+}
+
+/** Rerun a gate's new reds once on the board only when this machine opted in [C7]; off by default, and only an exact true turns it on. */
+export function retryNewRedsOnceEnabled() {
+  return loadMachineSettings().gate?.retryNewRedsOnce === true;
+}
+
+/** End an item's older open gate jobs on a new candidate or a landing only when this machine opted in [C7,#8816]. */
+export function endStaleJobsEnabled() {
+  return loadMachineSettings().gate?.endStaleJobs === true;
+}
+
+/** End a gate's remaining shards on an item-specific red only when this machine opted in [C7,#12038]; off by default, and only an exact true turns it on. */
+export function failFastShardsEnabled() {
+  return loadMachineSettings().gate?.failFastShards === true;
+}
+
+/** Seed main-test rows for wide-failing files only when this machine opted in [C7,#12094]; off by default, and only an exact true turns it on. */
+export function seedWideMainTestsEnabled() {
+  return loadMachineSettings().gate?.seedWideMainTests === true;
+}
+
+/** Record why a lapsed job lease lapsed when the next claim takes it over, only when this machine opted in (stored flat as "jobs.recordLapse") [C7,#9247]. */
+export function recordLapseEnabled() {
+  return loadMachineSettings()['jobs.recordLapse'] === true;
+}
+
+/** Cores one gate shard weighs on a runner, from the flat key "runners.coresPerShard": 3 when unset, a whole number from 1 through 5 otherwise [C7,#11866]. */
+export function runnersCoresPerShard() {
+  return loadMachineSettings()['runners.coresPerShard'] ?? 3;
+}
+
+/** Name the trunk main commit in every runner claim answer, only when this machine opted in (stored flat as "runners.reportCommit") [C7,#10819]. */
+export function runnerCommitReportEnabled() {
+  return loadMachineSettings()['runners.reportCommit'] === true;
+}
+
+/** Settle a sharded item gate left unknown on a missing main receipt when that receipt records, only when this machine opted in [C7,#9057]. */
+export function settleOnMainReceiptEnabled() {
+  return loadMachineSettings().gate?.settleOnMainReceipt === true;
+}
+
+/** Name the worker's error in a gate red that printed no receipt only when this machine opted in; off, the part text is unchanged [C7,#9925]. */
+export function receiptMissingCauseEnabled() {
+  return loadMachineSettings().gate?.receiptMissingCause === true;
+}
+
+/** Name the file:line a static check reported in a pulled gate's red fact only when this machine opted in; off, the fact is unchanged [C7,#9083]. */
+export function redFactLocationEnabled() {
+  return loadMachineSettings().gate?.redFactLocation === true;
+}
+
+/** Fail the registry check on an unregistered test only when this machine opted in; off, it reports [C7,#8374]. */
+export function registryStrictEnabled() {
+  return loadMachineSettings().tests?.registryStrict === true;
+}
+
+export { hunkFreshnessEnabled } from '../logic/settings.js';
+export { derivedStateEnabled } from '../logic/settings.js';
+export { typedFieldsEnabled } from '../logic/settings.js';
+
+/** Whether the static check refuses a change that adds an unregistered test: off by default; only an exact `true` turns it on [C7,#9402]. */
+export function requireRegisteredEnabled() {
+  return loadMachineSettings().tests?.requireRegistered === true;
+}
+
+/** Whether canary.directPush is on (#9746): off by default; only an exact `true` turns it on. */
+export function canaryDirectPushEnabled() {
+  return loadMachineSettings().canary?.directPush === true;
+}
+
+/** Whether the test-input rule reports tests that read repo files outside src without an input header: off by default; only an exact `true` turns it on [C7,#9799]. */
+export function requireDeclaredInputsEnabled() {
+  return loadMachineSettings().tests?.requireDeclaredInputs === true;
+}
+
+/** Whether the static check refuses an added journey that names no golden user path: off by default; only an exact `true` turns it on [C7,#9403]. */
+export function requireJourneyPathEnabled() {
+  return loadMachineSettings().tests?.requireJourneyPath === true;
+}
+
+/** Whether the static check refuses new direct signing outside the signing adapter: off by default; only an exact `true` turns it on [C7,#1428]. */
+export function adapterLintSigningEnabled() {
+  return loadMachineSettings().gate?.adapterLintSigning === true;
+}
+
+/** Whether the static check names exported functions with a missing JSDoc summary or mismatched @param names: on by default; only an exact `false` turns it off [C7,#1807]. */
+export function jsdocCheckEnabled() {
+  return loadMachineSettings().gate?.jsdocCheck !== false;
+}
+
+/** Whether the static check refuses new direct clock reads outside the kernel: off by default; only an exact `true` turns it on [C7,#9447]. */
+export function adapterLintClockEnabled() {
+  return loadMachineSettings().gate?.adapterLintClock === true;
+}
+
+/** Whether the static check refuses new direct environment reads outside the kernel: off by default; only an exact `true` turns it on [C7,#9448]. */
+export function adapterLintEnvEnabled() {
+  return loadMachineSettings().gate?.adapterLintEnv === true;
+}
+
+/** Whether the static check refuses new zero-delay deferrals, polls and timer pauses: off by default; only an exact `true` turns it on [C7,#9518]. */
+export function adapterLintTimersEnabled() {
+  return loadMachineSettings().gate?.adapterLintTimers === true;
+}
+
+/** Whether the static check refuses view timers outside the view timer layout: off by default; only an exact `true` turns it on [C7]. */
+export function viewTimerLayoutEnabled() {
+  return loadMachineSettings().gate?.viewTimerLayout === true;
+}
+
+/** Whether the static check refuses new direct node:fs imports outside the kernel: off by default; only an exact `true` turns it on [C7,#9449]. */
+export function adapterLintFsEnabled() {
+  return loadMachineSettings().gate?.adapterLintFs === true;
+}
+
+/** Whether the static check refuses new direct GitHub network access outside the GitHub adapter: off by default; only an exact `true` turns it on [C7,#1429]. */
+export function adapterLintGithubEnabled() {
+  return loadMachineSettings().gate?.adapterLintGithub === true;
+}
+
+/** Whether the static check refuses new SSH runner access outside the adapter: off by default; only an exact `true` turns it on [C7,#11369]. */
+export function adapterLintSshEnabled() {
+  return loadMachineSettings().gate?.adapterLintSsh === true;
+}
+
+/** Whether the static check refuses a statement shape copied into 3 or more files: off by default; only an exact `true` turns it on [C7,#9521]. */
+export function idiomSpreadEnabled() {
+  return loadMachineSettings().gate?.idiomSpread === true;
+}
+
+/** Whether the static check refuses a test that pins an engine number, an exact count, a file hash or a frozen JSON snapshot: off by default; only an exact `true` turns it on [C7,#9385]. */
+export function literalPinsEnabled() {
+  return loadMachineSettings().gate?.literalPins === true;
+}
+
+/** Record each move table shadow compare on the board only when this machine opted in [C7,#8376]. */
+export function movesShadowEnabled() {
+  return loadMachineSettings().moves?.shadow === true;
+}
+
+/** Let a move writer follow its move table: a table the machine settings leave unset reads its moves.live.<table> default, and an exact value there wins [C7,#8383,#8395]. */
+export function movesLiveEnabled(table) {
+  return (loadMachineSettings().moves?.live?.[table] ?? MACHINE_DEFAULTS['moves.live.' + table]) === true;
+}
+
+/** Write each pulled census's per-file times back for the next census plan only when this machine opted in; off, the census writes none [C7]. */
+export function censusRecordFileTimesEnabled() {
+  return loadMachineSettings().census?.recordFileTimes === true;
+}
+
+/** Rerun each non-green census file once, alone, before reporting it red, only when this machine opted in; off, rows are the first run's [C7,#9138]. */
+export function censusRerunNonGreenEnabled() {
+  return loadMachineSettings().census?.rerunNonGreen === true;
+}
+
+/** Rerun a non-green census file the moment its job settles, under the 3-minute file kill, only when this machine opted in; off, reruns wait for the whole pass [C7,#9283]. */
+export function censusRerunOnSettleEnabled() {
+  return loadMachineSettings().census?.rerunOnSettle === true;
+}
+
+/** Cut pulled census jobs by measured time, heaviest first, only when this machine opted in; off, they are cut by file count [C7]. */
+export function censusBalanceByTimeEnabled() {
+  return loadMachineSettings().census?.balanceByTime === true;
+}
+
+/** Whether census.selfTune is on: off by default; only an exact `true` lets a pulled census size its jobs from the previous census's shard times [C7,U151]. */
+export function censusSelfTuneEnabled() {
+  return loadMachineSettings().census?.selfTune === true;
+}
+
+/** Minutes of measured time one pulled census job may hold; null (the default) keeps jobs cut by file count [C7]. */
+export function censusJobMinutes() {
+  const minutes = loadMachineSettings().census?.jobMinutes;
+  return typeof minutes === 'number' && Number.isFinite(minutes) && minutes > 0 ? minutes : null;
+}
+
+/** Whether census.skipUnchanged is on: off by default; only an exact `true` lets a census carry forward the green rows of files whose declared inputs did not change [C7,#10381]. */
+export function censusSkipUnchangedEnabled() {
+  return loadMachineSettings().census?.skipUnchanged === true;
+}
+
+/** Seconds over which a file recorded in an earlier census plans as a census job to itself; null (the default) plans as before [C7,#9499]. */
+export function censusSoloFileSeconds() {
+  const secs = loadMachineSettings().census?.soloFileSeconds;
+  return Number.isSafeInteger(secs) && secs >= 1 ? secs : null;
+}
+
+/** Seconds a pulled census job's files may run when every file in it has a recorded time under this; null (the default) keeps the 600 s stop [C7,#10350]. */
+export function censusFileKillSeconds() {
+  const secs = loadMachineSettings().census?.fileKillSeconds;
+  return Number.isSafeInteger(secs) && secs >= 1 ? secs : null;
+}
+
+/** Census test jobs one runner may hold at once; null (the default) leaves census jobs uncapped beyond runner slots [C7,#9136]. */
+export function censusJobsPerRunner() {
+  const jobs = loadMachineSettings().census?.jobsPerRunner;
+  return Number.isSafeInteger(jobs) && jobs >= 1 ? jobs : null;
+}
+
+/** Census test jobs a runner holding no other kind of job may hold at once, above census.jobsPerRunner; null (the default) keeps the one cap for every runner [C7,#9500]. */
+export function censusJobsPerRunnerQuiet() {
+  const jobs = loadMachineSettings().census?.jobsPerRunnerQuiet;
+  return Number.isSafeInteger(jobs) && jobs >= 1 ? jobs : null;
+}
+
+/** Whether jobs.avoidRunners is on: off by default; only an exact `true` makes claimJob skip the runners a job's offer names [C7,#9273]. */
+export function jobsAvoidRunnersEnabled() {
+  return loadMachineSettings().jobs?.avoidRunners === true;
+}
+
+/** Whether push.pinTooling is on: off by default; only an exact `true` makes a pre-push shard job carry the item gate's tooling pin [C7,#9373]. */
+export function pushPinToolingEnabled() {
+  return loadMachineSettings().push?.pinTooling === true;
+}
+
+/** Whether push.recordTiming is on: off by default; only an exact `true` makes a finished pre-push gate record its wall clock and per-shard times on the board [C7,U151,#9371]. */
+export function pushRecordTimingEnabled() {
+  return loadMachineSettings().push?.recordTiming === true;
+}
+
+/** Whether push.refuseUnsharded is on: off by default; only an exact `true` makes the pre-push hook refuse a push it cannot shard instead of running the one-command gate [C7,#9369]. */
+export function pushRefuseUnshardedEnabled() {
+  return loadMachineSettings().push?.refuseUnsharded === true;
+}
+
+/** Whether push.rerunFailedShardOnce is on: off by default; only an exact `true` lets the pre-push gate re-offer a failed shard once [C7,#9274]. */
+export function pushRerunFailedShardOnceEnabled() {
+  return loadMachineSettings().push?.rerunFailedShardOnce === true;
 }
 
 /** Run the full suite after each landed train batch only when this machine opted in. */
@@ -89,6 +387,14 @@ export function setGateRunnersOnly(enabled) {
     writeMachineSettings(next);
   } });
   return next;
+}
+
+/**
+ * The most seconds-worth of non-test time one runner trip may take before gate receipts report it, in milliseconds.
+ * Why 10 s: the warm trip measured on 15 Nov costs about 7 s, so the default is that plus about 40% margin for load.
+ */
+export function gateTripOverheadBudgetMs() {
+  try { return loadMachineSettings().gate?.tripOverheadBudgetMs ?? 10_000; } catch { return 10_000; }
 }
 
 /** Capture the runner wait deadline for a new run; later requeues retain that deadline. */
@@ -120,19 +426,10 @@ export function setWorkerBudget(budget) {
   return next;
 }
 
-/**
- * The board this machine's seats read over HTTP, or null for the local board: board.url and board.token [P7].
- * Why: a seat on another host has no board.sqlite; it reaches the board host's pullboard serve instead.
- * @returns {{ url: string, token: string } | null}
- */
-export function boardRemote() {
-  const board = loadMachineSettings().board;
-  return board?.url ? { url: board.url, token: board.token ?? '' } : null;
-}
 
 /**
- * Set board.url or board.token; the value off removes it, so seats use the local board again [P7].
- * @param {'url' | 'token'} key
+ * Set board.url, board.token or board.commits; the value off removes it, so seats use the local board again [P7].
+ * @param {'url' | 'token' | 'commits'} key
  * @param {string} value
  */
 export function setBoardRemote(key, value) {
@@ -188,6 +485,309 @@ export function mainComparisonMode() {
 }
 
 /**
+ * Whether submit refuses at once when the frozen check names a test file the submitted commit lacks (#3095): off by
+ * default, so a submit queues its gate as before; only an exact `true` turns the refusal on.
+ */
+export function refuseMissingCheckFile() {
+  return loadMachineSettings().gate?.refuseMissingCheckFile === true;
+}
+
+/**
+ * Whether `pullboard worktree` refuses a seat folder under the OS temporary directory (#8513): off by default, so
+ * worktrees are made where they always were; only an exact `true` turns the refusal on.
+ */
+export function refuseTempWorktree() {
+  return loadMachineSettings().gate?.refuseTempWorktree === true;
+}
+
+/** Whether claim.keepWhileRunning is on: off by default; only an exact `true` keeps a claim whose holder has a test run, test or gate job in flight from being released as idle or stalled [C7,#9498]. */
+export function claimKeepWhileRunning() {
+  return loadMachineSettings().claim?.keepWhileRunning === true;
+}
+
+/** Whether claim.checkCeiling is on: off by default; only an exact `true` makes claim refuse a check whose measured time is over its ceiling [C7,#1273]. */
+export function claimCheckCeilingEnabled() {
+  return loadMachineSettings().claim?.checkCeiling === true;
+}
+
+/** Whether claim.refuseOffMainHead is on: off by default; only an exact `true` makes claim refuse a folder whose HEAD is not on main [C7,#9104]. */
+export function refuseOffMainHead() {
+  return loadMachineSettings().claim?.refuseOffMainHead === true;
+}
+
+/** Whether freezing a bar refuses an empty criterion (#9443): off by default; only an exact `true` turns it on. */
+export function refuseEmptyBar() {
+  return loadMachineSettings().freeze?.refuseEmptyBar === true;
+}
+
+/** Whether verify.soloLowStakes is on (#966): off by default; only an exact `true` lets a low-stakes row be self-accepted when every check is machine-run, red before and green after. */
+export function soloLowStakesEnabled() {
+  return loadMachineSettings().verify?.soloLowStakes === true;
+}
+
+/** Whether a landed reject's follow-up keeps its parent's check (#9637): off by default; only an exact `true` turns it on. */
+export function rejectKeepsCheck() {
+  return loadMachineSettings().verify?.rejectKeepsCheck === true;
+}
+
+/** Whether a joining seat's family label is canonicalised (#9681): off by default; only an exact `true` turns it on. */
+export function reviewCanonicalFamilies() {
+  return loadMachineSettings().review?.canonicalFamilies === true;
+}
+
+/** Whether a lane worktree may join the coordinator lane as a second seat (#10573): off by default; only an exact `true` turns it on, under the flat key "join.coordinatorSeat" or the nested form (#10669). */
+export function joinCoordinatorSeat() {
+  const settings = loadMachineSettings();
+  return settings['join.coordinatorSeat'] === true || settings.join?.coordinatorSeat === true;
+}
+
+/** Whether a coordinator move records its own session usage (#9685): off by default; only an exact `true` turns it on. */
+export function statsRecordCoordinatorUsage() {
+  return loadMachineSettings().stats?.recordCoordinatorUsage === true;
+}
+
+/** Whether a starved green review shouts the coordinator (#9682): off by default; only an exact `true` turns it on. */
+export function reviewStarveShout() {
+  return loadMachineSettings().review?.starveShout === true;
+}
+
+/** Whether a builder's next skips reviews while a seat in lane review is alive (#11946): off by default; only an exact `true` turns it on. */
+export function reviewBuilderOffers() {
+  return loadMachineSettings().review?.builderOffers === true;
+}
+
+/** Whether a review release must name why it was dropped (#8920): off by default; only an exact `true` turns it on. */
+export function reviewReleaseReasonsRequired() {
+  return loadMachineSettings().review?.releaseReasons === true;
+}
+
+/** Whether flakes.rereadRatchet is on (#9436): off by default; only an exact `true` lets a batch record re-read the flake ratchet in its write transaction. */
+export function flakesRereadRatchetEnabled() {
+  return loadMachineSettings().flakes?.rereadRatchet === true;
+}
+
+/** Whether test.statusOutcomes is on (#9085): off by default; only an exact `true` turns it on. */
+export function testStatusOutcomesEnabled() {
+  const group = loadMachineSettings().test;
+  return group?.statusOutcomes === true;
+}
+
+/** Whether test.loadRerun is on (#10597): off by default; only an exact `true` turns it on. */
+export function testLoadRerunEnabled() {
+  const group = loadMachineSettings().test;
+  return group?.loadRerun === true;
+}
+
+/** Whether test.retryStaleRecord is on (#10663): off by default; only an exact `true` turns it on. */
+export function testRetryStaleRecordEnabled() {
+  const group = loadMachineSettings().test;
+  return group?.retryStaleRecord === true;
+}
+
+/** Whether spec.requireFactQuote is on (#9551, #1124): off by default; only an exact `true` turns it on. */
+export function requireFactQuoteEnabled() {
+  return loadMachineSettings().spec?.requireFactQuote === true;
+}
+
+/** Whether spec.cascadeReject is on (#9341): off by default; only an exact `true` turns it on. */
+export function cascadeRejectEnabled() {
+  return loadMachineSettings().spec?.cascadeReject === true;
+}
+
+/** Whether engine.nameBehindDevice is on (#9418): off by default; a caller reads it and passes it to prepareEngineMove, since a move never reads a setting. */
+export function nameBehindDeviceEnabled() {
+  return loadMachineSettings().engine?.nameBehindDevice === true;
+}
+
+
+/** Whether landing.reofferTrunkBusy is on (#9102): off by default; only an exact `true` turns it on. */
+export function reofferTrunkBusyEnabled() {
+  return loadMachineSettings().landing?.reofferTrunkBusy === true;
+}
+
+/** The cap landing.staticParallelMax sets on static-check child processes at once (#9078), or null when unset: they run one at a time. */
+export function staticParallelMax() {
+  return loadMachineSettings().landing?.staticParallelMax ?? null;
+}
+
+/** Whether landing.adaptiveBatch is on (#9017): off by default; only an exact `true` turns it on. */
+export function adaptiveBatchEnabled() {
+  return loadMachineSettings().landing?.adaptiveBatch === true;
+}
+
+/** Whether the sentinel checks landing's own comparisons and stops (#10125): off by default; only an exact `true` turns it on. */
+export function landingSelfCheckEnabled() {
+  return loadMachineSettings().sentinels?.landingSelfCheck === true;
+}
+
+/** Whether the wait audit records who held a slow board write (#9118): off by default; only an exact `true` turns it on. */
+export function recordWriteHolderEnabled() {
+  return loadMachineSettings().sentinels?.recordWriteHolder === true;
+}
+
+/** Whether landing.squash is on (#9217): off by default; only an exact `true` turns it on. */
+export function landingSquashEnabled() {
+  return loadMachineSettings().landing?.squash === true;
+}
+
+/** Whether status.showUsefulBuilders is on: off by default; only an exact `true` makes status print the max useful builders line [C7,#8544]. */
+export function statusShowUsefulBuilders() {
+  return loadMachineSettings().status?.showUsefulBuilders === true;
+}
+
+/** Whether spec.commitOnApply is on (#9346): off by default; only an exact `true` turns it on. */
+export function commitOnApplyEnabled() {
+  return loadMachineSettings().spec?.commitOnApply === true;
+}
+
+/** Whether landing.strictFullSuite is on (#9323): off by default; only an exact `true` turns it on. */
+export function strictFullSuiteEnabled() {
+  return loadMachineSettings().landing?.strictFullSuite === true;
+}
+
+/** Whether builder advice reaches agents through next instead of shouts (#11703): off by default; only an exact `true` turns it on. */
+export function adviceThroughNextEnabled() {
+  return loadMachineSettings().health?.adviceThroughNext === true;
+}
+
+/** Whether the sentinel expires lapsed claims every minute (#8923): off by default; only an exact `true` turns it on. */
+export function lapsedSweepEnabled() {
+  return loadMachineSettings().health?.lapsedSweep === true;
+}
+
+/** Whether add and edit apply the bar path rules (#11738): off by default; only an exact `true` turns it on. */
+export function itemsBarRulesAtAdd() {
+  return loadMachineSettings().items?.barRulesAtAdd === true;
+}
+
+/** Whether add and edit refuse a new test path that mirrors no source file (#10629): off by default; only an exact `true` turns it on. */
+export function itemsTestMirrorAtAdd() {
+  return loadMachineSettings().items?.testMirrorAtAdd === true;
+}
+
+/** Whether add.warnUnnamedTest is on (#9303): off by default; only an exact `true` turns it on. */
+export function addWarnUnnamedTest() {
+  return loadMachineSettings().add?.warnUnnamedTest === true;
+}
+
+/** Whether an item released twice is held for the coordinator: off by default; only an exact `true` turns it on. */
+export function reviewHoldAfterTwoReleases() {
+  return loadMachineSettings().review?.holdAfterTwoReleases === true;
+}
+
+/** Whether an untouched release counts toward the route-up rule (#9759): off by default; only an exact `true` turns it on. */
+export function releaseRerouteUntouched() {
+  return loadMachineSettings().release?.rerouteUntouched === true;
+}
+
+/** Whether a stale release compares only the released item's own events (#10598): off by default; only an exact `true` turns it on. */
+export function releaseStaleItemRevision() {
+  return loadMachineSettings().release?.staleItemRevision === true;
+}
+
+/** Whether a settled hold lifts when main moves (#9699, on by default since #12474): only an exact `false` in the settings file turns it off. */
+export function holdsLiftSettled() {
+  return loadMachineSettings().holds?.liftSettled !== false;
+}
+
+/**
+ * Whether an item hold must name an owner and records a deadline (#8539): off by default, so holds are unchanged; only an
+ * exact `true` turns it on.
+ */
+export function holdsRequireOwner() {
+  return loadMachineSettings().holds?.requireOwner === true;
+}
+
+/**
+ * Whether next --take restores the pinned head of a returned item into the new item folder (#9689): off by default, so
+ * next --take claims exactly as before; only an exact `true` turns it on.
+ */
+export function nextAdoptPreserved() {
+  return loadMachineSettings().next?.adoptPreserved === true;
+}
+
+/**
+ * Whether next lists the shouts and rulings that name the item it hands out (#8787): off by default, so next prints exactly
+ * what it did before; only an exact `true` turns it on.
+ */
+export function nextItemNotices() {
+  return loadMachineSettings().next?.itemNotices === true;
+}
+
+/** Whether next fills a label below its declared minimum first (#9164): off by default; only an exact `true` turns it on. */
+export function nextLabelBounds() {
+  return loadMachineSettings().next?.labelBounds === true;
+}
+
+/**
+ * Whether an idle next lists the waiting items and what each waits on (#2958): off by default, so an idle answer prints
+ * exactly what it did before; only an exact `true` turns it on.
+ */
+export function nextIdleBlockers() {
+  return loadMachineSettings().next?.idleBlockers === true;
+}
+
+/**
+ * The builder cap behind next.capBuilders (#8545): the most seats that may hold a claim at once before next offers a review
+ * instead of a build; 0 (default) is off, and anything but a positive whole number is off, so a damaged value never starves builds.
+ */
+export function nextCapBuilders() {
+  const cap = loadMachineSettings().next?.capBuilders;
+  return Number.isInteger(cap) && cap > 0 ? cap : 0;
+}
+
+/** Whether next offers an item only to a seat on the tier the project's tiers route it to (#8800): off by default; only an exact `true` turns it on. */
+export function nextRouteByTier() {
+  return loadMachineSettings().next?.routeByTier === true;
+}
+
+/**
+ * Whether heavy local commands (cells-plan --moved/--check, pullboard check, the run-tests local fallback) wait in the local
+ * resource line above machine.loadCeiling (#10139): off by default; only an exact `true` turns it on. Callers pass the settings
+ * to withHeavyLocalWork because packages/resources cannot import this cell.
+ */
+export function heavyLocalHoldEnabled() {
+  return loadMachineSettings().machine?.holdHeavyAboveLoad === true;
+}
+
+/**
+ * Whether next offers a light seat an open light-shaped strong item when no light item is free (#9568): off by default, so
+ * next routes items as before; only an exact `true` turns it on.
+ */
+export function nextLightShapedStrong() {
+  return loadMachineSettings().next?.lightShapedStrong === true;
+}
+
+/**
+ * Whether next hands no new claim while the machine load is above machine.loadCeiling (#9703): off by default, so next hands
+ * claims as before; only an exact `true` turns it on.
+ */
+export function nextHoldAboveLoad() {
+  return loadMachineSettings().next?.holdAboveLoad === true;
+}
+
+/**
+ * Whether next passes over an item whose readiness command exits non-zero (#8793): off by default, so next offers items as
+ * before; only an exact `true` turns it on.
+ */
+export function nextReadinessCheck() {
+  return loadMachineSettings().next?.readinessCheck === true;
+}
+
+/** Whether a claiming next reads the seat's index path from facts it already holds, not from a Git launch (#9853): off by default; only an exact `true` turns it on. */
+export function nextOneGitRead() {
+  return loadMachineSettings().next?.oneGitRead === true;
+}
+
+/**
+ * Whether next keeps each readiness result for the main commit it ran on (#8794): off by default, so next reruns the
+ * command on every call; only an exact `true` turns it on.
+ */
+export function nextReadinessCache() {
+  return loadMachineSettings().next?.readinessCache === true;
+}
+
+/**
  * Where a queued submit's authorization source checks run when a runner is registered: `runner` (default) puts them in
  * the gate's one runner analysis job beside doctrine, cells, static and selection; `local` keeps them on this machine as
  * before #5674. Anything but an exact `local` is the default, so a damaged value never moves work back here [C7].
@@ -197,35 +797,12 @@ export function submitAuthorizationMode() {
 }
 
 /**
- * How a runner job is watched: `pull` (default) offers each job as a row a runner takes and waits on a shared status
- * mirror in the caller; `controller` holds one process per job until its result [C7,P7,#5465]. Why pull by default: a
- * fresh board's gate then runs on the zero-setup loopback runner, so no command holds this machine while it runs.
+ * How a runner job is watched: always `pull`, which offers each job as a row a runner takes and waits on a shared status
+ * mirror in the caller; the controller value is gone from the settings schema [C7,P7,#5465]. Why pull: a fresh board's
+ * gate runs on the zero-setup loopback runner, so no command holds this machine while it runs.
  */
 export function runnerDispatchMode() {
-  return loadMachineSettings().gate?.runnerDispatch === 'controller' ? 'controller' : 'pull';
-}
-
-/**
- * The pull-gate pilot from gate.pullPilot: the items named, and the percentage of other items, whose submits take the
- * pull gate while gate.runnerDispatch stays controller [P7]. Absent or empty, the pilot is off.
- * @returns {{ items: number[], share: number }}
- */
-export function pullPilot() {
-  const pilot = loadMachineSettings().gate?.pullPilot;
-  return { items: pilot?.items ?? [], share: pilot?.share ?? 0 };
-}
-
-/**
- * Whether one item's submit takes the pull gate: always under gate.runnerDispatch pull; under controller only when the
- * pilot names the item or the item falls in the pilot's share [P7]. The share is chosen by a hash of the item number,
- * so every resubmit of one item takes the same path and a queued gate job is never stranded by a coin flip.
- * @param {number} item
- */
-export function pullGateFor(item) {
-  if (runnerDispatchMode() === 'pull') return true;
-  const { items, share } = pullPilot();
-  if (items.includes(Number(item))) return true;
-  return share > 0 && createHash('sha256').update(`pull-pilot:${item}`).digest().readUInt32BE(0) % 10_000 < share * 100;
+  return 'pull';
 }
 
 /**
@@ -246,13 +823,50 @@ export function localLoadShare() {
 }
 
 /**
- * The mode the board's runner job queue serves in: pull under gate.runnerDispatch pull or while a pull pilot is on, so
- * runners can take the pilot's gate jobs; controller otherwise [P7]. Landing and runner runs keep runnerDispatchMode.
+ * How many local `pullboard gate --static` runs this machine admits at once: gate.staticSlots, default 2. Why: each run
+ * is about a minute of full-CPU tree work, and 14 at once drove a Mac to load 104; a waiting run queues instead [C7,#8501].
+ * With gate.staticLoadAdmission on it is 1 while `load` (1-minute average) is above twice `cores`; both default to this machine's.
+ *
+ * @param {{ load?: number, cores?: number }} [machine] - Injected load and core count, for tests.
  */
-export function jobQueueMode() {
-  if (runnerDispatchMode() === 'pull') return 'pull';
-  const { items, share } = pullPilot();
-  return items.length || share > 0 ? 'pull' : 'controller';
+export function staticCheckSlots({ load = loadavg()[0], cores = availableParallelism() } = {}) {
+  const slots = loadMachineSettings().gate?.staticSlots;
+  const configured = Number.isSafeInteger(slots) && slots > 0 ? slots : 2;
+  return staticLoadAdmissionOn() && load > 2 * cores ? 1 : configured;
+}
+
+/**
+ * Whether local static admission drops to one slot while machine load is above twice the core count: gate.staticLoadAdmission, default off.
+ * Why: slots cap concurrent runs but not the load others already put on the machine, and a pool hold ran 3 min past its budget under load [C7,#8735].
+ */
+export function staticLoadAdmissionOn() {
+  return loadMachineSettings().gate?.staticLoadAdmission === true;
+}
+
+/**
+ * Whether a green local `pullboard gate --static` is kept for its exact clean tree and main: gate.staticMemo, default off.
+ * Why: a refused submit is usually resubmitted on the same tree, and its static rerun repeated a green minute of full CPU [C7].
+ */
+export function staticMemoOn() {
+  return loadMachineSettings().gate?.staticMemo === true;
+}
+
+/**
+ * Whether the always-run static registry refuses a changed test that adds an unclassified file-board open: gate.boardOpensCheck, default off.
+ * Why: the open guard otherwise runs only when its own test is selected, so a new unannotated open could land unseen [C7].
+ */
+export function boardOpensCheckOn() {
+  return loadMachineSettings().gate?.boardOpensCheck === true;
+}
+
+/** Whether `pullboard serve` also answers runner pulls at /pull/ (#8765): off by default; only an exact `true` turns it on. */
+export function servePullRoute() {
+  return loadMachineSettings().serve?.pullRoute === true;
+}
+
+/** Whether `pullboard serve` runs the serve-restart trial: off by default; only an exact `true` of serve.restartTrial turns it on [C7]. */
+export function serveRestartTrial() {
+  return loadMachineSettings().serve?.restartTrial === true;
 }
 
 /**
@@ -307,12 +921,12 @@ export function relayOfferEnabled() {
 /** Atomically replace machine settings without exposing a partial JSON file. */
 function writeMachineSettings(settings) {
   const file = machineSettingsFile();
-  mkdirSync(dirname(file), { recursive: true });
+  fileSystem.mkdir(dirname(file), { recursive: true });
   const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    writeFileSync(temporary, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
-    renameSync(temporary, file);
-  } finally { rmSync(temporary, { force: true }); }
+    fileSystem.writeFile(temporary, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
+    fileSystem.rename(temporary, file);
+  } finally { fileSystem.rm(temporary, { force: true }); }
 }
 
 /**
@@ -321,7 +935,7 @@ function writeMachineSettings(settings) {
  */
 export function setPersonSetting(key, text) {
   const value = parsePersonSet(key, text);
-  if (PERSON_SET[key] === 'folder' && value !== undefined && !statSync(value, { throwIfNoEntry: false })?.isDirectory()) {
+  if (PERSON_SET[key] === 'folder' && value !== undefined && !fileSystem.stat(value, { throwIfNoEntry: false })?.isDirectory()) {
     throw new Refused('BAD_MACHINE_SETTINGS', `scratch must be an absolute folder that exists, or off; run pullboard settings scratch <folder>|off`);
   }
   const settings = structuredClone(loadMachineSettings());
@@ -329,13 +943,26 @@ export function setPersonSetting(key, text) {
   const parents = names.slice(0, -1).reduce((node, name) => (node[name] = node[name] && typeof node[name] === 'object' ? node[name] : {}), settings);
   if (value === undefined) delete parents[names.at(-1)]; else parents[names.at(-1)] = value;
   const file = machineSettingsFile();
-  const before = existsSync(file) ? readFileSync(file) : null;
+  const before = fileSystem.exists(file) ? fileSystem.readFile(file, null) : null;
   writeMachineSettings(settings);
   try { loadMachineSettings(); } catch (error) {
-    if (before) writeFileSync(file, before, { mode: 0o600 }); else rmSync(file, { force: true });
+    if (before) fileSystem.writeFile(file, before, { mode: 0o600 }); else fileSystem.rm(file, { force: true });
     throw error;
   }
   return settings;
+}
+
+/** Store the person's yes or no to the release-check question as update.check in the machine settings file, keeping every other setting [O1,C7,#12108]. */
+export function recordUpdateCheckAnswer(yes) {
+  if (typeof yes !== 'boolean') throw new Refused('BAD_MACHINE_SETTINGS', 'the release-check answer is yes or no');
+  const settings = loadMachineSettings();
+  writeMachineSettings({ ...settings, update: { ...settings.update, check: yes } });
+  return yes;
+}
+
+/** Whether the person has already answered the release-check question: true only once an answer wrote update.check [O1,C7,#12108]. */
+export function updateCheckAsked() {
+  return typeof loadMachineSettings().update?.check === 'boolean';
 }
 
 /** Persist an explicitly configured canary without changing any board's credentials or project policy. */
@@ -353,7 +980,7 @@ export function setLandingPool(board, enabled) {
   const settings = loadMachineSettings();
   const pools = new Set(settings.landing?.pools ?? []);
   if (enabled) pools.add(board); else pools.delete(board);
-  const next = { ...settings, landing: { pools: [...pools].sort() } };
+  const next = { ...settings, landing: { ...settings.landing, pools: [...pools].sort() } };
   writeMachineSettings(next);
   return next;
 }
@@ -438,6 +1065,17 @@ export function setClauseInspection(enabled) {
   return next;
 }
 
+/**
+ * Turn runners.localWake on or off, keeping every other machine setting.
+ * Why a writer: the key is stored flat ("runners" is the runner list), so setPersonSetting's nested path cannot write it [C7,#10418].
+ */
+export function setLocalWake(enabled) {
+  if (typeof enabled !== 'boolean') throw new Refused('BAD_MACHINE_SETTINGS', 'runners.localWake must be true or false');
+  const next = { ...loadMachineSettings(), 'runners.localWake': enabled };
+  writeMachineSettings(next);
+  return next;
+}
+
 /** Opt in to runner slots computed from each runner's measured cores and memory, preserving other gate settings. */
 export function setGateMeasuredSlots(enabled) {
   if (typeof enabled !== 'boolean') throw new Refused('BAD_MACHINE_SETTINGS', 'gate.measuredSlots must be true or false; run pullboard settings gate.measuredSlots on|off');
@@ -517,6 +1155,11 @@ export function setRunnerDrain(host, drain) {
   }, { observation: true });
 }
 
+/** How long a queued gate job waits, in milliseconds, before it outranks shard jobs (gate.gateAgedMinutes, 5 minutes by default) [C7]. */
+export function gateAgedMs() {
+  return (loadMachineSettings().gate?.gateAgedMinutes ?? 5) * 60_000;
+}
+
 /**
  * The share of each runner's slots every job class keeps (gate.jobReserve), or null: unset keeps today's claim order,
  * set makes a claim take the highest class first while each class keeps its reserve [C7].
@@ -565,15 +1208,95 @@ export function boardKeyFile() {
 export function boardKey() {
   const file = boardKeyFile();
   let key;
-  try { key = readFileSync(file, 'utf8').trim(); }
+  try { key = fileSystem.readFile(file, 'utf8').trim(); }
   catch (error) {
     if (error.code !== 'ENOENT') throw error;
-    mkdirSync(machineHome(), { recursive: true, mode: 0o700 });
-    try { writeFileSync(file, `${randomBytes(24).toString('base64url')}\n`, { mode: 0o600, flag: 'wx' }); }
+    fileSystem.mkdir(machineHome(), { recursive: true, mode: 0o700 });
+    try { fileSystem.writeFile(file, `${randomBytes(24).toString('base64url')}\n`, { mode: 0o600, flag: 'wx' }); }
     catch (raced) { if (raced.code !== 'EEXIST') throw raced; }
-    key = readFileSync(file, 'utf8').trim();
+    key = fileSystem.readFile(file, 'utf8').trim();
   }
-  chmodSync(file, 0o600);
+  fileSystem.chmod(file, 0o600);
   if (!/^[A-Za-z0-9_-]{24,128}$/u.test(key)) throw new Refused('BAD_BOARD_KEY', `${file} does not hold a board key; delete it and run pullboard serve again to make a new one`);
   return key;
+}
+
+/** Whether board.archiveEvents is on (#9334): off by default; only an exact `true` turns it on. */
+export function archiveEventsEnabled() {
+  return loadMachineSettings().board?.archiveEvents === true;
+}
+
+/** Whether board.hotState is on (#9338): off by default; only an exact `true` turns it on. */
+export function hotStateEnabled() {
+  return loadMachineSettings().board?.hotState === true;
+}
+
+/** Whether board.crossProcessWrites is on (#9814, #8163): off by default; only an exact `true` turns it on. */
+export function readCrossProcessWrites() {
+  return loadMachineSettings().board?.crossProcessWrites === true;
+}
+
+/** Whether state.milestoneDelta is on (#9846, #9597): off by default; only an exact `true` turns it on. */
+export function milestoneDeltaEnabled() {
+  return loadMachineSettings().state?.milestoneDelta === true;
+}
+
+/** Whether watch.quietReads is on (#9843, #9618): off by default; only an exact `true` turns it on. */
+export function watchQuietReadsEnabled() {
+  return loadMachineSettings().watch?.quietReads === true;
+}
+
+/** Whether api.codeStampCache is on (#9679): off by default; only an exact `true` turns it on. */
+export function codeStampCacheEnabled() {
+  return loadMachineSettings().api?.codeStampCache === true;
+}
+
+/** Whether landing.reuseContractResults is on (#9301): off by default; only an exact `true` turns it on. */
+export function reuseContractResultsEnabled() {
+  return loadMachineSettings().landing?.reuseContractResults === true;
+}
+
+/** Whether landing.stallStop is on (#8749): off by default; only an exact `true` turns it on. */
+export function stallStopEnabled() {
+  return loadMachineSettings().landing?.stallStop === true;
+}
+
+/** Whether landing.parallelGates is on (#9747): off by default; only an exact `true` turns it on. */
+export function parallelGatesEnabled() {
+  return loadMachineSettings().landing?.parallelGates === true;
+}
+
+/** Whether landing.asyncFetch is on (#9516): off by default; only an exact `true` turns it on. */
+export function asyncFetchEnabled() {
+  return loadMachineSettings().landing?.asyncFetch === true;
+}
+
+/** Whether gate.pulledProfilePaths is on (#9614): off by default; only an exact `true` turns it on. */
+export function pulledProfilePathsEnabled() {
+  return loadMachineSettings().gate?.pulledProfilePaths === true;
+}
+
+/** Whether relay.queueOnFailure is on (#9410): off by default; only an exact `true` turns it on. */
+export function relayQueueOnFailureEnabled() {
+  return loadMachineSettings().relay?.queueOnFailure === true;
+}
+
+/** Whether relay.renewAfterSync is on (#9330): off by default; only an exact `true` turns it on. */
+export function renewAfterSyncEnabled() {
+  return loadMachineSettings().relay?.renewAfterSync === true;
+}
+
+/** Whether landing.reuseGateReceipts is on (#9243): off by default; only an exact `true` turns it on. */
+export function reuseGateReceiptsEnabled() {
+  return loadMachineSettings().landing?.reuseGateReceipts === true;
+}
+
+/** Whether review.relaxRequiredFamily is on [C7]: off by default; only an exact `true` turns it on. */
+export function relaxRequiredFamilyEnabled() {
+  return loadMachineSettings().review?.relaxRequiredFamily === true;
+}
+
+/** Whether line.tune is on (#1099): off by default; only an exact `true` lets the line controller tune its own knobs, until the replay bench proves it better. */
+export function lineTuneEnabled() {
+  return loadMachineSettings().line?.tune === true;
 }

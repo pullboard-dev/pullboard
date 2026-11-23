@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import * as store from '../../store/index.js';
-import { openCellBoard as openBoard } from '../../store/tests/fixtures/cell.js';
+import { openCellBoard as openBoard } from '../../board/tests/fixtures/cell-board.js';
 import { candidates } from '../index.js';
 
 /** A real scratch repo with one commit, and a real in-memory board. */
@@ -39,7 +39,7 @@ function select(t, dependencyStatus) {
   return candidates(board, root, base, 8, { listItems: () => listed });
 }
 
-test('clause 1: an accepted item whose dependency is withdrawn is selected; an open dependency still blocks WAITS_ON_ITEM [C7]', t => {
+test('landing.dependency.an-accepted-item-whose-dependency-is: clause 1: an accepted item whose dependency is withdrawn is selected; an open dependency still blocks WAITS_ON_ITEM [C7]', t => {
   const withdrawn = select(t, 'withdrawn');
   assert.ok(!withdrawn.blocked.some(entry => entry.code === 'WAITS_ON_ITEM'), JSON.stringify(withdrawn.blocked));
   assert.deepEqual(withdrawn.ready.map(item => item.item_id), [2]);

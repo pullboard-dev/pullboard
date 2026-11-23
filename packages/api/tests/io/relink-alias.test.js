@@ -5,13 +5,13 @@ import { writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fetchFresh } from '../../../../apps/cli/tests/fixtures/http.js';
-import { fixtureMachineSettings } from '../../../../apps/cli/tests/fixtures/testkit.js';
+import { fetchFresh } from '../../../sync/tests/fixtures/http.js';
+import { fixtureMachineSettings } from '../../../gate/tests/fixtures/testkit.js';
 import { boardId } from '../../../store/index.js';
 import { openBoardForRead } from '../../../store/index.js';
 import { cellProject } from '../../../store/tests/fixtures/cell.js';
-import { closeCellBoard } from '../../../store/tests/fixtures/cell.js';
-import { openCellBoard } from '../../../store/tests/fixtures/cell.js';
+import { closeCellBoard } from '../../../board/tests/fixtures/cell-board.js';
+import { openCellBoard } from '../../../board/tests/fixtures/cell-board.js';
 import { offerJob } from '../../index.js';
 import { serveApi } from '../../index.js';
 
@@ -22,7 +22,7 @@ const PREVIOUS = 'a'.repeat(32);
 
 /** Serve one temp board with a queued job, a pull-mode machine, and (optionally) the relink intent that names PREVIOUS. */
 async function served(t, { relink }) {
-  const project = cellProject(t);
+  const project = cellProject(t, { real: true });
   const board = openCellBoard(project.boardFile);
   let current;
   try { current = boardId(board); offerJob(board.db, { id: 'test:relink:one', kind: 'test', now: 1000 }); } finally { closeCellBoard(board); }
@@ -32,7 +32,8 @@ async function served(t, { relink }) {
   }
   const home = join(project.dir, 'machine-home');
   mkdirSync(home, { recursive: true });
-  fixtureMachineSettings(home, { gate: { runnerDispatch: 'pull' } });
+  // gate.fencedHop is on by default (3e125d823d) and this journey serves no hop table: the relink answer is the subject, not the hop [C7].
+  fixtureMachineSettings(home, { gate: { runnerDispatch: 'pull', fencedHop: false } });
   const saved = process.env.PULLBOARD_MACHINE_HOME;
   process.env.PULLBOARD_MACHINE_HOME = home;
   t.after(() => { if (saved === undefined) delete process.env.PULLBOARD_MACHINE_HOME; else process.env.PULLBOARD_MACHINE_HOME = saved; });
@@ -47,7 +48,7 @@ async function served(t, { relink }) {
   return { current, claim };
 }
 
-test('clause 1 [P7,H17]: a runner pointed at the id the relink names as previous claims a job from the board that carries the next id (#7772)', async (t) => {
+test('api.relink-alias.clause-h17-runner-pointed-relink: clause 1 [P7,H17]: a runner pointed at the id the relink names as previous claims a job from the board that carries the next id (#7772)', async (t) => {
   const { current, claim } = await served(t, { relink: true });
   const old = await claim(PREVIOUS);
   assert.equal(old.status, 200, JSON.stringify(old.body));
@@ -56,7 +57,7 @@ test('clause 1 [P7,H17]: a runner pointed at the id the relink names as previous
   assert.equal(again.status, 200, 'the current id still answers');
 });
 
-test('clause 1 [P7,H17]: with no relink naming it, an unknown id still answers NO_BOARD (#7772)', async (t) => {
+test('api.relink-alias.clause-h17-relink-naming-unknown: clause 1 [P7,H17]: with no relink naming it, an unknown id still answers NO_BOARD (#7772)', async (t) => {
   const { claim } = await served(t, { relink: false });
   const answer = await claim(PREVIOUS);
   assert.equal(answer.body.error?.code, 'NO_BOARD', JSON.stringify(answer.body));

@@ -1,13 +1,5 @@
 /** The block ledger: refusals that stopped someone's command. Not in refused.js, which the browser loads [C6]. */
-import {
-  appendFileSync,
-  closeSync,
-  existsSync,
-  fstatSync,
-  openSync,
-  readSync,
-  statSync,
-} from 'node:fs';
+import { fileSystemAdapter } from '../../../fs/index.js';
 import {
   join,
   resolve,
@@ -21,6 +13,8 @@ import {
   repoInfo,
 } from "../../../git/light.js";
 import { homedir } from 'node:os';
+
+const fs = fileSystemAdapter();
 
 /** The ledger of refusals that stopped someone's command, beside the board in Git's common folder. */
 export const BLOCKS_FILE = join('pullboard', 'blocks.jsonl');
@@ -36,8 +30,8 @@ export const BLOCKS_FILE = join('pullboard', 'blocks.jsonl');
 export function recordBlock(commonDir, block) {
   const folder = join(commonDir, 'pullboard');
   // A repository without a board has no ledger yet; the refusal itself still prints.
-  if (!existsSync(folder)) return false;
-  appendFileSync(join(commonDir, BLOCKS_FILE), JSON.stringify({ ...block, ...(block.moveKey ? { id: randomUUID() } : {}) }) + '\n');
+  if (!fs.exists(folder)) return false;
+  fs.appendFile(join(commonDir, BLOCKS_FILE), JSON.stringify({ ...block, ...(block.moveKey ? { id: randomUUID() } : {}) }) + '\n');
   return true;
 }
 
@@ -45,25 +39,30 @@ export function recordBlock(commonDir, block) {
 const TAIL_SLACK_MS = 3_600_000;
 
 /**
- * The ledger text from `offset` to the end. A read that starts mid-file drops its first partial line.
+ * The ledger bytes from `offset` to the end, read once into an unfilled buffer and cut to what was read.
  *
  * @param {string} file
  * @param {number} offset
- * @returns {string}
+ * @returns {Buffer}
  */
-function readFrom(file, offset) {
-  const fd = openSync(file, 'r');
+export function readLedgerBytes(file, offset) {
+  const fd = fs.open(file, 'r');
   try {
-    const bytes = Buffer.alloc(fstatSync(fd).size - offset);
+    const bytes = Buffer.allocUnsafe(Math.max(0, fs.fstat(fd).size - offset));
     let length = 0;
     while (length < bytes.length) {
-      const count = readSync(fd, bytes, length, bytes.length - length, offset + length);
+      const count = fs.read(fd, bytes, length, bytes.length - length, offset + length);
       if (count === 0) break;
       length += count;
     }
-    const text = bytes.subarray(0, length).toString('utf8');
-    return offset > 0 ? text.slice(text.indexOf('\n') + 1) : text;
-  } finally { closeSync(fd); }
+    return bytes.subarray(0, length);
+  } finally { fs.close(fd); }
+}
+
+/** The ledger text in `bytes` read from `offset`; a read that starts mid-file drops its first partial line. */
+function ledgerText(bytes, offset) {
+  const text = bytes.toString('utf8');
+  return offset > 0 ? text.slice(text.indexOf('\n') + 1) : text;
 }
 
 /**
@@ -124,19 +123,25 @@ function stampOf(line) {
  * only drop another key from a returned block's pending keys, never the block itself.
  *
  * @param {string} commonDir
- * @param {{ since?: Date, mentioning?: string[] }} [options]
+ * @param {{ since?: Date, mentioning?: string[], read?: (file: string, offset: number) => Buffer }} [options] - `read` replaces the
+ *   ledger reader, for a test that counts reads.
  * @returns {any[]}
  */
-export function readBlocks(commonDir, { since, mentioning } = {}) {
+export function readBlocks(commonDir, { since, mentioning, read = readLedgerBytes } = {}) {
   const file = join(commonDir, BLOCKS_FILE);
-  if (!existsSync(file)) return [];
+  if (!fs.exists(file)) return [];
   const from = since ? since.getTime() : -Infinity;
-  const size = statSync(file).size;
+  const size = fs.stat(file).size;
   let text;
-  for (let window = 262_144; ; window *= 2) {
+  if (!since) {
+    // With no bound every line counts, so the whole ledger is read once; a ledger naming none of the words is never decoded.
+    const bytes = read(file, 0);
+    if (mentioning && !mentioning.some(word => bytes.includes(word))) return [];
+    text = ledgerText(bytes, 0);
+  } else for (let window = 262_144; ; window *= 2) {
     const offset = Math.max(0, size - window);
-    text = readFrom(file, offset);
-    if (offset === 0 || since && reachesBefore(text, from - TAIL_SLACK_MS)) break;
+    text = ledgerText(read(file, offset), offset);
+    if (offset === 0 || reachesBefore(text, from - TAIL_SLACK_MS)) break;
   }
   if (mentioning && !mentioning.some(word => text.includes(word))) return [];
   const blocks = new Map();
@@ -240,7 +245,7 @@ export function blockOwner(audience, info) {
 export function blocksMayClear(io) {
   let info;
   try { info = repoInfo(io.cwd); } catch { return false; }
-  return existsSync(join(info.commonDir, BLOCKS_FILE)) && blockMoveKeys(io).length > 0;
+  return fs.exists(join(info.commonDir, BLOCKS_FILE)) && blockMoveKeys(io).length > 0;
 }
 
 /**
@@ -264,7 +269,7 @@ export async function clearCompletedBlocks(io, { loadPersonCheck }, now = io.clo
     }
     const ids = matching.filter(block => owners.has(block.owner)).map(block => block.id);
     if (!ids.length) return;
-    appendFileSync(join(info.commonDir, BLOCKS_FILE), JSON.stringify({ kind: 'clear', at: now.toISOString(), ids, moveKeys }) + '\n');
+    fs.appendFile(join(info.commonDir, BLOCKS_FILE), JSON.stringify({ kind: 'clear', at: now.toISOString(), ids, moveKeys }) + '\n');
   } catch (error) { io.err(`pullboard: the move completed, but its earlier block could not be cleared (${error.message})`); }
 }
 
@@ -275,13 +280,15 @@ export async function clearCompletedBlocks(io, { loadPersonCheck }, now = io.clo
  * @param {string} commonDir
  * @param {Date} now
  * @param {{state: string, spend: number, limit: number|null, which: string|null}} [budget] a budgetState result, shown as one budget line
+ * @param {{allowance?: {known: boolean, percentLeft?: number, resetsAt?: string|number}, seat?: string}} [seatAllowance] a seat's allowance, shown as one allowance line when 20 percent or less is left
  */
-export function personBlockWords(commonDir, now, budget) {
+export function personBlockWords(commonDir, now, budget, seatAllowance) {
   return [
     ...readBlocks(commonDir, { since: new Date(now.getTime() - 86_400_000) })
       .filter(block => block.audience === 'person')
       .map(({ at, code, command, audience, reason, step }) => ({ at, code, command, audience, reason, step })),
     ...budgetWords(budget, now),
+    ...allowanceWords(seatAllowance?.allowance, seatAllowance?.seat, now),
   ];
 }
 
@@ -304,5 +311,28 @@ export function budgetWords(budget, now) {
     audience: 'person',
     reason: `Spend is $${budget.spend.toFixed(2)} of the $${budget.limit.toFixed(2)} ${period} budget${stop ? ': the limit is reached' : ''}.`,
     step: 'Raise the budget in the machine settings, or let the seats idle until the period ends.',
+  }];
+}
+
+/**
+ * The one allowance line Needs you shows for a seat with 20 percent of its allowance left or less, and the 5-percent line instead
+ * (never both) at 5 percent or less; more left, or an unknown allowance, shows none [N2]. A line, so nothing is written to the ledger.
+ *
+ * @param {{known: boolean, percentLeft?: number, resetsAt?: string|number}|undefined} allowance a seatAllowance result
+ * @param {string|undefined} seat the seat the allowance belongs to
+ * @param {Date} now
+ * @returns {Array<{at: string, code: string, command: string, audience: string, reason: string, step: string}>}
+ */
+export function allowanceWords(allowance, seat, now) {
+  if (!allowance?.known || !Number.isFinite(allowance.percentLeft) || allowance.percentLeft > 20) return [];
+  const low = allowance.percentLeft <= 5;
+  const resets = allowance.resetsAt === undefined || allowance.resetsAt === null ? 'at an unknown time' : `at ${new Date(allowance.resetsAt).toISOString()}`;
+  return [{
+    at: now.toISOString(),
+    code: low ? 'ALLOWANCE_LOW' : 'ALLOWANCE_WARN',
+    command: 'pullboard stats',
+    audience: 'person',
+    reason: `Seat ${seat ?? 'unknown'} has ${allowance.percentLeft} percent of its allowance left (${low ? '5' : '20'}-percent line); it resets ${resets}.`,
+    step: 'Let the seat idle until the allowance resets, or move its work to another seat.',
   }];
 }

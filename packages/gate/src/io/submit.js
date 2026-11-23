@@ -7,6 +7,9 @@ import { selectTestTiers } from './test/tier/selection.js';
 import { testTierProofFiles } from './test/tier/selection.js';
 import { testTierReport } from './test/tier/selection.js';
 import { requireSealedSkips } from './test/tier/selection.js';
+import { canaryTests } from './test/tier/selection.js';
+import { testSourceAt } from './test/tier/selection.js';
+import { narrowConfinedTiers } from './test/tier/narrow.js';
 import { startReceipt } from './receipt.js';
 import { dirname } from 'node:path';
 /** Concern-specific gate stage; public callers keep the gate facade. */
@@ -27,10 +30,7 @@ import {
   projectNeedsGui,
   testsNeedGui,
 } from './gui/admission.js';
-import {
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { fileSystemAdapter } from '../../../fs/index.js';
 import {
   join,
 } from 'node:path';
@@ -73,10 +73,15 @@ import {
   runProfiledShellAsync,
   safeLog,
 } from './execution.js';
+import { overlapStaticProofEnabled } from '../../../config/index.js';
+import { tableReplayEnabled } from '../../../config/index.js';
+import { gateComponentTier } from '../../../config/index.js';
 import { shardSlotOptions } from './shards/proof.js';
 import { shardStartupMs } from './shards/proof.js';
 import { freeRunnerSlots } from './shards/proof.js';
 import { proveBatches } from './shards/proof.js';
+
+const fs = fileSystemAdapter();
 import { reusedShardFiles } from './shards/proof.js';
 import { shardPassStore } from './shards/proof.js';
 import { plainCheckRun } from './shards/green.js';
@@ -87,12 +92,14 @@ import { whileGateRuns } from './progress.js';
 import {
   runStaticChecks,
 } from './static/check.js';
+import { staticFindingsOnMain } from './static/main-findings.js';
 /** Freeze submission execution policy with the same accepted-main floors at every origin and run. */
 export function submitGateConfig(config, accepted) {
-  return { ...config, gate: config.gate.trim() ? config.gate : accepted.gate, submitGate: accepted.submitGate, staticChecks: accepted.staticChecks,
+  return { ...config, gate: accepted.gate, submitGate: accepted.submitGate, staticChecks: accepted.staticChecks,
     submitInvariants: accepted.submitInvariants, submitDeferAbove: accepted.submitDeferAbove,
+    confinedImportSelection: accepted.confinedImportSelection,
     registryGuards: accepted.registryGuards,
-    ...(accepted.submitInvariants.length || accepted.registryGuards.length ? { affectedTests: accepted.affectedTests } : {}) };
+    ...(accepted.affectedTests?.trim() ? { affectedTests: accepted.affectedTests } : {}) };
 }
 
 /**
@@ -114,7 +121,10 @@ export function submitGatePlan(root, config, { base, trunk, changed, check, sour
   if (sourceAdvance && commit !== 'HEAD') throw new Refused('BAD_CONFIG', 'source-advance planning requires its actual execution checkout');
   const advancePlan = sourceAdvance ? sourceAdvancePlan(root, config, { base, changed, check }, { selectAffectedTests, selectTestTreeGuards }) : null;
   check = advancePlan ? advancePlan.criterion : check ? mappedCheck(root, check, { commit }) : check;
-  const testTiers = sourceAdvance ? null : selectTestTiers(root, { base, trunk, commit, changed, runner: config.affectedTests, auditOnly: config.landing?.auditOnly });
+  const wholeTiers = sourceAdvance ? null : selectTestTiers(root, { base, trunk, commit, changed, runner: config.affectedTests, auditOnly: config.landing?.auditOnly, componentTier: gateComponentTier() });
+  // confinedImportSelection comes from accepted main (submitGateConfig), so a branch cannot narrow its own gate; the cell tests it drops ride in owedFiles for landing [C7].
+  const testTiers = wholeTiers && narrowConfinedTiers(wholeTiers, { mode: config.confinedImportSelection, canary: canaryTests(root, commit),
+    read: file => testSourceAt(root, commit, file), select: files => selectAffectedTests(root, { base, trunk, commit, changed: files ?? changed }) }) || wholeTiers;
   const selection = testTiers ? { full: false, reason: 'units of unsealed packages and contracts at changed front doors; T3 journeys run per landing batch', files: testTiers.units } : advancePlan?.selection ?? (config.affectedTests
     ? placementSubmitSelection(root, selectAffectedTests(root, { base, trunk, commit, changed }), changed ?? [])
     : { full: true, reason: 'affected-test selection is not enabled for this project', files: [] });
@@ -122,7 +132,8 @@ export function submitGatePlan(root, config, { base, trunk, changed, check, sour
   const deferFullFallback = !testTiers && deferred && selection.full;
   // A selection over submitDeferAbove files moves to the landing gate, which runs every recorded file before the item lands.
   const deferSelection = !testTiers && deferred && !selection.full && Number.isSafeInteger(config.submitDeferAbove) && selection.files.length > config.submitDeferAbove;
-  const invariants = testTiers ? [] : advancePlan?.invariants ?? (deferred ? [...new Set(config.submitInvariants ?? [])].sort() : []);
+  // A project with no tier manifest runs its canary on every submit, deferred or not; tier units already carry it [C7,#10874].
+  const invariants = testTiers ? [] : advancePlan?.invariants ?? [...new Set([...(deferred ? config.submitInvariants ?? [] : []), ...canaryTests(root, commit)])].sort();
   const registryGuards = testTiers ? [] : advancePlan?.registryGuards ?? [...new Set([...selectRegistryGuards(root, config.registryGuards, { base, trunk, commit, changed, git }),
     ...selectTestTreeGuards(root, { base, trunk, commit, changed })])].sort();
   if ((invariants.length || registryGuards.length) && !config.affectedTests?.trim()) {
@@ -141,7 +152,7 @@ export function submitGatePlan(root, config, { base, trunk, changed, check, sour
   const phases = [...(check ? [{ role: 'criterion', command: check }] : []),
     ...(hasFinalProof ? [{ role: 'proof', command: proofCommand }] : [])];
   return { check, selection, deferred, deferFullFallback, deferSelection, invariants, registryGuards,
-    proofFiles, fullConfig, hasFinalProof, proofCommand, phases, testTiers, testRunner };
+    proofFiles, fullConfig, hasFinalProof, proofCommand, phases, testTiers, testRunner, ...(testTiers?.owedFiles?.length ? { owedFiles: testTiers.owedFiles } : {}) };
 }
 
 /**
@@ -162,7 +173,7 @@ export function reusedProofFiles(root, plan, runner = plan.testRunner) {
 }
 
 /** Decide whether a planned submit needs a browser or GUI slot; a remote analysis runs this beside its plan. */
-export async function submitGateAdmission(root, plan, { allowBrowserFreeChecks, onBrowserFallback, reusedFiles = [] }) {
+export async function submitGateAdmission(root, plan, { allowBrowserFreeChecks, onBrowserFallback, reusedFiles = [], needs = [] }) {
   const { check, selection, deferFullFallback, deferSelection } = plan;
   // Files whose recorded pass is reused run nowhere, so they ask for no browser or GUI slot [C7].
   const reused = new Set(reusedFiles);
@@ -174,7 +185,8 @@ export async function submitGateAdmission(root, plan, { allowBrowserFreeChecks, 
     : (selection.full || !allReused && (!allowBrowserFreeChecks || await testsNeedBrowser(root, proofFiles, { onFallback: onBrowserFallback })));
   const gui = (check ? await checkNeedsGui(root, check) : false)
     || ((selection.full && !deferFullFallback && !deferSelection) && projectNeedsGui(root)) || testsNeedGui(root, proofFiles);
-  return { browser: checkUsesBrowser || proofUsesBrowser, gui };
+  // An item that declares a need gets that slot even when no check or proof file asks [C7,#1888].
+  return { browser: checkUsesBrowser || proofUsesBrowser || (needs ?? []).includes('browser'), gui: gui || (needs ?? []).includes('gui') };
 }
 
 /** Retain all phase identities; conflicting observations never become an arbitrary file binding [V4,H16]. */
@@ -246,11 +258,11 @@ export function submitLogPath(outputRoot, outputLog) {
  * leaves a receipt without them, which review simply proves again.
  *
  * @param {string} root
- * @param {{check: string, proofContext?: any, onFailure?: any, trunk?: string|null, signatureCapture?: any, executionServices: any, outputRoot?: string, outputLog?: string, agent?: string, item?: string|number, kind?: string, timing?: boolean, signal?: AbortSignal, runnerAdmission?: object, browser?: boolean, gui?: boolean}} options
+ * @param {{timedShell?: string, check: string, proofContext?: any, onFailure?: any, trunk?: string|null, signatureCapture?: any, executionServices: any, outputRoot?: string, outputLog?: string, agent?: string, item?: string|number, kind?: string, timing?: boolean, signal?: AbortSignal, runnerAdmission?: object, browser?: boolean, gui?: boolean}} options
  * @returns {{check: string, promise: Promise<{run: any, lease: any}>, bind: (plan: {hasFinalProof: boolean, testTiers: boolean, reusePlan: string}) => void, abort: () => void}}
  */
 export function startCriterionRun(root, { check, proofContext, onFailure, trunk, signatureCapture, executionServices, outputRoot = root, outputLog,
-  agent, item = '', kind = 'submit', timing = false, signal, runnerAdmission = {}, browser = false, gui = false }) {
+  agent, item = '', kind = 'submit', timing = false, signal, runnerAdmission = {}, browser = false, gui = false, timedShell }) {
   const controller = new AbortController();
   if (signal?.aborted) controller.abort(signal.reason);
   else signal?.addEventListener('abort', () => controller.abort(signal.reason), { once: true });
@@ -270,7 +282,7 @@ export function startCriterionRun(root, { check, proofContext, onFailure, trunk,
     lease.proofReceiptIds = [];
     armed = lease;
     stamp();
-    const run = await runItemCheck(root, check, { waitMs: lease.waitMs, profileFile: `${checkLog}.profile.json`, gateLease: lease, stages: true, signal: controller.signal }, executionServices);
+    const run = await runItemCheck(root, check, { waitMs: lease.waitMs, profileFile: `${checkLog}.profile.json`, gateLease: lease, stages: true, timedShell, signal: controller.signal }, executionServices);
     // A timed-out check is the check's red and is never retried on another runner.
     return { run, lease };
   }, { executionServices, browser, gui, agent, item, kind, itemCheck: true, timing, signal: controller.signal, ...runnerAdmission });
@@ -301,10 +313,10 @@ function reusedCheckNote(lease) {
  *
  * @param {string} root
  * @param {any} config
- * @param {{base:string|null, trunk?:string, changed?:string[], check:string, timing?:boolean, agent?:string, item?:string|number, kind?:string, onWait?:(state:object)=>void, onBrowserFallback?:(decision:{file:string,reason:string})=>void}} options
+ * @param {{timedShell?: string, base:string|null, trunk?:string, changed?:string[], check:string, timing?:boolean, agent?:string, item?:string|number, kind?:string, onWait?:(state:object)=>void, onBrowserFallback?:(decision:{file:string,reason:string})=>void}} options
  * @returns {Promise<any>}
  */
-export async function runSubmitGate(root, config, { base, trunk, changed, check, timing = false, agent, item = '', kind = 'submit', onWait, onStart, onBrowserFallback, onFailure, proofContext, earlyCriterion, sourceAdvance = false, outputRoot = root, outputLog, runnerAdmission = {}, executionServices, signatureCapture, staticChecked = false, plan: planned, admission, crossRunTests = [], countTrials = true, onMachineryNote = text => process.stderr.write(text + '\n'),
+export async function runSubmitGate(root, config, { base, trunk, changed, check, timing = false, agent, item = '', kind = 'submit', onWait, onStart, onBrowserFallback, onFailure, proofContext, earlyCriterion, sourceAdvance = false, outputRoot = root, outputLog, runnerAdmission = {}, executionServices, withMainCheckout, signatureCapture, staticChecked = false, plan: planned, admission, crossRunTests = [], countTrials = true, tableReplay, timedShell, onMachineryNote = text => process.stderr.write(text + '\n'),
   planners = { plan: submitGatePlan, admission: submitGateAdmission }, signal }) {
 
   if (!config.gate.trim()) throw missingGate(root);
@@ -312,7 +324,22 @@ export async function runSubmitGate(root, config, { base, trunk, changed, check,
   if (trunk !== undefined && trunk !== null && !contains(root, trunk, mainPolicy(root).commit)) {
     throw new Refused('SUBMIT_PIN_NOT_MAIN', `submit pinned main ${trunk.slice(0, 12)}, which is not an ancestor of main; run pullboard submit again so it captures main`);
   }
-  if (!staticChecked) await runStaticChecks(root, config, { agent, item, onWait, onBrowserFallback, runnerAdmission, executionServices, artifactDirectory: outputLog ? dirname(outputLog) : undefined });
+  // gate.overlapStaticProof: the cells step runs beside the proof; its red result stops the proof and fails the gate [C7,#9576].
+  const overlap = !staticChecked && overlapStaticProofEnabled();
+  let staticRun = null;
+  let stopProof = null;
+  let staticKnownMain;
+  // gate.knownMainStatic: the static step reads main's own findings at the pinned main, so a red main also has never refuses the item [C7,#10564].
+  const mainFindings = withMainCheckout && loadMachineSettings().gate?.knownMainStatic === true
+    ? () => staticFindingsOnMain(root, config, trunk ?? mainPolicy(root).commit, { withMainCheckout }) : undefined;
+  if (overlap) {
+    stopProof = new AbortController();
+    signal = signal ? AbortSignal.any([signal, stopProof.signal]) : stopProof.signal;
+    staticRun = runStaticChecks(root, config, { agent, item, onWait, onBrowserFallback, runnerAdmission, executionServices, artifactDirectory: outputLog ? dirname(outputLog) : undefined, signal, mainFindings });
+    staticRun.catch(() => stopProof.abort());
+  } else if (!staticChecked) staticKnownMain = (await runStaticChecks(root, config, { agent, item, onWait, onBrowserFallback, runnerAdmission, executionServices, artifactDirectory: outputLog ? dirname(outputLog) : undefined, mainFindings }))?.knownMain;
+  // A changed move table must still agree with the board; the setting is off until the person turns it on [C7,#8073].
+  if (tableReplay && tableReplayEnabled()) await tableReplay({ root, changed });
   // A remote plan is reused only when it covers the required call-adjacent tests.
   const plan = planned ?? planners.plan(root, config, { base, trunk, changed, check, sourceAdvance, crossRunTests });
   const { selection, deferred, deferFullFallback, deferSelection, invariants, registryGuards,
@@ -329,7 +356,7 @@ export async function runSubmitGate(root, config, { base, trunk, changed, check,
   }
   for (const path of [...invariants, ...registryGuards]) {
     let file = false;
-    try { file = statSync(join(root, path)).isFile(); } catch { /* Missing or unreadable invariants refuse rather than silently disappearing. */ }
+    try { file = fs.stat(join(root, path)).isFile(); } catch { /* Missing or unreadable invariants refuse rather than silently disappearing. */ }
     if (!file) throw new Refused('BAD_CONFIG', `${invariants.includes(path) ? 'submitInvariants' : 'registryGuards'} file ${path} is missing or unreadable; restore it or update the list on accepted main`);
   }
   // A requeued proof reuses the frozen check's own lease and result instead of running the check again.
@@ -340,7 +367,7 @@ export async function runSubmitGate(root, config, { base, trunk, changed, check,
   const slotOptions = { executionServices, browser, gui, agent, item, kind, itemCheck: true, timing, onWait: progressingWait(onWait), signal, ...runnerAdmission };
   /** Red phases whose flake diagnostics wait until the gate's result is made and its slot is free. */
   const diagnostics = [];
-  const gateResult = await withGateSlot(root, async (lease) => {
+  const gateRun = withGateSlot(root, async (lease) => {
     lease.timingOperation = 'submit';
     // Observe the real grant before proof; both callbacks share the admission object and preserve its first witness.
     await onStart?.();
@@ -368,16 +395,16 @@ export async function runSubmitGate(root, config, { base, trunk, changed, check,
     /** Launch final proof under its own phase context while preserving its full-gate stamping rules. */
     const prove = async () => {
       if (!(proofFiles.length > 1 && !(!deferFullFallback && selection.full))) await gateLaneFree;
-      if (!deferFullFallback && selection.full) return fullGateRunAsync(root, fullConfig, false, { waitMs: proofWait, log: proofLog, gateLease: proofLease, stages: true, kind: 'submit', signal });
+      if (!deferFullFallback && selection.full) return fullGateRunAsync(root, fullConfig, false, { waitMs: proofWait, log: proofLog, gateLease: proofLease, stages: true, kind: 'submit', timedShell, signal });
       if (!proofFiles.length) return { isGreen: true, output: '', seconds: 0, isCached: false, log: '' };
       const filesCommand = files => affectedCommand(config, files);
       const command = filesCommand(proofFiles);
-      const options = { waitMs: proofWait, profileFile: `${proofLog}.profile.json`, gateLease: proofLease, stages: true, signal };
+      const options = { waitMs: proofWait, profileFile: `${proofLog}.profile.json`, gateLease: proofLease, stages: true, timedShell, signal };
       // The files run from a queue of batches every slot the gate gets pulls from; the one receipt still names the whole command [C7].
       const run = { ...await (proofFiles.length > 1
         ? runProfiledShardsAsync(root, command, options, execution => proveShards(execution, filesCommand))
         : runProfiledShellAsync(root, command, options)), isCached: false, log: proofLog };
-      writeFileSync(proofLog, run.output);
+      fs.writeFile(proofLog, run.output);
       if (plan.testTiers) requireTestTierAccount(run, proofFiles);
       return run;
     };
@@ -409,7 +436,7 @@ export async function runSubmitGate(root, config, { base, trunk, changed, check,
     if (separate && separate.check !== check) { separate.abort(); separate = null; }
     if (!separate && check && lease.runner) {
       separate = startCriterionRun(root, { check, proofContext, onFailure, trunk, signatureCapture, executionServices, outputRoot, outputLog,
-        agent, item, kind, timing, signal, runnerAdmission, browser, gui });
+        agent, item, kind, timing, signal, runnerAdmission, browser, gui, timedShell });
     }
     carriedCriterion = separate;
     separate?.bind({ hasFinalProof, testTiers: Boolean(plan.testTiers), reusePlan });
@@ -421,14 +448,14 @@ export async function runSubmitGate(root, config, { base, trunk, changed, check,
         const done = await separate.promise;
         criterionLease = done.lease;
         if (done.run.reusedGreen) onMachineryNote(reusedCheckNote(done.lease));
-        writeFileSync(checkLog, safeLog(done.run.output), { mode: 0o600 });
+        fs.writeFile(checkLog, safeLog(done.run.output), { mode: 0o600 });
         return done.run;
       }
       const run = check
-        ? await runItemCheck(root, check, { waitMs: lease.waitMs, profileFile: `${checkLog}.profile.json`, gateLease: criterionLease, stages: true, signal }, executionServices)
+        ? await runItemCheck(root, check, { waitMs: lease.waitMs, profileFile: `${checkLog}.profile.json`, gateLease: criterionLease, stages: true, timedShell, signal }, executionServices)
         : { isGreen: true, output: '', seconds: 0 };
       if (run.reusedGreen) onMachineryNote(reusedCheckNote(criterionLease));
-      if (check) writeFileSync(checkLog, safeLog(run.output), { mode: 0o600 });
+      if (check) fs.writeFile(checkLog, safeLog(run.output), { mode: 0o600 });
       return run;
     };
     // One remote lease holds one controller at a time: the proof's batches start on slots of their own beside the item
@@ -466,7 +493,7 @@ export async function runSubmitGate(root, config, { base, trunk, changed, check,
           executionSource: profiles.find(value => value.executionSource)?.executionSource } : {}),
       });
       refuseSandboxBlocked(proof);
-      return { ...proof, ...(criterion.timedOut || proof.timedOut ? { timedOut: true } : {}), executionRoot: proof.executionRoot ?? root, ...(criterion.cleanupUnverified || proof.cleanupUnverified ? { cleanupUnverified: true } : {}), log, seconds: Math.round((Date.now() - startedAt) / 1000), ...selection, files: proofFiles, registryGuards, ...(plan.testTiers ? { testTiers: plan.testTiers } : {}), ...(deferred ? { submitInvariants: invariants } : {}),
+      return { ...proof, ...(criterion.timedOut || proof.timedOut ? { timedOut: true } : {}), executionRoot: proof.executionRoot ?? root, ...(criterion.cleanupUnverified || proof.cleanupUnverified ? { cleanupUnverified: true } : {}), log, seconds: Math.round((Date.now() - startedAt) / 1000), ...selection, files: proofFiles, registryGuards, ...(plan.testTiers ? { testTiers: plan.testTiers } : {}), ...(plan.owedFiles ? { owedFiles: plan.owedFiles } : {}), ...(deferred ? { submitInvariants: invariants } : {}),
         ...(deferSelection ? { deferredFiles: selection.files, deferAbove: config.submitDeferAbove } : {}), deferred, deferFullFallback, check: receipt,
         profile, profilePath, proofProfilePath: proof.profilePath, proofLog: proof.log,
         ...(criterion.blockingVerdict || proof.blockingVerdict ? { phaseVerdicts: [criterion, proof].flatMap((phase, index) => phase.blockingVerdict ? [{
@@ -479,7 +506,7 @@ export async function runSubmitGate(root, config, { base, trunk, changed, check,
     const phase = plan.testTiers ? testTierReport(plan.testTiers) : deferFullFallback || deferSelection
       ? `submit invariants: ${invariants.length ? invariants.join(', ') : 'none'}; ${deferSelection ? `${selection.files.length} affected test files` : 'full suite'} deferred to the landing gate`
       : selection.full ? 'full gate' : 'affected tests';
-    writeFileSync(log, `item check:\n${criterion.output}\n${phase}:\n${proof.output}`);
+    fs.writeFile(log, `item check:\n${criterion.output}\n${phase}:\n${proof.output}`);
     if (!proof.isGreen && onFailure) diagnostics.push([proof, { root,
       command: !deferFullFallback && selection.full ? fullConfig.gate : affectedCommand(config, proofFiles), lease: proofLease }]);
     await recordRun(onFailure, proof);
@@ -490,7 +517,7 @@ export async function runSubmitGate(root, config, { base, trunk, changed, check,
     if (countTrials && criterion.isGreen && result.isGreen && observed.length) {
       try { trials = countTrialGate(outputRoot, { id: JSON.stringify(observed.sort()) }); } catch { /* A ledger failure cannot alter the recorded test proof. */ }
     }
-    if (trials.length) writeFileSync(log, `item check:\n${criterion.output}\n${phase}:\n${proof.output}\n${trials.join('\n')}\n`);
+    if (trials.length) fs.writeFile(log, `item check:\n${criterion.output}\n${phase}:\n${proof.output}\n${trials.join('\n')}\n`);
     result.refusalTrials = trials;
     // The span from the last test run's end through the merged result, so no time after the tests is unattributed [C7].
     recordSlotPhase('proof-finish', ranAt);
@@ -499,6 +526,11 @@ export async function runSubmitGate(root, config, { base, trunk, changed, check,
         ...(criterion.blockingVerdict ? { blockingVerdict: criterion.blockingVerdict, exitCode: criterion.exitCode, rawIsGreen: false, quarantineFailures: criterion.quarantineFailures } : {}),
         executionRoot: criterion.executionRoot ?? root, executionRunner: criterion.executionRunner, environment: criterion.environment, profile: criterion.profile } };
   }, slotOptions);
+  // The cells step is awaited after the proof's slot is free, so a one-slot gate cannot wait on itself; its red result refuses before any verdict returns [C7,#9576].
+  let gateResult;
+  try { gateResult = await gateRun; } catch (error) { stopProof?.abort(); throw error; }
+  if (staticRun) staticKnownMain = (await staticRun)?.knownMain;
+  if (staticKnownMain?.length) gateResult.staticKnownMain = staticKnownMain;
   // The verdict returns now: diagnostics are queued as flake-diagnose jobs and run in a slot of their own afterwards [C7].
   if (diagnostics.length) gateResult.diagnosing = (await startDiagnostics(root, onFailure, diagnostics, slotOptions)).done;
   return gateResult;

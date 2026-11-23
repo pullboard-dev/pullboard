@@ -32,13 +32,25 @@ import { nativeBoardPorts } from '../../../lib/index.js';
 
 const { relaySenderProblem } = nativeBoardPorts().enginePorts;
 
-test('the shouts tab counts shouts you have not seen [N26]', async () => {
+/**
+ * Read the board again until the page shows what a move just wrote. Why: a page read answers from the last build and the
+ * stream announces the next [A2,C7,#6850]; these pages have no stream, so they catch up as the stream does, bounded, and
+ * the assertion after it still fails if the move never shows.
+ */
+async function catchUp(page, shown) {
+  for (let reads = 0; reads < 100; reads += 1) {
+    await page.run('refresh()');
+    if (shown()) return;
+  }
+}
+
+test('cli.journeys-shout-shouts.the-shouts-tab-counts-shouts-you: the shouts tab counts shouts you have not seen [N26]', async () => {
   const box = machine();
   const alpha = project(box, 'alpha');
-  box.run(alpha.repo, 'shout', 'web', 'first');
-  box.run(alpha.repo, 'shout', 'web', 'second');
+  await box.runIn(alpha.repo, 'shout', 'web', 'first');
+  await box.runIn(alpha.repo, 'shout', 'web', 'second');
   const beta = project(box, 'beta');
-  box.run(beta.repo, 'shout', 'web', 'beta has its own');
+  await box.runIn(beta.repo, 'shout', 'web', 'beta has its own');
   const view = await startView(box);
   try {
     const store = storage();
@@ -46,22 +58,24 @@ test('the shouts tab counts shouts you have not seen [N26]', async () => {
     const page = await openPage(view, { store });
     assert.equal(count(page), '', 'the shouts there before the first look count as seen, not as 2');
 
-    box.run(alpha.web, 'shout', 'all', 'web-1 is on it');
-    await page.run('refresh()');
+    await box.runIn(alpha.web, 'shout', 'all', 'web-1 is on it');
+    await catchUp(page, () => count(page) === '1');
     assert.equal(count(page), '1', 'a shout since then counts');
     await page.click({ tab: 'shouts' });
     assert.equal(count(page), '', 'opening Shouts sees it');
-    box.run(alpha.web, 'shout', 'all', 'and done');
-    await page.run('refresh()');
+    await box.runIn(alpha.web, 'shout', 'all', 'and done');
+    // The mark moves to the newest shout the open Shouts tab shows, so read until the feed shows this one [C7].
+    await catchUp(page, () => page.show('feed').includes('and done'));
+    assert.ok(page.show('feed').includes('and done'), 'the open Shouts tab shows the shout that just arrived');
     assert.equal(count(page), '', 'a shout that arrives while Shouts is open is seen');
     await page.click({ tab: 'items' });
 
     // A shout lands while the page is closed: the reload counts it, and only it.
-    box.run(alpha.web, 'shout', 'all', 'while you were away');
+    await box.runIn(alpha.web, 'shout', 'all', 'while you were away');
     const reloaded = await openPage(view, { store });
     // The first read of a page takes the state the server keeps, from before this shout [A2,C7]; the live page's stream
     // then catches up by a delta. This page has no stream, so catch up as it does.
-    await reloaded.run('refresh()');
+    await catchUp(reloaded, () => count(reloaded) === '1');
     assert.equal(count(reloaded), '1', 'what was seen is remembered across a reload');
     await reloaded.click({ tab: 'shouts' });
     assert.equal(count(reloaded), '');
@@ -71,7 +85,7 @@ test('the shouts tab counts shouts you have not seen [N26]', async () => {
     earlier(alpha.repo, Date.now(), (board) => {
       for (let n = 1; n <= 41; n += 1) shoutOnBoard(board, { from: 'web-1', to: 'all', text: `burst ${n}`, lanes: ['web'] });
     });
-    await reloaded.run('refresh()');
+    await catchUp(reloaded, () => count(reloaded) === '41');
     assert.equal(count(reloaded), '41', 'every arrival counts, not just the forty loaded');
     const again = await openPage(view, { store });
     await again.run('refresh()'); // the stream's opening catch-up, as above
@@ -94,15 +108,15 @@ test('the shouts tab counts shouts you have not seen [N26]', async () => {
     await new Promise((done) => setTimeout(done, 600));
     await racing.run('refresh()');
     assert.equal(racing.element('proj-name').textContent, 'beta');
-    box.run(beta.repo, 'shout', 'web', 'beta moves on');
-    await racing.run('refresh()');
+    await box.runIn(beta.repo, 'shout', 'web', 'beta moves on');
+    await catchUp(racing, () => count(racing) === '1');
     assert.equal(count(racing), '1', 'the shout that came after counts');
   } finally {
     await view.stop();
   }
 });
 
-test('an empty feed says so on one line [N26]', async () => {
+test('cli.journeys-shout-shouts.an-empty-feed-says-so-on: an empty feed says so on one line [N26]', async () => {
   const box = machine();
   project(box, 'alpha');
   const view = await startView(box);
@@ -118,15 +132,15 @@ test('an empty feed says so on one line [N26]', async () => {
     await view.stop();
   }
 });
-test('a shout shows the evidence it carries [B22]', async () => {
+test('cli.journeys-shout-shouts.a-shout-shows-the-evidence-it: clause 2: a shout shows the evidence it carries [B22]', async () => {
   const box = machine();
   const alpha = project(box, 'alpha');
-  box.run(alpha.repo, 'add', 'web', 'Greeting', '--specs', 'G1', '--criterion', 'greets');
-  box.run(alpha.web, 'claim', '1'); // Evidence needs a bound item and commit, not a restated submit.
+  await box.runIn(alpha.repo, 'add', 'web', 'Greeting', '--specs', 'G1', '--criterion', 'greets');
+  await box.runIn(alpha.web, 'claim', '1'); // Evidence needs a bound item and commit, not a restated submit.
   const head = box.git(alpha.web, 'rev-parse', 'HEAD');
-  box.run(alpha.web, 'shout', 'all', 'the page loads in 80ms', '--evidence', 'receipt', '--outcome', 'measured <fast>', '--item', '1', '--commit', head.slice(0, 7));
-  box.run(alpha.web, 'shout', 'all', 'tried a cache', '--evidence', 'attempt', '--outcome', 'failed', '--item', '1', '--commit', 'HEAD');
-  box.run(alpha.web, 'shout', 'all', 'nothing to show');
+  await box.runIn(alpha.web, 'shout', 'all', 'the page loads in 80ms', '--evidence', 'receipt', '--outcome', 'measured <fast>', '--item', '1', '--commit', head.slice(0, 7));
+  await box.runIn(alpha.web, 'shout', 'all', 'tried a cache', '--evidence', 'attempt', '--outcome', 'failed', '--item', '1', '--commit', 'HEAD');
+  await box.runIn(alpha.web, 'shout', 'all', 'nothing to show');
   const view = await startView(box);
   try {
     const page = await openPage(view);
@@ -138,7 +152,7 @@ test('a shout shows the evidence it carries [B22]', async () => {
     assert.ok(after('the page loads in 80ms').startsWith(card('receipt', 'measured &lt;fast&gt;')), `what was measured, for which item, by whom, at which commit: ${after('the page loads in 80ms').slice(0, 400)}`);
     assert.ok(after('tried a cache').startsWith(card('attempt', 'failed')), 'and what was tried');
     assert.match(feed, /<b class="sx-id">#1<\/b><b class="sx-tt">Greeting<\/b>/, 'the opened conversation names the real item above its messages');
-    page.run("view.shoutThread = 'none'; render();");
+    page.run("view.shoutThread = 'from:web-1'; render();");
     const plain = page.show('feed');
     assert.ok(plain.includes('nothing to show</span>'), 'the No item conversation retains its native words');
     assert.doesNotMatch(plain, /class="receipt"/, 'a shout with no evidence has no receipt');
@@ -148,11 +162,12 @@ test('a shout shows the evidence it carries [B22]', async () => {
 });
 
 /** The person's own words carry the person's name, and only the view's secret can give it [N26,A9,B26]. */
-test('a shout from the view shows the person as its author [N26,A9]', { timeout: 60_000 }, async (t) => {
+test('cli.journeys-shout-shouts.a-shout-from-the-view-shows: a shout from the view shows the person as its author [N26,A9]', { timeout: 60_000 }, async (t) => {
   const box = machine();
   const alpha = project(box, 'alpha');
-  box.run(alpha.web, 'shout', 'all', 'web-1 is on the greeting');
+  await box.runIn(alpha.web, 'shout', 'all', 'web-1 is on the greeting');
   const view = await startView(box);
+  // Kept a real process: this case proves the standalone `pullboard serve` start-up and its board key, not a call's result.
   // The standalone API an agent can start with pullboard serve: a board key, never the person.
   const serve = spawn(process.execPath, [BIN, 'serve', '--port', '0', '--json'], { cwd: alpha.repo, env: box.env, stdio: ['ignore', 'pipe', 'pipe'] });
   t.after(() => { if (serve.exitCode === null) serve.kill('SIGTERM'); });
@@ -166,18 +181,19 @@ test('a shout from the view shows the person as its author [N26,A9]', { timeout:
     page.element('shout-to').value = 'web';
     page.element('shout-text').value = 'Web, keep it short';
     await page.fire('shout-form', 'submit');
-    await page.run('refresh()');
-    page.run("view.shoutThread = 'none'; render();");
+    await catchUp(page, () => { page.run("view.shoutThread = 'from:person'; render();"); return page.show('feed').includes('Web, keep it short'); });
     const cards = () => [...page.show('feed').matchAll(/<span class="sx-snd [a-z]+" title="([^"]*)"><i[^>]*><\/i><span class="sx-sn">([^<]*)<\/span><\/span><span class="sx-tx">(?:<span class="sx-mk[^>]*>[^<]*<\/span>)?([^<]*)<\/span>/g)].map((m) => m.slice(1));
+    // An item-less shout sits in its sender's own thread (5084b13705): the person's two words in theirs, web-1's in its own.
     assert.deepEqual(cards(), [
-      [`web-1 (${MACHINE_MODEL}) to coordinator and you`, 'web-1', 'web-1 is on the greeting'],
       ['you to coordinator', 'you', 'Hello from the person'],
       ['you to web', 'you', 'Web, keep it short'],
     ], 'the conversation keeps native author and recipient order, naming the model and recipient only on hover');
+    page.run("view.shoutThread = 'from:web-1'; render();");
+    assert.deepEqual(cards(), [[`web-1 (${MACHINE_MODEL}) to coordinator and you`, 'web-1', 'web-1 is on the greeting']], 'web-1 keeps its own thread, naming the model and recipient only on hover');
 
     const said = (events) => events.filter((event) => event.event_kind === 'shout').map((event) => event.event_by);
-    assert.deepEqual(said(JSON.parse(box.run(alpha.repo, 'log', '--json')).events), ['web-1', 'person', 'person'], 'pullboard log --json records the person as the author');
-    const lines = box.run(alpha.repo, 'log').split('\n').filter((line) => / shout /.test(line));
+    assert.deepEqual(said(JSON.parse(await box.runIn(alpha.repo, 'log', '--json')).events), ['web-1', 'person', 'person'], 'pullboard log --json records the person as the author');
+    const lines = (await box.runIn(alpha.repo, 'log')).split('\n').filter((line) => / shout /.test(line));
     assert.deepEqual(lines.map((line) => line.slice(21, 45).trim()), [`web-1 (${MACHINE_MODEL})`, 'person', 'person'], `pullboard log names the person: ${lines.join('\n')}`);
     assert.ok(lines.every((line) => !line.includes('coordinator (unknown)')), 'never as coordinator (unknown)');
 

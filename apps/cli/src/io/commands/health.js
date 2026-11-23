@@ -1,4 +1,4 @@
-import { recentReceipts } from '../../../../../packages/gate/index.js';
+import { recentReceipts } from '../../../../../packages/gate/heavy.js';
 import { runnerLossHealth } from '../../logic/runner/loss.js';
 import { runnerLossLines } from '../../logic/runner/loss.js';
 import { maintenanceTimerHealth } from '../worktree/maintenance/scheduler.js';
@@ -9,25 +9,33 @@ import { toolBuildLocation } from '../pinned/tool/build.js';
 import { unfinishedFolders } from '../item/folder.js';
 import { fileURLToPath } from 'node:url';
 /** The pullboard health command, in its own module so an item adding another command never edits these lines. */
-import { existsSync } from 'node:fs';
+import { fileSystemAdapter } from '../../../../../packages/fs/index.js';
 import {
   boardHealth,
   healthLines,
+  slowHoldLines,
 } from '../../../../../packages/health/index.js';
 import {
   context,
 } from '../entry.js';
+import { holdLogRows } from '../../../../../packages/store/index.js';
 import { openBoardReadOnly } from '../../../../../packages/store/index.js';
 import { HEALTH_SENTINEL_ENGINE } from '../../../../../packages/store/index.js';
 import { readBlocks } from '../../../../../packages/items/index.js';
 import { rigorReport } from '../../../../../packages/store/index.js';
 import { dispatchHealth } from '../../../../../packages/sentinels/index.js';
-import { readGitSyncRepairs } from '../../../../../packages/config/index.js';
+import { readGitSyncRepairs } from '../../../../../packages/sync/index.js';
 import { loadMachineSettings } from '../../../../../packages/config/index.js';
+import { machineLoadVerdict } from '../../../../../packages/resources/index.js';
 import { runnerLeaseHealth } from '../../../../../packages/resources/index.js';
+import { healthDiskFloorGb } from '../../../../../packages/config/index.js';
+import { diskFloorFinding } from '../health/disk.js';
+import { duplicateRunnerPlaces } from '../../../../../packages/api/index.js';
+
+const fs = fileSystemAdapter();
 
 /** Run `pullboard health` and return its exit code. */
-export async function run(io, { values = {} } = {}) {
+export async function run(io, { values = {}, statfs } = {}) {
   const ctx = context(io);
   const report = boardHealth(ctx.file, { root: ctx.info.root, config: ctx.config, now: ctx.clock.now(), dispatchHealth, machineSettings: loadMachineSettings() });
   report.runnerTransportLosses = runnerLossHealth(recentReceipts(ctx.info.root, ctx.clock.now().getTime()), ctx.clock.now().getTime());
@@ -41,13 +49,16 @@ export async function run(io, { values = {} } = {}) {
   const runnerHealth = runnerLeaseHealth(ctx.clock.now().getTime());
   report.overdueRunnerLeases = runnerHealth.filter(row => row.deadline !== undefined);
   report.runnerLifecycleProblems = runnerHealth.filter(row => row.problem);
+  report.runnerDuplicates = duplicateRunnerPlaces(ctx.clock.now().getTime());
   report.dirtyWorktrees = [];
   if (ctx.config.worktreeMaintenance?.enabled === true) {
     const { maintenanceHealth } = await import('../worktree/maintenance.js');
     const { readMaintenanceSnapshot } = await import('../worktree/maintenance/command.js');
-    report.maintenanceTimer = maintenanceTimerHealth(ctx.info.commonDir);
+    report.maintenanceTimer = await maintenanceTimerHealth(ctx.info.commonDir);
     report.dirtyWorktrees = maintenanceHealth(ctx.info.commonDir, await readMaintenanceSnapshot(ctx), ctx.clock.now().getTime());
   }
+  report.machineLoad = machineLoadVerdict(loadMachineSettings());
+  report.lowDisk = diskFloorFinding(ctx.info.root, healthDiskFloorGb(), statfs);
   report.unfinishedFolders = unfinishedFolders(ctx.info.root, seatsByPath(ctx.file));
   report.blocks = blockReport(readBlocks(ctx.info.commonDir, { since: new Date(ctx.clock.now().getTime() - 86_400_000) }), seatsByPath(ctx.file));
   io.result?.(report);
@@ -56,6 +67,7 @@ export async function run(io, { values = {} } = {}) {
     io.say(`maintenance timer: ${timer.state}; key ${timer.key ?? 'unknown'}; pid ${timer.pid ?? 'unknown'}; last run ${timer.lastRun?.completedAt ?? 'unknown'}${timer.cause ? '; ' + timer.cause : ''}`);
   }
   for (const line of healthLines(report)) io.say(line);
+  for (const line of slowHoldLines(holdLogRows(), realBoardFile(ctx.file), { now: ctx.clock.now().getTime() })) io.say(line);
   for (const line of runnerLossLines(report.runnerTransportLosses)) io.say(line);
   if (report.toolBuild.enabled) io.say(report.toolBuild.build
     ? `Pinned tool build ${report.toolBuild.build.commit}; age ${Math.floor(report.toolBuild.ageMs / 1000)}s; running ${report.toolBuild.runningCommit ?? 'live installation'}`
@@ -63,20 +75,23 @@ export async function run(io, { values = {} } = {}) {
   if (report.toolBuild.newestEligible) io.say(`Newest eligible tool build ${report.toolBuild.newestEligible.commit}; gate age ${Math.floor(report.toolBuild.newestEligible.ageMs / 1000)}s`);
   for (const lease of report.overdueRunnerLeases) io.say(`runner execution deadline ${new Date(lease.deadline).toISOString()} passed; holder pid ${lease.pid}${lease.item ? ` item #${lease.item}` : ''}; controller pid ${lease.controllerPid}; ${lease.repo}`);
   for (const lease of report.runnerLifecycleProblems) io.say(`runner lifecycle observation unavailable; holder pid ${lease.pid}${lease.item ? ` item #${lease.item}` : ''}; ${lease.problem}; ${lease.repo}`);
+  for (const place of report.runnerDuplicates) io.say(`RUNNER_DUPLICATE: runners ${place.runners.join(' and ')} claim from host ${place.host}, runner folder ${place.root}; on the host, stop the older service (pullboard runner list shows how it was installed)`);
   for (const entry of report.autoQuarantines) io.say(`Automatic quarantine: ${entry.file} :: ${entry.name}; repair #${entry.item} must land`);
   for (const repair of report.gitSyncRepairs) io.say('Git sync recovery: ' + JSON.stringify(repair));
+  io.say(report.machineLoad.line);
+  if (report.lowDisk) io.say(report.lowDisk.line);
   for (const line of blockLines(report.blocks, { detail: Boolean(values.detail) })) io.say(line);
   for (const row of report.dirtyWorktrees) io.say(row.kind === 'withdrawal-retained'
     ? `withdrawal cleanup deferred for #${row.item}: ${JSON.stringify(row.path)}; ${row.reason}`
     : `worktree has uncommitted work since ${row.since} without a live seat: ${JSON.stringify(row.path)}`);
   for (const row of report.unfinishedFolders) io.say(`item folder with an unfinished ${row.operation}: ${JSON.stringify(row.path)}; seat ${row.seat ?? 'unregistered'}, #${row.item}; finish or abort it there`);
-  return report.stuck.length || report.unfinishedFolders.length || report.autoQuarantines.length || report.overdueRunnerLeases.length || report.runnerLifecycleProblems.length || report.dirtyWorktrees.length ? 1 : 0;
+  return report.stuck.length || report.unfinishedFolders.length || report.autoQuarantines.length || report.overdueRunnerLeases.length || report.runnerLifecycleProblems.length || report.runnerDuplicates.length || report.dirtyWorktrees.length ? 1 : 0;
 
 }
 
 /** Each seat's id by its worktree path, so a block names who was stopped; a missing board names none. */
 function seatsByPath(file) {
-  if (!existsSync(file)) return new Map();
+  if (!fs.exists(file)) return new Map();
   const db = openBoardReadOnly(file);
   try { return new Map(db.prepare('SELECT agent_id, agent_path FROM agent').all().map(seat => [seat.agent_path, seat.agent_id])); }
   finally { db.close(); }
@@ -128,8 +143,13 @@ export function blockLines({ codes, drafts }, { detail = true } = {}) {
 
 /** Read active automatic quarantines without opening a mutable board or exposing private log bytes; the clock lets each item's stage be read. */
 function automaticQuarantines(file, clock) {
-  if (!existsSync(file)) return [];
+  if (!fs.exists(file)) return [];
   const db = openBoardReadOnly(file);
   try { return flakeQuarantines({ db, clock }).filter(entry => entry.autoSubmit && entry.status === 'quarantined'); }
   finally { db.close(); }
+}
+
+/** The board file's real path, which is how the hold log names it; the given path when it cannot be resolved. */
+function realBoardFile(file) {
+  try { return fs.realpath(file); } catch { return file; }
 }

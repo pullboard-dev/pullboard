@@ -48,6 +48,7 @@ import { hostname } from 'node:os';
 import {
   TEST_RESULT_ORIGIN_ENV,
   TEST_RESULT_REQUEST_ENV,
+  TEST_RESULT_PULLED_REQUEST_ENV,
   completedTestResult,
   TEST_RESULT_STORE_ENV,
   TEST_RESULT_VERSION,
@@ -303,8 +304,10 @@ export async function testActionKeys(root, { commit = 'HEAD', options = [], env 
   // Store upkeep reads every key memo and result record; a runner dispatch never pays it (maintain: false) [C7].
   if (maintain) maintainPartsStore(store, env);
   return withDeclaredValues(await memoizedActionKeys(store, identity, files, async () => {
-  const { testClosures, codeMapGraph } = await import('../../affected/tests.js');
-  const { closures, modules, blobs, reach } = testClosures(root, commit, priorGraph(root, env, codeMapGraph));
+  const { testClosures, codeMapGraph, scopedTestClosures } = await import('../../affected/tests.js');
+  // An explicit file list closes only what those files and the runner reach; the whole-tree graph is the fallback [C7,#8140].
+  const { closures, modules, blobs, reach } = (files && scopedTestClosures(root, commit, files, RUNNER_INPUTS))
+    || testClosures(root, commit, priorGraph(root, env, codeMapGraph));
   const index = treeIndex(blobs);
   // A test runs inside the harness, so everything the harness reaches (its isolation, dispatch, admission
   // and reporting modules) is an input of every result, as well as the runner files themselves.
@@ -493,7 +496,7 @@ export async function planTestActions(root, args, { fullSuite, landing = false, 
   mkdirSync(join(store, 'red'), { recursive: true, mode: 0o700 });
   pruneRuns(store);
   writeAtomic(join(runDir, 'keys.json'), { root, store, stage, commit,
-    request: env[TEST_RESULT_REQUEST_ENV] ?? null,
+    request: env[TEST_RESULT_REQUEST_ENV] ?? env[TEST_RESULT_PULLED_REQUEST_ENV] ?? null,
     machine: env[TEST_RESULT_ORIGIN_ENV] || `local-${digest(hostname()).slice(0, 16)}`,
     inputs: Object.fromEntries(run.filter(file => file.key).map(file => [file.path, { inputKey: file.inputKey, context: file.context }])),
     files: Object.fromEntries(run.filter(file => file.key).map(file => [file.path, file.key])) });
@@ -602,7 +605,8 @@ export function settleTestActions(runDir, { store, stage, commit, landing, code 
         const at = new Date().toISOString();
         storeTestResult(store, { version: VERSION, key: staged.key, file: staged.file, ...plan.inputs[staged.file],
           status: 'pass', stage, commit, node: process.version, at, tap,
-          origin: { machine: plan.machine, stage, commit, at, ...(plan.request ? { request: plan.request } : {}) } });
+          // A green is staged only by a file process that exited 0, so the row says so: the controller no longer needs the whole job to have exited 0 to trust it [#11102].
+          origin: { machine: plan.machine, stage, commit, at, fileExit: 0, ...(plan.request ? { request: plan.request } : {}) } });
       }
     }
   } catch (error) {
@@ -628,6 +632,7 @@ export function recordTestAction(file) {
   delete process.env[TEST_RESULT_STORE_ENV];
   delete process.env[TEST_RESULT_ORIGIN_ENV];
   delete process.env[TEST_RESULT_REQUEST_ENV];
+  delete process.env[TEST_RESULT_PULLED_REQUEST_ENV];
   delete process.env.PULLBOARD_TEST_CACHE_TOOLING;
   delete process.env[LEDGER_HITS_ENV];
   if (!runDir || process.env.NODE_TEST_CONTEXT !== 'child-v8') return;

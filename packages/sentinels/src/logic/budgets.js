@@ -14,12 +14,9 @@ const WAIT_BUDGET_DEFAULTS = Object.freeze({
   file: true,
   leaseMs: 120_000,
   waiterMs: 120_000,
-  // Audited exception [C7]: a quarantined runner heals on its own pass, measured 147 s, 155 s and 279 s over 12 Nov
-  // (#6777, #6779, #6800); ratchet-only, it may tighten and never loosen. The remainder is filed for 0.9.5.
-  runnerUnavailableMs: 300_000,
-  // Audited exception [C7]: board writes measured p95 4.6 s, p99 9.3 s, edit up to 5.1 s on 13 Nov (#6793); the native
-  // move itself is the cost, so the remainder is filed for 0.9.5. Ratchet-only.
-  boardWriteMs: 10_000,
+  // Board writes answer to the two second database budget again: the native move was made fast enough (#8147), and the
+  // measured p99 is held under it by the scale test. Ratchet-only; it may tighten and never loosen.
+  boardWriteMs: 2_000,
   gateProgressMs: 300_000,
   runnerJobMs: 1_200_000,
   orphanMs: 300_000,
@@ -33,7 +30,7 @@ const SURFACE_BUDGET = Object.freeze({
   pool: 'leaseMs',
   'checkout-lease': 'leaseMs',
   'checkout-writer': 'leaseMs',
-  'runner-unavailable': 'runnerUnavailableMs',
+  'runner-unavailable': 'waiterMs',
   'handoff-queue': 'waiterMs',
   'board-write': 'boardWriteMs',
   'resource-write': 'databaseMs',
@@ -128,7 +125,7 @@ const SURFACE_FILE = Object.freeze({
   'checkout-lease': 'packages/seats/src/io/agent/session.js',
   'checkout-writer': 'packages/seats/src/io/agent/session.js',
   'runner-unavailable': 'packages/resources/src/io/recovery.js',
-  'handoff-queue': 'packages/resources/src/io/handoff/worker/cap.js',
+  'handoff-queue': 'packages/sentinels/src/io/surfaces.js',
   'board-write': 'packages/store/src/io/board/write/lock.js',
   'resource-write': 'packages/resources/src/io/write/queue.js',
   gate: 'apps/cli/src/io/submit/pull.js',
@@ -159,9 +156,25 @@ function shellWord(text) {
   return `'${String(text).replace(/'/gu, `'\\''`)}'`;
 }
 
-/** The add fields of a drafted wait item, the same for the CLI's ordered move and a direct board write. */
-export function waitItemFields(draft, by) {
-  return { by, lane: 'core', title: draft.title, criterion: draft.criterion, brief: draft.brief, route: draft.route, check: draft.check, specIds: ['C7'] };
+/**
+ * The add fields of a drafted wait item, the same for the CLI's ordered move and a direct board write.
+ * `board` is { hasLane, specIds } for the board the item is filed on: it has no core lane, so null (nothing to file into),
+ * and it cites only the spec rows that board has, so a fresh board never gets an item citing a row it lacks [C7].
+ */
+export function waitItemFields(draft, by, board = null) {
+  if (board && !board.hasLane) return null;
+  const specIds = board ? ['C7'].filter(id => board.specIds.includes(id)) : ['C7'];
+  return { by, lane: 'core', title: draft.title, criterion: draft.criterion, brief: draft.brief, route: draft.route, check: draft.check, specIds };
+}
+
+/**
+ * The board-write lines of a wait item: the recorded writes over budget that overlap the marker's age, or the plain
+ * statement that none did. Why: a marker is published before the writer waits for SQLite, so its age alone does not
+ * say who held; the recorded writes do, and no overlap means the contender only waited.
+ */
+function recordedHoldLines(holds) {
+  if (!holds.length) return ['Recorded holds: none over budget overlap this marker, so it waited and held nothing long; find who held the lock before it.'];
+  return ['Recorded holds:', ...holds.map(hold => `- command ${hold.command}, seat ${hold.seat}${hold.item ? `, item #${hold.item}` : ''}, heldMs ${hold.heldMs}, phase ${hold.phase}, move ${hold.move}, step ${hold.step ?? 'none'}`)];
 }
 
 /**
@@ -175,16 +188,18 @@ export function waitItemDraft(row) {
     ? row.waiters.slice(0, 12).map(waiter => `- ${waiter.label}${waiter.pid ? ` (pid ${waiter.pid})` : ''}: waited ${sayAge(waiter.ageMs)}`).join('\n')
     : '- none recorded';
   const files = [...new Set([...holderSourceFiles(row.context), SURFACE_FILE[row.surface]].filter(Boolean))];
-  const title = `waits: ${row.surface} ${String(row.holder).replace(/\bpid[- ]?\d+(?:-[a-z0-9]+)*/giu, 'pid')} held ${sayAge(row.ageMs)} past its ${sayAge(row.budgetMs)} budget`.slice(0, 120);
+  const marker = row.surface === 'board-write';
+  const title = `waits: ${row.surface} ${String(row.holder).replace(/\bpid[- ]?\d+(?:-[a-z0-9]+)*/giu, 'pid')} ${marker ? 'held or waited' : 'held'} ${sayAge(row.ageMs)} past its ${sayAge(row.budgetMs)} budget`.slice(0, 120);
   const brief = [
     `The wait audit (\`pullboard waits\`) found ${row.surface} over its ${row.budgetName} budget of ${sayAge(row.budgetMs)}.`,
     '',
-    `Holder: ${row.holder}${row.pid ? ` (pid ${row.pid})` : ''}, ${sayAge(row.ageMs)}.`,
+    `Holder: ${row.holder}${row.pid ? ` (pid ${row.pid})` : ''}, ${marker ? 'held or waited ' : ''}${sayAge(row.ageMs)}.`,
     row.context ? `Doing: ${row.context}` : null,
     row.detail ? `Detail: ${row.detail}` : null,
     `Evidence: ${row.evidence}`,
     'Waiters:',
     waiters,
+    ...(row.recordedHolds ? ['', ...recordedHoldLines(row.recordedHolds)] : []),
     '',
     'Find why this holder holds this long, and fix that cause; never raise the budget or kill on a timer instead.',
     '',

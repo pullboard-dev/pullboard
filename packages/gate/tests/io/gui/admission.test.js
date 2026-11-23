@@ -10,11 +10,14 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { checkNeedsGui } from '../../../src/io/gui/admission.js';
 import { testsNeedGui } from '../../../src/io/gui/admission.js';
+import { timingTestFiles } from '../../../src/io/gui/admission.js';
 import { guiSession } from '../../../src/io/gui/session.js';
 import { cleanGitEnvironment } from '../../../../git/index.js';
-import { runFixtureGit } from '../../../../../apps/cli/tests/fixtures/child.js';
+import { runFixtureGit } from '../../fixtures/child.js';
+import { privateFixtureFiles } from '../../fixtures/child.js';
+import { timingTestFiles as timingTestFilesFromDoor } from '../../../index.js';
 
-test('GUI admission reads an explicit file marker rather than Chrome headless arguments [C7,V4]', t => {
+test('gate.io-gui-admission.gui-admission-reads-an-explicit-file: GUI admission reads an explicit file marker rather than Chrome headless arguments [C7,V4]', t => {
   const root = mkdtempSync(join(tmpdir(), 'pullboard-gui-marker-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(join(root, 'native.test.js'), '/** @pullboard-test-gui */\nconst flags = ["--headless=new"];');
@@ -24,7 +27,7 @@ test('GUI admission reads an explicit file marker rather than Chrome headless ar
   assert.equal(testsNeedGui(root, ['missing.test.js']), false);
 });
 
-test('GUI-domain observations distinguish confirmed presence, known absence, and unknown [C7,V4]', () => {
+test('gate.io-gui-admission.gui-domain-observations-distinguish-confirmed-presence: GUI-domain observations distinguish confirmed presence, known absence, and unknown [C7,V4]', () => {
   const calls = [];
   const present = guiSession({ platform: 'darwin', getuid: () => 501, run: (...args) => { calls.push(args); return { status: 0, signal: null }; } });
   assert.equal(present, true);
@@ -38,7 +41,7 @@ test('GUI-domain observations distinguish confirmed presence, known absence, and
   assert.equal(guiSession({ platform: 'linux', run: () => { throw new Error('must not run'); } }), null);
 });
 
-test('GUI marker text in code does not turn an ordinary file into desktop work [C7,V4]', t => {
+test('gate.io-gui-admission.gui-marker-text-in-code-does: GUI marker text in code does not turn an ordinary file into desktop work [C7,V4]', t => {
   const root = mkdtempSync(join(tmpdir(), 'pullboard-gui-literal-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(join(root, 'literal.test.js'), '/** Ordinary source test. */\nconst example = "/** @pullboard-test-gui */";');
@@ -72,7 +75,7 @@ function committedGuiFixture(t) {
   return { root, command, base, desktop };
 }
 
-test('GUI admission classifies the exact committed selection and opaque tree, never live markers [C7,V4]', async t => {
+test('gate.io-gui-admission.gui-admission-classifies-the-exact-committed: GUI admission classifies the exact committed selection and opaque tree, never live markers [C7,V4]', async t => {
   const box = committedGuiFixture(t);
   const check = 'node apps/cli/src/io/run/tests.js test/native.test.js';
   box.command('checkout', '-q', '--detach', box.base);
@@ -86,7 +89,7 @@ test('GUI admission classifies the exact committed selection and opaque tree, ne
   assert.equal(await checkNeedsGui(box.root, 'opaque-check', { commit: box.base }), false);
 });
 
-test('unreadable or nonregular committed GUI metadata retains desktop admission [C7,V4]', async t => {
+test('gate.io-gui-admission.unreadable-or-nonregular-committed-gui-metadata: unreadable or nonregular committed GUI metadata retains desktop admission [C7,V4]', async t => {
   const box = committedGuiFixture(t);
   const check = 'node apps/cli/src/io/run/tests.js test/native.test.js';
   assert.equal(await checkNeedsGui(box.root, check, { commit: '0'.repeat(40) }), true);
@@ -97,4 +100,24 @@ test('unreadable or nonregular committed GUI metadata retains desktop admission 
   box.command('commit', '-qm', 'Nonregular test input');
   const link = box.command('rev-parse', 'HEAD');
   assert.equal(await checkNeedsGui(box.root, 'node apps/cli/src/io/run/tests.js test/link.test.js', { commit: link }), true);
+});
+
+test('gate.io-gui-admission.timing-header-declares: clause 1: timingTestFiles returns exactly the files whose leading comments hold a @pullboard-test-timing line, never the tag after code, inside a string, or on a missing file [C7]', t => {
+  const { root, write } = privateFixtureFiles('pullboard-timing-marker-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  write('declared.test.js', '/** A note. */\n/** @pullboard-test-timing */\nconst x = 1;');
+  write('line.test.js', '// @pullboard-test-timing\nconst x = 1;');
+  write('after-code.test.js', 'const x = 1;\n/** @pullboard-test-timing */');
+  write('in-string.test.js', 'const x = "/** @pullboard-test-timing */";');
+  write('gui.test.js', '/** @pullboard-test-gui */\nconst x = 1;');
+  const files = ['declared.test.js', 'line.test.js', 'after-code.test.js', 'in-string.test.js', 'gui.test.js', 'missing.test.js'];
+  assert.deepEqual(timingTestFiles(root, files), ['declared.test.js', 'line.test.js']);
+  assert.deepEqual(timingTestFilesFromDoor(root, files), ['declared.test.js', 'line.test.js'], 'the gate front door exports it');
+  assert.equal(testsNeedGui(root, ['declared.test.js']), false, 'the timing tag asks for no GUI');
+});
+
+test('gate.io-gui-admission.timing-files-declared-here: clause 2: in this repository timingTestFiles finds the three admission-loans timing files [C7]', () => {
+  const root = join(import.meta.dirname, '../../../../..');
+  const names = ['packages/gate/tests/io/main/admission-loans.test.js', 'packages/gate/tests/io/main/admission-loans-p95-landing.test.js', 'packages/gate/tests/io/main/admission-loans-p95-native.test.js'];
+  assert.deepEqual(timingTestFiles(root, names), names);
 });

@@ -7,14 +7,10 @@
 import { runnerExecutionServices } from '../../../runners/index.js';
 import { landingExecutionServices } from '../../../landing/index.js';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { mkdirSync } from 'node:fs';
-import { readFileSync } from 'node:fs';
-import { rmSync } from 'node:fs';
-import { writeFileSync } from 'node:fs';
+import { fileSystemAdapter } from '../../../fs/index.js';
 import { join } from 'node:path';
 import * as store from '../../../store/index.js';
-import { runGate } from '../../../gate/index.js';
+import { runGate } from '../../../gate/heavy.js';
 import { git } from '../../../git/index.js';
 import { mainCheckout } from '../../../git/index.js';
 import { repoInfo } from '../../../git/index.js';
@@ -24,6 +20,7 @@ import { landingRemote } from '../../../landing/index.js';
 import { Refused } from '../../../kernel/index.js';
 import { publishPullRequests } from './pr/publish.js';
 import { publishStateFile } from '../../../landing/index.js';
+import { writePublishState } from '../../../landing/index.js';
 
 /** Where publish remembers the last head it found red, so the same head is not run again. */
 function stateFile(root) {
@@ -32,7 +29,7 @@ function stateFile(root) {
 
 /** The head publish last found red, or null. */
 function lastRed(root) {
-  try { return JSON.parse(readFileSync(stateFile(root), 'utf8')).red ?? null; } catch { return null; }
+  try { return JSON.parse(fileSystemAdapter().readFile(stateFile(root), 'utf8')).red ?? null; } catch { return null; }
 }
 
 /** The commit the remote branch names now, or null when it names none. */
@@ -87,7 +84,7 @@ export async function publishTrunk({ root, board, config, say, onWait, onFailure
     return { head, published: false, red: [], waiting: true };
   }
   const directory = join(repoInfo(root).commonDir, 'pullboard', 'publish', randomUUID());
-  mkdirSync(join(directory, '..'), { recursive: true });
+  fileSystemAdapter().mkdir(join(directory, '..'), { recursive: true });
   git(root, ['worktree', 'add', '--detach', directory, head]);
   let gate;
   try {
@@ -95,16 +92,16 @@ export async function publishTrunk({ root, board, config, say, onWait, onFailure
     // Push from the worktree that ran the suite, so the pre-push hook reads that run's green stamp instead of rerunning it.
     if (gate.isGreen) {
       // Landing depends on the full-suite verdict, independently of whether the subsequent network push succeeds.
-      writeFileSync(stateFile(root), JSON.stringify({ green: head, published, receipt: gate.receiptId ?? null }) + '\n');
+      writePublishState(root, { green: head, published, receipt: gate.receiptId ?? null });
       const pushed = tryGit(directory, ['push', remote, `HEAD:refs/heads/${branch}`]);
       if (pushed.status !== 0) throw new Refused('LAND_PUSH', `the landing push failed: ${pushed.stderr || pushed.stdout}; inspect the remote and hooks, then run pullboard publish again`);
     }
   } finally {
     tryGit(root, ['worktree', 'remove', '--force', directory]);
-    if (existsSync(directory)) rmSync(directory, { recursive: true, force: true });
+    if (fileSystemAdapter().exists(directory)) fileSystemAdapter().rm(directory, { recursive: true, force: true });
   }
   if (gate.isGreen) {
-    writeFileSync(stateFile(root), JSON.stringify({ published: head, receipt: gate.receiptId ?? null }) + '\n');
+    writePublishState(root, { published: head, receipt: gate.receiptId ?? null });
     say(`published ${branch} at ${head.slice(0, 12)}: the whole suite passed`);
     return { head, published: true, red: [] };
   }
@@ -112,7 +109,7 @@ export async function publishTrunk({ root, board, config, say, onWait, onFailure
   const files = [...new Set(failures.map(failure => failure.file).filter(Boolean))];
   const touched = touchedBy(root, board, published, head, files);
   const red = failures.map(failure => ({ file: failure.file, name: failure.name, items: failure.file ? touched.get(failure.file) : [] }));
-  writeFileSync(stateFile(root), JSON.stringify({ red: head, published, receipt: gate.receiptId ?? null, failures: red }) + '\n');
+  writePublishState(root, { red: head, published, receipt: gate.receiptId ?? null, failures: red });
   say(`${branch} at ${head.slice(0, 12)} is red and was not pushed; ${red.length} failing ${red.length === 1 ? 'test' : 'tests'}:`);
   for (const entry of red) {
     say(`  ${entry.file ?? '(no file)'}: ${entry.name}; ${entry.items.length ? 'touched by ' + entry.items.map(id => `#${id}`).join(', ') : 'touched by no item landed since the last published head'}`);

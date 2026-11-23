@@ -1,8 +1,4 @@
 /** Read-only, allowlisted settings projection for the local API [O5,O6]. */
-import {
-  existsSync,
-  readFileSync,
-} from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -14,7 +10,7 @@ import {
 import { repoInfo } from '../../../../git/index.js';
 import {
   machineSettingsFile,
-} from '../../../../resources/index.js';
+} from '../../../../resources/light.js';
 import {
   LINE_SETTING_DEFINITIONS,
   validateLineSetting,
@@ -25,28 +21,27 @@ import {
 } from '../settings.js';
 import { Refused } from '../../../../kernel/index.js';
 import { describeSetting } from './descriptions.js';
+import { MACHINE_DEFAULTS } from './machine-defaults.js';
 import { environmentProblem } from '../main.js';
+import { fileSystemAdapter } from '../../../../fs/index.js';
+import { environmentAdapter } from '../../../../env/index.js';
+const fileSystem = fileSystemAdapter();
+const environment = environmentAdapter();
 
-const MACHINE_DEFAULTS = {
-  gateSlots: 2, browserSlots: 1, 'gate.shortSlots': 0, 'gate.runnerWaitMs': 300_000,
-  'gate.queue.reviewsFirst': false, 'gate.queue.currentReleaseFirst': false, 'gate.queue.agingMinutes': 30,
-  'gate.memoryFloorMB': null, 'gate.diskFloorMB': 10_240, 'gate.browserFreeChecks': false, 'gate.browserByLaunch': false, 'gate.runnersFirst': false, 'gate.runnersOnly': false, 'gate.runnerDispatch': 'pull', 'gate.jobReserve': null, 'gate.pullPilot.items': [], 'gate.pullPilot.share': 0, 'gate.localRunner': true, 'gate.localLoadShare': 1, 'gate.mainComparison': 'on-red', 'gate.submitAuthorization': 'runner', 'gate.handoffWorkers': null, 'budget.dailyUsd': null, 'budget.totalUsd': null, 'gate.measuredSlots': false, 'gate.loadAwareDispatch': true, 'gate.runnerBusyCeiling': 90, 'gate.timingRunner': 'auto', 'gate.postLandSuite': false, 'inspection.clauses': false,
-  'health.sentinel': true, 'view.background': true, 'relay.offerAtInit': true, runners: [], runnerRates: {}, 'landing.pools': [],
-  'serve.address': '127.0.0.1', 'serve.port': 0, scratch: null,
-};
 const OPTIONAL_REPO_DEFAULTS = {
-  'submit.handoff': false, 'withdraw.review': false,
-  project: null, name: null, 'checks.provesNothing': 'warn', 'verify.unrelatedTrunkMoves': false, 'verify.composeAtAdmission': false, 'verify.familyRelaxAt': null,
-  'flakes.rerun': false, 'flakes.quarantine': false, 'rigor.budget': 400, 'rigor.autoDraft': true, 'cells.cache': false, 'cells.shimMaxAgeDays': 7, 'relay.outbox': true, 'relay.board': null,
-  submitGate: null, submitDeferAbove: null, landingShards: 1, 'landing.publish': null, 'landing.pauseOnRed': false, 'landing.manualOverride': false, 'landing.perItem': true, 'landing.first': null, 'landing.auditOnly': null, 'landing.environment': null, 'landing.trunkRemote': null, positiveControl: null, affectedTests: null,
-  'health.sentinel': true, 'testConcurrency.browser': 2, approvers: null, 'claims.perSeat': null,
+  'submit.handoff': false, 'withdraw.review': false, 'withdraw.refuseLanded': false, 'release.liftTwiceHold': false,
+  project: null, name: null, generated: null, tiers: null, laneMode: 'on', 'checks.provesNothing': 'warn', 'verify.unrelatedTrunkMoves': false, 'verify.landedReviews': false, 'verify.queueAccept': false, 'verify.reviewFolder': true, 'verify.requireRowRewrite': false, 'resume.adoptOrphans': false, 'verify.composeAtAdmission': false, 'verify.familyRelaxAt': null,
+  'flakes.rerun': false, 'flakes.quarantine': false, 'rigor.budget': 400, 'rigor.autoDraft': true, 'cells.cache': false, 'cells.shimMaxAgeDays': 7, 'cells.plan': null, 'relay.outbox': true, 'relay.board': null,
+  submitGate: null, submitDeferAbove: null, confinedImportSelection: null, landingShards: 1, 'landing.publish': null, 'landing.pauseOnRed': false, 'landing.manualOverride': false, 'landing.perItem': true, 'landing.shardProof': false, 'landing.pipeline': false, 'landing.landedFromMain': false, 'landing.exactTreeCheck': false, 'landing.sprintBarTests': false, 'landing.ledgerMainReds': false, 'landing.priorityOrder': false, 'landing.adaptiveBatch': false, 'landing.first': null, 'landing.auditOnly': null, 'landing.environment': null, 'landing.trunkRemote': null, positiveControl: null, affectedTests: null, affectedSuites: null,
+  'inbox.keepUntilActed': false, 'inbox.escalateAfterMinutes': null, 'queue.contention': false, 'queue.contentionThreshold': 1,
+  'health.sentinel': true, 'testConcurrency.browser': 2, approvers: null, 'claims.perSeat': null, 'claims.itemsInGate': false, 'claims.itemsInGateMax': 3, 'jobs.expediteMax': 3, 'claims.fileLease': false, 'claims.fileLeaseHubs': [], 'seat.checkpoints': false,
 };
 
 /** Read one optional object without migrations, writes, or parser diagnostics containing its bytes. */
 function readObject(file) {
-  if (!existsSync(file)) return {};
+  if (!fileSystem.exists(file)) return {};
   try {
-    const value = JSON.parse(readFileSync(file, 'utf8'));
+    const value = JSON.parse(fileSystem.readFile(file, 'utf8'));
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
     return value;
   } catch { throw new Refused('BAD_SETTINGS', `cannot read settings in ${file}; restore a JSON object`); }
@@ -54,6 +49,8 @@ function readObject(file) {
 
 /** Resolve a supported dotted key without inheriting unrelated object members. */
 function at(value, key) {
+  // A key under `runners` is stored flat, since `runners` is the list of registered runners and cannot hold fields [C7,#9024].
+  if (value && typeof value === 'object' && Object.hasOwn(value, key)) return value[key];
   return key.split('.').reduce((part, name) => part && Object.hasOwn(part, name) ? part[name] : undefined, value);
 }
 
@@ -88,7 +85,7 @@ function checkedValue(key, value, fallback) {
   // gate.timingRunner is "auto", a runner host, or false (off), as the machine settings loader accepts.
   if (key === 'gate.timingRunner' && value === false) return value;
   const expected = key === 'landing.environment' ? 'object' : fallback === null
-    ? (key === 'gate.memoryFloorMB' || key === 'submitDeferAbove' || key === 'claims.perSeat' || key.startsWith('resources.') ? 'number' : key === 'approvers' ? 'array' : 'string') : typeof fallback;
+    ? (key === 'gate.memoryFloorMB' || key === 'machine.loadCeiling' || key === 'submitDeferAbove' || key === 'claims.perSeat' || key === 'landing.staticParallelMax' || key.startsWith('resources.') ? 'number' : key === 'approvers' ? 'array' : 'string') : typeof fallback;
   if (value !== null && (expected === 'array' ? !Array.isArray(value) : expected !== 'object' && typeof value !== expected)) {
     throw new Refused('BAD_SETTINGS', `setting ${key} has an unsupported type; restore its documented value`);
   }
@@ -183,8 +180,8 @@ function machineSettings(rows, { defaultViewPort, DEFAULT_VIEW_PORT }) {
   gateQueueSettings();
   const context = { scope: 'machine', file, raw };
   for (const [key, fallback] of Object.entries(MACHINE_DEFAULTS)) add(rows, context, key, fallback);
-  add(rows, context, 'view.port', DEFAULT_VIEW_PORT, { value: defaultViewPort(), source: process.env.PULLBOARD_VIEW_PORT === undefined ? 'built-in' : 'environment:PULLBOARD_VIEW_PORT', origin: process.env.PULLBOARD_VIEW_PORT === undefined ? 'default' : 'configured' });
-  const relayFile = join(process.env.PULLBOARD_HOME || join(homedir(), '.pullboard'), 'relay-machine', 'state.json');
+  add(rows, context, 'view.port', DEFAULT_VIEW_PORT, { value: defaultViewPort(), source: environment.get('PULLBOARD_VIEW_PORT') === undefined ? 'built-in' : 'environment:PULLBOARD_VIEW_PORT', origin: environment.get('PULLBOARD_VIEW_PORT') === undefined ? 'default' : 'configured' });
+  const relayFile = join(environment.get('PULLBOARD_HOME') || join(homedir(), '.pullboard'), 'relay-machine', 'state.json');
   const relay = readObject(relayFile);
   const relayContext = { scope: 'machine', file: relayFile, raw: { relay } };
   add(rows, relayContext, 'relay.autoLink', false);
@@ -213,18 +210,18 @@ function repositorySettings(rows, board, { performanceCores }) {
   const relay = readObject(relayFile);
   const deletedFile = join(info.commonDir, 'pullboard', 'relay-deleted.json');
   const relayContext = { scope: 'board', board: board.id, root: info.root, file: relayFile, raw: { relay } };
-  add(rows, { ...relayContext, file: deletedFile }, 'relay.deleted', false, { value: existsSync(deletedFile), origin: existsSync(deletedFile) ? 'configured' : 'default' });
+  add(rows, { ...relayContext, file: deletedFile }, 'relay.deleted', false, { value: fileSystem.exists(deletedFile), origin: fileSystem.exists(deletedFile) ? 'configured' : 'default' });
   for (const [key, fallback] of Object.entries({ 'relay.url': null, 'relay.board': null, 'relay.agent': null, 'relay.personReauth': false, 'relay.keyStorage': null })) add(rows, relayContext, key, fallback);
-  const environmentToken = process.env.PULLBOARD_RELAY_TOKEN;
+  const environmentToken = environment.get('PULLBOARD_RELAY_TOKEN');
   add(rows, relayContext, 'relay.token', 'not set', { secret: true, value: environmentToken ?? relay.token,
     source: environmentToken === undefined ? relayFile : 'environment:PULLBOARD_RELAY_TOKEN', origin: environmentToken === undefined && !relay.token ? 'default' : 'configured' });
   add(rows, relayContext, 'relay.agentTokens', 'not set', { secret: true, value: Object.values(relay.agentTokens ?? {}).some(value => typeof value?.token === 'string' && value.token.length > 0) });
-  const keyFile = join(process.env.PULLBOARD_HOME || join(homedir(), '.pullboard'), 'relay-keys', board.id + '.key');
-  const keyEnvironment = process.env.PULLBOARD_RELAY_KEY;
+  const keyFile = join(environment.get('PULLBOARD_HOME') || join(homedir(), '.pullboard'), 'relay-keys', board.id + '.key');
+  const keyEnvironment = environment.get('PULLBOARD_RELAY_KEY');
   add(rows, { ...relayContext, file: keyFile }, 'relay.key', 'not set', { secret: true,
-    value: existsSync(keyFile) || keyEnvironment !== undefined || relay.keyStorage === 'keychain',
-    origin: existsSync(keyFile) || keyEnvironment !== undefined || relay.keyStorage === 'keychain' ? 'configured' : 'default',
-    source: existsSync(keyFile) ? keyFile : keyEnvironment !== undefined ? 'environment:PULLBOARD_RELAY_KEY' : relay.keyStorage === 'keychain' ? 'system keychain' : keyFile });
+    value: fileSystem.exists(keyFile) || keyEnvironment !== undefined || relay.keyStorage === 'keychain',
+    origin: fileSystem.exists(keyFile) || keyEnvironment !== undefined || relay.keyStorage === 'keychain' ? 'configured' : 'default',
+    source: fileSystem.exists(keyFile) ? keyFile : keyEnvironment !== undefined ? 'environment:PULLBOARD_RELAY_KEY' : relay.keyStorage === 'keychain' ? 'system keychain' : keyFile });
 }
 
 /** Include board-owned line inputs in the existing read-only inventory, without exposing reasons or window evidence. */
@@ -251,7 +248,7 @@ function boardLineSettings(rows, board) {
 function registeredBoard(project) {
   const info = repoInfo(project.root);
   const file = join(info.commonDir, 'pullboard', 'board.sqlite');
-  if (!existsSync(file)) return null;
+  if (!fileSystem.exists(file)) return null;
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='board_meta'").get()) return null;

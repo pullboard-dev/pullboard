@@ -6,11 +6,12 @@ import {
   createHash,
 } from 'node:crypto';
 import {
-  existsSync,
-} from 'node:fs';
-import {
-  readFileSync,
-} from 'node:fs';
+  dirname,
+  isAbsolute,
+  join,
+  resolve,
+} from 'node:path';
+import { fileSystemAdapter } from '../../../../../fs/index.js';
 import {
   configFromSource,
 } from '../../../../../config/light.js';
@@ -18,6 +19,8 @@ import {
   cleanGitEnvironment,
   mainCheckout,
   gitPath,
+  resolveCommit,
+  trunkRef,
   pinnedSpecText,
   tryGit,
   repoInfo,
@@ -25,6 +28,9 @@ import {
 import {
   Refused,
 } from '../../../../../kernel/light.js';
+
+const fs = fileSystemAdapter();
+
 
 /** Read raw Git output, retaining NUL-delimited names without exposing Git diagnostics. */
 export function policyGit(root, args, { encoding = 'utf8' } = {}) {
@@ -45,11 +51,80 @@ export function mainPolicy(root) {
   return policyAt(root, checkout.commit);
 }
 
+/**
+ * Accepted main for a coordinator verifying in the primary checkout: mainPolicy, else the committed tip of the retained
+ * trunk branch while the primary is detached for review (every verify there detaches it).
+ * Why: the policy still comes from a committed tree, never the working tree, and verify accept would otherwise refuse
+ * NO_POLICY in the one place the coordinator runs it. Claim and gate keep mainPolicy's refusal [B34,V6,C7].
+ */
+export function reviewMainPolicy(root) {
+  try { return mainPolicy(root); }
+  catch (error) {
+    if (!(error instanceof Refused) || error.code !== 'NO_POLICY' || mainCheckout(root)) throw error;
+    const retained = trunkRef(root);
+    const commit = retained ? resolveCommit(root, retained) : null;
+    if (!commit) throw error;
+    return policyAt(root, commit);
+  }
+}
+
 export { trunkRef } from '../../../../../git/light.js';
 
 /** Committed policy bytes by checkout and full commit id; a pinned object never changes, so a long-lived process reuses them. */
 const POLICY_SOURCES = new Map();
 const POLICY_SOURCE_LIMIT = 64;
+
+const POLICY_CACHE_FILE = 'pullboard-policy-cache.json';
+const COMMIT_ID = /^[0-9a-f]{40,64}$/u;
+
+/** This checkout's Git dirs and HEAD commit from Git's own files, or null when only Git can answer; no Git child runs [C7]. */
+function checkoutHeads(root) {
+  try {
+    let top = resolve(root);
+    while (!fs.exists(join(top, '.git'))) { const parent = dirname(top); if (parent === top) return null; top = parent; }
+    const marker = join(top, '.git');
+    let gitDir = marker;
+    if (!fs.stat(marker).isDirectory()) {
+      const match = /^gitdir:\s*(.+)$/u.exec(fs.readFile(marker).trim());
+      if (!match) return null;
+      gitDir = isAbsolute(match[1].trim()) ? match[1].trim() : resolve(top, match[1].trim());
+    }
+    const commonFile = join(gitDir, 'commondir');
+    const commonDir = fs.exists(commonFile) ? resolve(gitDir, fs.readFile(commonFile).trim()) : gitDir;
+    if (fs.exists(join(commonDir, 'reftable'))) return null;
+    const head = fs.readFile(join(gitDir, 'HEAD')).trim();
+    if (COMMIT_ID.test(head)) return { commonDir, head };
+    if (!head.startsWith('ref: refs/')) return null;
+    const ref = head.slice('ref: '.length);
+    const loose = join(commonDir, ref);
+    let value;
+    if (fs.exists(loose)) value = fs.readFile(loose).trim();
+    else {
+      const packed = fs.exists(join(commonDir, 'packed-refs')) ? fs.readFile(join(commonDir, 'packed-refs')).split('\n') : [];
+      const line = packed.find(row => row.endsWith(` ${ref}`) && !row.startsWith('#') && !row.startsWith('^'));
+      value = line ? line.slice(0, line.indexOf(' ')) : '';
+    }
+    return COMMIT_ID.test(value) ? { commonDir, head: value } : null;
+  } catch { return null; }
+}
+
+/** The committed policy bytes a past process kept in the Git common dir for this exact main tip and HEAD, or null. */
+function cachedPolicySource(heads, commit) {
+  if (!heads) return null;
+  try {
+    const record = JSON.parse(fs.readFile(join(heads.commonDir, POLICY_CACHE_FILE)));
+    const whole = typeof record.source === 'string' && record.sha256 === createHash('sha256').update(record.source).digest('hex');
+    return whole && record.main === commit && record.head === heads.head ? record.source : null;
+  } catch { return null; }
+}
+
+/** Keep the policy bytes for this main tip and HEAD, replacing any older pair; the digest makes a torn or mixed write read as a miss. */
+function keepPolicySource(heads, commit, source) {
+  if (!heads) return;
+  const sha256 = createHash('sha256').update(source).digest('hex');
+  try { fs.writeFile(join(heads.commonDir, POLICY_CACHE_FILE), JSON.stringify({ main: commit, head: heads.head, sha256, source })); }
+  catch { /* the cache is optional: a failed write only costs the next read a Git child */ }
+}
 
 /** Re-read coordinator settings from a pinned Git object; never from the candidate filesystem. */
 export function policyAt(root, commit) {
@@ -60,7 +135,13 @@ export function policyAt(root, commit) {
   if (source === undefined) {
     // Bytes hashing to the blob identity this command already learned are the committed bytes, with no Git child [C7].
     const spec = commit + ':pullboard.json';
-    source = pinnedSpecText(root, spec) ?? policyGit(root, ['show', spec]);
+    source = pinnedSpecText(root, spec);
+    if (source === null || source === undefined) {
+      // Another command already read this main tip at this HEAD: its bytes are the commit's, so no Git child runs [C7].
+      const heads = checkoutHeads(root);
+      source = cachedPolicySource(heads, commit);
+      if (source === null) { source = policyGit(root, ['show', spec]); keepPolicySource(heads, commit, source); }
+    }
     POLICY_SOURCES.set(key, source);
     if (POLICY_SOURCES.size > POLICY_SOURCE_LIMIT) POLICY_SOURCES.delete(POLICY_SOURCES.keys().next().value);
   }
@@ -92,9 +173,9 @@ export function runnerPolicyRecord(spec) {
 export function carriedRunnerTrunk(root) {
   if (!repoInfo(root).isMain) return null;
   const file = gitPath(root, RUNNER_POLICY_FILE);
-  if (!existsSync(file)) return null;
+  if (!fs.exists(file)) return null;
   try {
-    const record = JSON.parse(readFileSync(file, 'utf8'));
+    const record = JSON.parse(fs.readFile(file, 'utf8'));
     const expected = runnerPolicyRecord({ id: record.job, commit: record.commit, tree: record.tree, trunk: record.trunk });
     if (JSON.stringify(record) !== JSON.stringify(expected)) throw new Error('changed admission context');
     for (const [ref, expectedObject] of [['HEAD^{commit}', record.commit], ['HEAD^{tree}', record.tree],

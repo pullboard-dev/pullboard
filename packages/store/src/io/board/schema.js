@@ -1,9 +1,6 @@
 /** Compare a worktree's declaration with shared trunk schema without changing it [A5,A6,C7]. */
+import { fileSystemAdapter } from '../../../../fs/index.js';
 import { DatabaseSync } from 'node:sqlite';
-import {
-  existsSync,
-  realpathSync,
-} from 'node:fs';
 import {
   basename,
   dirname,
@@ -16,15 +13,17 @@ import {
 } from "../../../../git/index.js";
 import { Refused } from "../../../../kernel/index.js";
 
+const fs = fileSystemAdapter();
+
 const reported = new Set();
 
 /** Identify the repository-shared board without treating arbitrary private test files as shared. */
 export function isRepositoryBoard(file) {
   if (file === ':memory:') return false;
-  const canonical = existsSync(file) ? realpathSync(file) : resolve(file);
+  const canonical = fs.exists(file) ? fs.realpath(file) : resolve(file);
   const parent = dirname(canonical);
   return basename(canonical) === 'board.sqlite' && basename(parent) === 'pullboard'
-    && existsSync(join(dirname(parent), 'HEAD'));
+    && fs.exists(join(dirname(parent), 'HEAD'));
 }
 
 /** Read declared column shapes and persistent machine triggers; TEMP guards are connection-local. */
@@ -48,14 +47,18 @@ export function declaredBoardSchema(initialize) {
   finally { db.close(); }
 }
 
-/** List exact missing, extra, and changed declarations in one actionable compatibility notice. */
+/** The tables a board makes on first use, not in its schema. */
+const OPT_IN_TABLE = /^(?:gate_hop|field_decl|item_field|item_related)\./u;
+
+/** List exact missing, extra, and changed declarations (the opt-in gate hop table may be absent) in one actionable compatibility notice. */
 export function sharedSchemaDiagnostic(db, expected) {
   const actual = boardSchema(db);
   const differences = [];
   for (const kind of ['columns', 'triggers']) {
     const label = kind === 'columns' ? 'column' : 'trigger';
     for (const [name, value] of expected[kind]) {
-      if (!actual[kind].has(name)) differences.push(`${label} only in this worktree: ${name}`);
+      // The gate hop, item-field and related-item tables are opt-in: a board gains each on first use, so its absence is no drift [C7,#8327,#9351].
+      if (!actual[kind].has(name)) { if (!OPT_IN_TABLE.test(name)) differences.push(`${label} only in this worktree: ${name}`); }
       else if (actual[kind].get(name) !== value) differences.push(`different ${label}: ${name}`);
     }
     for (const name of actual[kind].keys()) {
@@ -89,11 +92,11 @@ const declarations = new WeakMap();
 /** Resolve schema ownership independently of caller hints, while permitting fresh private fixtures. */
 export function sharedSchemaOwner(file, hint) {
   let owner = isRepositoryBoard(file) ? hint !== false && codeIsFromMain() : hint;
-  if (file !== ':memory:' && owner === false && !existsSync(file)) {
+  if (file !== ':memory:' && owner === false && !fs.exists(file)) {
     // Unmerged source cannot initialize its own shared board. A separate fresh project has no
     // existing schema to replace, even when it created linked worktrees before its first command.
     const commonDir = dirname(dirname(file));
-    if (isRepositoryBoard(file) && existsSync(join(commonDir, 'worktrees')) && codeUsesRepository(commonDir)) {
+    if (isRepositoryBoard(file) && fs.exists(join(commonDir, 'worktrees')) && codeUsesRepository(commonDir)) {
       throw new Refused('UNMERGED_SCHEMA', 'the shared board is missing; run pullboard status from the main checkout to initialize it before using this worktree');
     }
     owner = true;

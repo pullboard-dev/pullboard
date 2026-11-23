@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { test } from 'node:test';
 import { splitRegistries } from '../../../src/io/test/split.js';
+import { formatTestTiers } from '../../../src/io/test/tiers.js';
 import { CELL_METRICS } from '../../../../codemap/index.js';
 import { readCellLintBaseline } from '../../../../codemap/index.js';
 import { privateFixtureFiles } from '../../fixtures/child.js';
@@ -32,7 +33,6 @@ function tree() {
   write('packages/gate/data/tests/tiers.json', json({ version: 1, files: [{ file: 'apps/a.test.js', tier: 'T1' }, { file: OLD, tier: 'T3' }, { file: 'apps/z.test.js', tier: 'T1' }] }));
   write('apps/view/src/logic/roles.js', `export const VIEW_TEST_ROLES = Object.freeze({\n  '${OLD}': { kind: 'journey', reason: 'Real Chrome {layout}.' },\n  'apps/cli/journeys/x.test.js': { kind: 'logic', reason: 'x' }\n});\n`);
   write('pullboard.json', json({ lanes: { view: { owns: ['apps/view/', OLD] }, core: { owns: ['apps/'] } } }));
-  write('packages/codemap/data/plan/path-map/demo.json', json({ 'test/old.test.js': OLD }));
   const shards = { fileSize: { [OLD]: 207, 'apps/big.js': 40 }, boundaries: { [`${OLD}->apps/x.js`]: 1, [`${OLD}->src/gone.js`]: 1 }, strays: { [OLD]: 1 } };
   const descriptor = { version: 2, metrics: {} };
   for (const metric of CELL_METRICS) {
@@ -63,7 +63,7 @@ const lints = async () => ({
 /** The tier classifier's rows for the split files. */
 const tiers = () => ({ files: [{ file: OLD, tier: 'T3' }, { file: NEW, tier: 'T2' }] });
 
-test('a split moves every per-file registry row to its new files in one command [C7]', async () => {
+test('gate.io-test-split.a-split-moves-every-per-file: a split moves every per-file registry row to its new files in one command [C7]', async () => {
   const fixture = tree(), { root, write, read } = fixture;
   try {
     write(OLD, [LAUNCH, ''].join('\n'));
@@ -81,9 +81,9 @@ test('a split moves every per-file registry row to its new files in one command 
     assert.deepEqual(data('pullboard.json').lanes.view.owns, ['apps/view/', OLD, NEW, HELPER], 'the owning lane keeps every piece');
     assert.deepEqual(data('pullboard.json').lanes.core.owns, ['apps/'], 'a lane that never named the file is untouched');
     const baseline = readCellLintBaseline(root);
-    assert.deepEqual(baseline.metrics.fileSize.allowances, { [NEW]: 120, 'apps/big.js': 40 }, 'file size is measured per file; the cell delta for the old file is dropped');
-    assert.deepEqual(baseline.metrics.boundaries.allowances, { [`${OLD}->apps/x.js`]: 1, [`${NEW}->apps/x.js`]: 1 }, 'edges are measured per file and stale ones go');
-    assert.deepEqual(baseline.metrics.strays.allowances, {}, 'a stray the lint no longer finds is removed');
+    assert.deepEqual({ ...baseline.metrics.fileSize.allowances }, { [NEW]: 120, 'apps/big.js': 40 }, 'file size is measured per file; the cell delta for the old file is dropped');
+    assert.deepEqual({ ...baseline.metrics.boundaries.allowances }, { [`${OLD}->apps/x.js`]: 1, [`${NEW}->apps/x.js`]: 1 }, 'edges are measured per file and stale ones go');
+    assert.deepEqual({ ...baseline.metrics.strays.allowances }, {}, 'a stray the lint no longer finds is removed');
     assert.equal(baseline.metrics.fileSize.count, 160, 'the index count is the sum of its allowances');
     assert.ok(written.includes(`${LINTS}/index.json`) && written.includes(`${LINTS}/cells/demo.json`), 'the index and cell deltas are rebound');
     assert.ok(rows.every(row => !row.rose), 'no budget rose');
@@ -93,7 +93,7 @@ test('a split moves every per-file registry row to its new files in one command 
   }
 });
 
-test('a split that raises any budget writes nothing [C7]', async () => {
+test('gate.io-test-split.a-split-that-raises-any-budget: a split that raises any budget writes nothing [C7]', async () => {
   const fixture = tree(), { root, write, read } = fixture;
   try {
     write(OLD, [LAUNCH, ''].join('\n'));
@@ -108,12 +108,19 @@ test('a split that raises any budget writes nothing [C7]', async () => {
   }
 });
 
-test('a split that deletes a path-map target refuses with the next step [C7]', async () => {
-  const fixture = tree(), { root, write } = fixture;
+test('gate.io-test-split.a-split-changes-only-the-moved: a split changes only the moved rows of tiers.json and keeps one row per line [C7]', async () => {
+  const fixture = tree(), { root, write, read } = fixture;
   try {
-    rmSync(`${root}/${OLD}`);
-    write(NEW, [LAUNCH, ''].join('\n'));
-    await assert.rejects(splitRegistries(root, OLD, [NEW], { lints: null, tiers }), error => error.code === 'SPLIT_PATH_MAP' && error.next.includes(`keep ${OLD}`));
+    const others = Array.from({ length: 40 }, (_, index) => ({ file: `apps/m${String(index).padStart(2, '0')}.test.js`, tier: 'T1', packages: ['.', 'apps/cli'] }));
+    const before = formatTestTiers({ files: [...others.slice(0, 20), { file: OLD, tier: 'T3' }, ...others.slice(20)] });
+    write('packages/gate/data/tests/tiers.json', before);
+    write(OLD, [LAUNCH, ''].join('\n'));
+    write(NEW, [LAUNCH, SLEEP, OPEN, ''].join('\n'));
+    await splitRegistries(root, OLD, [NEW], { lints: null, tiers });
+    const after = read('packages/gate/data/tests/tiers.json').toString('utf8');
+    assert.equal(after, formatTestTiers({ files: [...others.slice(0, 20), { file: OLD, tier: 'T3' }, { file: NEW, tier: 'T2' }, ...others.slice(20)] }), 'the file keeps its one-row-per-line format');
+    const kept = new Set(before.split('\n'));
+    assert.ok(after.split('\n').filter(line => !kept.has(line)).length < 20, 'only the moved rows differ');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

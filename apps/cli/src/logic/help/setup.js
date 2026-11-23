@@ -3,9 +3,9 @@ import { DEFAULT_VIEW_PORT } from '../../../../../packages/config/index.js';
 export const setupHelp = `Set up
   pullboard tour                        see it work: a reject and its rework, scripted, in thirty seconds
   pullboard init [--model <name>] [--blueprint <name or file>]... [--no-permissions] [--no-hooks] [--yes] [--verbose]  --no-hooks skips agent nudges; --yes commits only setup's own files with your Git identity
-  pullboard worktree <lane> --model <name> [--route light] [--family <name>]   make and join a worktree for a new agent
+  pullboard worktree <lane> --model <name> [--level light] [--family <name>]   make and join a worktree for a new agent
                                         pullboard.json worktrees: inside or beside; init defaults to inside
-  pullboard join <lane> --model <name> [--route light] [--family <name>] [--parent <session-id>]  register this worktree and its parent session
+  pullboard join <lane> --model <name> [--level light] [--family <name>] [--abilities browser,gui] [--role advisor] [--parent <session-id>]  register this worktree and its parent session
                                         A model is required (or set PULLBOARD_MODEL); family is a separate declaration
   pullboard join coordinator --model <name>                                 declare the main checkout's coordinator model
                                         pullboard.json agents.names: suffix (default) or prefix
@@ -18,7 +18,7 @@ export const setupHelp = `Set up
   pullboard resources                  local resource holders and their FIFO queues
   pullboard settings line [<name> <value> --reason "why" --window <json>]  read or record board controller inputs; all off by default
       value is on, off, or a number within the setting range
-                                        names: order, reviewsFirst, wipPerReviewer (1.5-3), barReady, bar.check, takeoverMinutes (15-60), collisionFreeBatch, landingBatchSize (1-8), landingCadenceMinutes (5-30), route.liveOnly, route.liveOnly
+                                        names: order, reviewsFirst, wipPerReviewer (1.5-3), barReady, bar.check, bar.dryRunReview, takeoverMinutes (15-60), collisionFreeBatch, landingBatchSize (1-8), landingCadenceMinutes (5-30), route.liveOnly, route.liveOnly
   pullboard settings [gateSlots <n> | browserSlots <n> | gate.runnersFirst on|off]  view or set machine gate policy and capacity (gate default 2; browser default 1)
                                         browser-free check slots are opt-in: gate.browserFreeChecks in ~/.pullboard/settings.json (default false)
                                         a test file takes a browser slot only if it launches Chrome: gate.browserByLaunch (default false)
@@ -36,6 +36,8 @@ export const setupHelp = `Set up
                                         register SSH test capacity; no runner sign-in; root defaults to ~/.pullboard-runner
                                         measures the runner's cores and memory; --slots declares a fixed count that always wins
   pullboard runner measure [<ssh-host>]  re-measure cores and memory on the runner itself (run it again after a hardware change)
+  pullboard runner key issue <runner>   issue a pull runner its own key; the private half is shown once
+  pullboard runner key revoke <runner>  revoke a runner's key; it stays refused after a board restart
   pullboard runner drain <ssh-host>     take a runner out of rotation: no new job, running jobs finish; undrain returns it
   pullboard runner list                 each runner's slots and browsers, measured cores and memory, and the slots the formula gives
   pullboard runner serve <board-url>    pull jobs from a board over HTTPS and fetch code from its trunk remote; no ssh in
@@ -52,6 +54,8 @@ export const setupHelp = `Set up
   pullboard serve [--port N] [--address <ipv4>]  the board API v1 (JSON, no page): boards, state, moves, requests and live events,
                                         behind the session secret in its printed address; for the page, run pullboard view
                                         serve.address and serve.port in ~/.pullboard/settings.json listen for runners with the board key (default loopback)
+  pullboard serve install [--port N] [--address <ipv4>]  opt in to a launchd service that keeps the board API up and restarts it after a crash (macOS)
+  pullboard serve uninstall            stop that service and delete its definition
   pullboard mcp                        MCP tools over stdio for this worktree's agent, started by its MCP client:
                                         board status, show, shout and capture an idea; a person's move is refused
   pullboard relay [status|on|off|pair|join <code>] [--url <address>] [--name <computer>]  link, inspect or unlink this board's sealed relay
@@ -61,6 +65,7 @@ export const setupHelp = `Set up
   pullboard relay pair --new-browser    sign in and pair one more browser; existing browsers stay paired
   pullboard relay canary [on|off|status|run|watch]  opt this linked seat into minute sealed round-trip monitoring
   pullboard relay on --all [--url <address>] [--name <computer>]  link every registered project after one sign-in; pair the phone once
+  pullboard relay on --all --only <name>  link just that one board and clear its exclusion
                                         keep this command open until pairing finishes; later projects link on registration
   pullboard relay devices [--verbose]   paired phones and joined computers by name, with paired date, last seen and boards
                                         --verbose adds each id and phone key fingerprint

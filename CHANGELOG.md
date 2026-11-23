@@ -4,13 +4,78 @@ Notable changes to Pullboard, for people using it. The format follows [Keep a Ch
 
 ## Thanks
 
-Pullboard is better for the people who reported bugs and suggested changes: @anhtahaylove, @bens27, @edward1987, @Herklos, @inverted-capital, @klartext79, @mattes3, @McHersheys, @mlnj, @purbakusuma and @TechMechanik. Each release below names the reports it fixed.
+Pullboard is better for the people who reported bugs and suggested changes: @anhtahaylove, @bens27, @edkog, @edward1987, @Herklos, @inverted-capital, @klartext79, @mattes3, @McHersheys, @mlnj, @purbakusuma and @TechMechanik. Each release below names the reports it fixed.
 
-## [Unreleased]
+## [0.9.5] - 2026-11-22
+
+**Generalization: Pullboard works in more languages, on more machines, with one agent or many.**
+
+- JavaScript and TypeScript, Python and Go: real project tests, with the dependencies they need.
+- Runners or none: start on your own machine, add runners when you need them.
+- One agent or many: Sprint can land screened work while independent review follows.
+- Worktree instructions follow your package manager, and the README explains what a clean runner needs.
+
+**Upgrading from 0.9.4: plain `pullboard next` now waits.** With nothing free, it waits up to 90 seconds for work instead of answering at once. It exits 0 when it hands you work, 3 when the board is finished, and 4 (IDLE_TIMEOUT) when it waited and nothing came. Scripts and agent loops that expect the old instant answer should call `pullboard next --no-wait` (#12807, #12048).
+
+**Upgrade every machine on a shared board together.** A 0.9.4 client stops at the first move a 0.9.5 client writes. The phone view needs the hosted relay updated to 0.9.5 as well.
+
+Thank you to @klartext79, @McHersheys, @bens27, @edkog and @Herklos. Your reports are in this release; each fix below names the report it came from.
+
+### Added
+
+- Sprint: opt in with `"pace": "sprint"` in `pullboard.json` before claiming work. Submitted work can land after a green screen on current main, with proof on the exact tree that lands. Independent review follows; landing does not count as an accept.
+- Project setup detects plain Python unittest projects and Python environments using uv or Poetry. When nothing is detected at the root, `init` looks one folder down.
+- Polyglot repos get affected-test selection per language, so landing no longer falls back to the full gate in a mixed monorepo (#12195; [GitHub #28](https://github.com/pullboard-dev/pullboard/issues/28), reported by @klartext79)
+- `pullboard doctor` names detected languages for which no registered runner declares the needed toolchain.
+- `pullboard serve install` installs the board API as a service that restarts on macOS. `pullboard serve uninstall` removes it.
+- `pullboard next --no-wait` tells an idle seat apart from a finished lane, with a separate exit code for each (#12779).
+- Queued moves list their review paths as a compact, nested path tree, and `pullboard show --compact` prints it (#12994, #12995; [GitHub #35](https://github.com/pullboard-dev/pullboard/issues/35), added, suggested by @McHersheys)
+- Items can carry typed fields: turn on `items.typedFields`, declare a text, choice or number field with `pullboard field declare`, set it with `pullboard field set`, and filter `pullboard list` or `pullboard roadmap` with `--field name=value` ([GitHub #7](https://github.com/pullboard-dev/pullboard/issues/7), suggested by @Herklos)
+- The view's Shouts screen shows each shout's number (#12992, reported by @edkog)
+- Sentinel drafts can be approved or declined in the view (#12993, reported by @edkog)
+
+### Changed
+
+- Plain `pullboard next` waits up to 90 seconds for work and exits 0 (work), 3 (board finished) or 4 (IDLE_TIMEOUT); `next --no-wait` keeps the old answer-at-once behavior (#12807, #12048).
+- The view keeps its memory flat on large boards: event pages, the state build and proof counters read the event log 5,000 rows at a time, and the API's state cache keeps no copy of the event history (#13007, #13009, #13010, #13014).
+- `init` picks the declared npm, pnpm or Yarn package manager for the Node gate, and new worktree instructions use its frozen-lockfile install command (#12896, #12897).
+- The README explains clean-runner dependency setup for pnpm, Yarn, Python and Go, and gives a solo builder the next steps while independent review is pending (#12900).
+- A review comparison that finds no tests says what it compared instead of implying the project has none (#12898).
+- Uncommitted work in an item folder can be saved in a board git ref and restored when the item is offered again. Snapshots leave the builder's index and working files alone and exclude files flagged by the secret scan (#12596, #12597, #12598, #12859).
+
+### Fixed
+
+- Landing no longer blames a composition for a module that already failed the ES-module parser on its base, including existing JSX or Flow syntax. Newly broken modules are still refused (#12192; [GitHub #32](https://github.com/pullboard-dev/pullboard/issues/32), reported by @klartext79)
+- Pulled jobs find the runner's Playwright browsers: they retain an explicit `PLAYWRIGHT_BROWSERS_PATH`, or use an existing default browser cache when none is set (#12193; [GitHub #33](https://github.com/pullboard-dev/pullboard/issues/33), reported by @klartext79)
+- A land job runs its configured install command before item checks, so those checks can use the dependencies it installs (#12232; [GitHub #34](https://github.com/pullboard-dev/pullboard/issues/34), reported by @klartext79)
+- The claim beater stops when the agent's shell is adopted by a Linux subreaper (#12990; [GitHub #36](https://github.com/pullboard-dev/pullboard/issues/36), reported by @edkog)
+- `pullboard add` validates cited SPEC rows against committed main, the same source claims read, instead of a stale worktree copy (#12991; [GitHub #37](https://github.com/pullboard-dev/pullboard/issues/37), reported by @McHersheys)
+- A queued fact keeps the id it was given when the relay outbox is rebuilt, so supersedes and saved references still point at it. Older queues follow in a later release (#12996; [GitHub #30](https://github.com/pullboard-dev/pullboard/issues/30), reported by @McHersheys, with PR #29 as reference work)
+- A GitHub outage answers 503 and a GitHub rate limit answers 429, so the relay tells them apart from an access denial ([GitHub #11](https://github.com/pullboard-dev/pullboard/issues/11), reported by @McHersheys)
+- The view's background health scans run as the view, so they are no longer refused NOT_YOUR_CHECKOUT after a coordinator takeover (#12275; [GitHub #17](https://github.com/pullboard-dev/pullboard/issues/17), reported by @bens27)
+- `pullboard resume` names approved spec rows that are not yet applied (#12276; from [PR #19](https://github.com/pullboard-dev/pullboard/pull/19) by @bens27)
+- A waiting plain `pullboard next` is no longer ended by the 60-second limit on warm board commands, so it can wait the full 90 seconds (#13008).
+- A view started with `pullboard view` from an agent's shell no longer dies when it is first opened: its error output goes to its log file instead of a pipe to the command that already exited (#13015).
+- In the view's Rulings list, clicking a row opens the ruling, the list closes after a choice, and Rigor draft text reads plainly instead of encoded (#13011, reported by @edkog)
+- Submit uses the gate committed on accepted main instead of an older copy from the claim (#12901).
+- Sprint work can still receive its independent verdict after landing. A rejection or a red post-landing main check can queue its removal from main.
 
 ## [0.9.4] - 2026-11-15
 
-Restructure for speed: runners pull their work from the board, landing runs as a runner job, the code is laid out in cells, and a seat never waits. A board now works from any machine that can reach it, a seat can hold several items at once, and the view opens a large board in seconds.
+**Pullboard rebuilt itself, on its own board, in under three weeks.**
+
+- 13,000+ commits across 4,500+ items: three quarters of Pullboard's entire history.
+- Nearly 6,000 files changed, and almost 600,000 lines added.
+- Over 5x the test files: from about 400 to more than 2,400.
+- Cells: the code is split into self-contained parts, so many agents build at once.
+- Runners: add more machines to run your tests and land your work, and development scales with them.
+- Landing runs itself: accepted work lands on main with a receipt, and main refuses anything without one.
+- A redesigned view: Dashboard as home, a new Pipeline page, search and hotkeys, and it opens in seconds.
+- Agents never wait: tests and submits queue and return, and one agent can work several items at once.
+
+Your Pullboard now works from any machine that can reach it.
+
+Thank you to @klartext79, @McHersheys, @anhtahaylove, @bens27, @mlnj, @purbakusuma and @TechMechanik. Your reports are in this release; each fix below names the report it came from.
 
 ### Added
 
@@ -19,7 +84,6 @@ Restructure for speed: runners pull their work from the board, landing runs as a
 - Boards anywhere: with `board.url` set, `show`, `whoami`, `next`, `claim`, `fact`, `release`, `submit`, `verify` and `test` work over the board API from any machine, `join` registers a remote agent, and runners fetch code from the trunk remote or from the board itself (#5904, #5905, #5906, #5908, #5909, #5945, #5759).
 - Multi-item claims: a seat may hold several live claims, and one `next` hands it up to that many ready items whose files do not overlap, each in its own item folder. The allowance comes from board data (#6262, #6263, #6673, #7461).
 - `pullboard test` posts a proof run that a runner pulls and returns at once. It says when it is admitted and on which runner, prints progress every minute, and has `--status`, `--cancel`, `--diagnose` and `--compare-main`. A green run at the item's head ticks the clauses it proves (#3439, #4078, #5300, #5584, #5772, #5774, #5888, #3479, #3670).
-- `pullboard test --no-file-limit` and `test --census --no-file-limit` let a slow file finish under a 10-minute hard stop; gates keep the 3-minute limit (#7872).
 - The lander: accepted items land as a job on a runner. The land job takes every verified item that composes cleanly, lands them in accept order, refuses a candidate that fails the parse guard or CLI smoke, and publishes the landed tip; the trunk remote refuses a push to main without a landing receipt (#5568, #5734, #5815, #5848, #5863, #5864, #7307, #7387, #7395, #7398).
 - `pullboard search <text>` finds items by meaning across titles, bars and briefs, and `add` prints the nearest three open items. Filing a likely duplicate is refused unless you say how it differs (#5915, #5916, #5917, #6475).
 - The `withdraw.review` setting makes a withdrawal wait for a second agent to confirm it (#6474).
@@ -44,10 +108,8 @@ Restructure for speed: runners pull their work from the board, landing runs as a
 
 - The repo is laid out in cells: shared code lives in `packages/` and each program in `apps/`, and packages never import apps. One scripted change moved the code; landing refuses a new file the layout does not place, and each cell is checked against the cells it may import (#3210, #3689, #4003, #4865, #4866, #6292, #6859, #6860, #6861).
 - Boards and runners made by 0.9.3 keep working after the upgrade to 0.9.4: old move history, worker paths and manifests are still read (#4868, #4869, #4870, #6267).
-- Boards older than 0.9.3 are refused with BOARD_TOO_OLD; 0.9.4 supports one release back (#7767).
 - Pull is the default. Submit records the submit and returns; the whole gate runs as one runner job and posts one receipt. Nothing gate-related runs on the coordinator's machine (#2535, #5674, #5691, #5807, #5820, #6182).
 - Landing is automatic: accepted items land at once, the coordinator's machine only fast-forwards main, `pullboard land` offers the land job, and landing by hand says so and names `landing.manualOverride` (#3525, #5585, #6272, #6807).
-- `pullboard submit` refuses a bar frozen with check timing (PULL_TIMING_UNSUPPORTED); leave timing off or use `pullboard check`. Timing admission on pulled gates returns in 0.9.5 (#7941, #7942).
 - Runners spread work by load: a runner pulls a job only while it has spare cores, runs a job's files in parallel, keeps tooling pinned and takes source as tree ids, and reuses a warm checkout between jobs. Agent test runs go ahead of queued gate shards, and job kinds have reserved shares (#3523, #3524, #5578, #5812, #5919, #6313, #6464, #6538, #6681).
 - Proof is reused: review and landing read the gate's receipt and run no tests again, a test whose inputs have not changed since its last green run is skipped, and one ledger records every reuse (#3526, #5471, #5839, #5842, #5843, #7277).
 - Faster board commands: commands start without the runner tooling capture, heartbeat and the commit hooks run through the warm board process, board writes hold the lock for milliseconds, `next` and `claim` open an item folder in under a second, and `next` picks for a build seat in under 2 s on a large board (#2437, #3172, #3250, #3847, #5561, #5776, #6357).
@@ -85,9 +147,9 @@ Restructure for speed: runners pull their work from the board, landing runs as a
 - A verify whose checkout or trunk moves during a fresh check cannot gain proof (#3024).
 - A move the relay permanently refuses is parked, and `pullboard relay recover` resolves it (#6693; reported in [GitHub #14](https://github.com/pullboard-dev/pullboard/issues/14) by @McHersheys)
 - Relay moves never wait silently: a move over the size limit gets a refusal with its size and the limit, the hosted relay takes up to 10 MB, and every relay refusal has a next step (#1196, #1300, #6696, #6707).
-- After an upgrade from 0.9.3, a linked board's old relay sender is replaced automatically, and `doctor` names an outdated sender with RELAY_SENDER_OUTDATED (#7938).
 - The board protects itself: archives refuse when they would fill the disk, old code refuses to write a board whose schema is ahead of it, a board whose shape drifted repairs its tables and triggers, export and sync stream a large board, and a long write never blocks other writers for minutes (#2089, #4996, #5825, #5899, #7297).
 - The pre-commit scan skips binary files, so one large binary is no longer refused (#1316; reported in [GitHub #3](https://github.com/pullboard-dev/pullboard/issues/3) by @mlnj)
+- The relay page cache reads its pending pages before uploading them, so acknowledging a page no longer fails with "database is locked" (#7560; reported in [GitHub #8](https://github.com/pullboard-dev/pullboard/issues/8) by @McHersheys)
 - Secrets: landing refuses a candidate whose added lines contain a secret, and the pre-commit scan checks only what a merge from main adds (#3762, #5968).
 - On Windows, `next` in a lane worktree reuses its seat instead of opening a second one, so `pullboard tour` passes step 3 (#3306; reported in [GitHub #16](https://github.com/pullboard-dev/pullboard/issues/16) by @anhtahaylove)
 - The refusal for a verifier in the builder's session says to start the review in a separate process, and the pullboard-run guide lists every refusal (#3311; reported in [GitHub #20](https://github.com/pullboard-dev/pullboard/issues/20) by @bens27)
@@ -95,9 +157,7 @@ Restructure for speed: runners pull their work from the board, landing runs as a
 - `pullboard publish` works from an agent's shell (#5400; reported in [GitHub #25](https://github.com/pullboard-dev/pullboard/issues/25) by @klartext79)
 - A declined Rigor rule stays declined, and reopening an item to correct its bar no longer counts as a failure (#5404; reported in [GitHub #26](https://github.com/pullboard-dev/pullboard/issues/26) by @klartext79)
 - Each subagent runs `next` as its own seat and stays in its lane (#5405; reported in [GitHub #27](https://github.com/pullboard-dev/pullboard/issues/27) by @klartext79)
-- The relay page cache no longer fails to acknowledge with "database is locked" after a concurrent write (#7560; reported in [GitHub #8](https://github.com/pullboard-dev/pullboard/issues/8) by @McHersheys)
 - A claim in the wrong lane refuses and names the lane instead of opening a seat (#5413; reported in [GitHub #27](https://github.com/pullboard-dev/pullboard/issues/27) by @klartext79)
-- When affected-test selection falls back to the full gate, it names the exact reason (#6710; reported in [GitHub #28](https://github.com/pullboard-dev/pullboard/issues/28) by @klartext79)
 - Paths with spaces work in test subprocesses and recorded wait keys (#1873, #6763).
 - Daemons started by a desktop app keep that app's macOS Local Network permission (#5699).
 - Command fixes: `status` and `resume --diagnostics` no longer throw on the shared read path, `spec draft` writes the row it prints, `doctor` names a missing spec gate file instead of hanging, `merged` records an item once, `add` and `edit` never drop a repeated `--criterion`, and `withdraw`'s hint names the right flag (#2835, #3267, #3350, #3743, #3992, #4988).
@@ -116,10 +176,6 @@ Restructure for speed: runners pull their work from the board, landing runs as a
 - Landing no longer reads the restructure plan; its plan checks went with it (#6295, #7375, #7376).
 - The view's Progress page; Dashboard is the home page (#6726).
 - `docs/lifecycle.md` and `docs/cli-help.txt` are no longer committed; help prints the same facts (#5309, #6420).
-
-### Known gaps
-
-- Items marked machine-verified go to normal review in 0.9.4: the pulled gate does not yet run clause commands for a machine verdict. This comes in 0.9.5 (#7993).
 
 ## [0.9.3] - 2026-10-26
 

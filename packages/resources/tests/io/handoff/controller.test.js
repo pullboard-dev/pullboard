@@ -1,4 +1,4 @@
-/** @pullboard-test-input packages/resources/index.js packages/resources/src/io/handoff/worker/cap.js */
+/** @pullboard-test-input packages/resources/index.js */
 /** The machine dispatcher, gate drive, handoff worker, its cap and lifeline are deleted; nothing starts them [C7,#6579,#6580]. */
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -18,20 +18,19 @@ function resourceSources() {
     .map(name => join('packages/resources/src', String(name)));
 }
 
-test('clause 1: apps/lib/src/io/handoff/dispatcher.js and apps/cli/src/io/gate/drive.js are gone [C7]', () => {
+test('resources.controller.apps-lib-src-io-handoff-dispatcher: clause 1: apps/lib/src/io/handoff/dispatcher.js and apps/cli/src/io/gate/drive.js are gone [C7]', () => {
   for (const file of ['apps/lib/src/io/handoff/dispatcher.js', 'apps/cli/src/io/gate/drive.js']) {
     assert.equal(existsSync(join(REPO, file)), false, `${file} still exists`);
   }
 });
 
-test('clause 2: resources exports no dispatch entry and no resources source launches the dispatcher or gate drive [C7]', () => {
+test('resources.controller.resources-exports-no-dispatch-entry-and: clause 2: resources exports no dispatch entry and no resources source launches the dispatcher or gate drive [C7]', () => {
   for (const name of ['drainHandoffQueue', 'ensureHandoffDispatcher', 'recoverHandoffDispatcher', 'handoffDispatcherMayBeDead', 'finishRunningWorkers', 'repeatingSweep']) {
     assert.equal(name in resources, false, `resources still exports ${name}`);
   }
   for (const file of ['packages/resources/src/io/handoff/recovery.js']) assert.equal(existsSync(join(REPO, file)), false, `${file} still exists`);
-  const launchers = /gate\/drive\.js|handoff\/dispatcher\.js|worker\/detach\.js/u;
+  const launchers = /gate\/drive\.js|handoff\/dispatcher\.js/u;
   const offenders = resourceSources()
-    .filter(file => !file.endsWith('worker/detach.js'))
     .filter(file => launchers.test(readFileSync(join(REPO, file), 'utf8')));
   assert.deepEqual(offenders, []);
 });
@@ -43,13 +42,13 @@ function trackedSources() {
     .filter(file => file.endsWith('.js') && !/\/(tests|journeys|fixtures|node_modules)\//u.test(file));
 }
 
-test('#6580 clause 1: apps/cli/src/io/submit/handoff/worker.js is gone [C7]', () => {
+test('resources.controller.n6580-clause-1-apps-cli-src: #6580 clause 1: apps/cli/src/io/submit/handoff/worker.js is gone [C7]', () => {
   for (const file of ['apps/cli/src/io/submit/handoff/worker.js', 'packages/runners/src/io/handoff/capacity.js']) {
     assert.equal(existsSync(join(REPO, file)), false, `${file} still exists`);
   }
 });
 
-test('#6580 clause 2: no code path starts the handoff worker cap or the lifeline [C7]', () => {
+test('resources.controller.n6580-clause-2-no-code-path: #6580 clause 2: no code path starts the handoff worker cap or the lifeline [C7]', () => {
   for (const name of ['onDispatcherLifelineEnd', 'releaseLifelines', 'handoffWorkerCapacity', 'handoffWorkerCapacityDetail', 'recordHandoffCap', 'handoffCapLine', 'HANDOFF_WORKER_LIFELINE_ENV', 'HANDOFF_LIFELINE_RELEASE', 'HANDOFF_WORKER_RESOURCE']) {
     assert.equal(name in resources, false, `resources still exports ${name}`);
   }

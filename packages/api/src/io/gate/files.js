@@ -66,6 +66,14 @@ function focusedRunner(root, main) {
   return typeof config?.affectedTests === 'string' && config.affectedTests.trim() !== '';
 }
 
+/** True when the main-test job's keyed receipt records a run that only went over its file budget. */
+function budgetOnlyReceipt(db, receipt) {
+  const id = typeof receipt === 'string' ? receipt : receipt?.id;
+  if (typeof id !== 'string') return false;
+  const row = db.prepare("SELECT job_step_payload AS payload FROM job_step WHERE job_step_job = ? AND job_step_name = 'receipt' AND job_step_seq = 0").get(id);
+  try { return JSON.parse(row?.payload ?? 'null')?.budgetOnly === true; } catch { return false; }
+}
+
 /**
  * Compare the failed files of a red gate receipt with main's receipts, when its red phases name files (failedFiles,
  * read on the runner from the spec reporter's failure footer) and no cases. Each file comes back red or green on
@@ -74,7 +82,7 @@ function focusedRunner(root, main) {
  * @param {any} board - The open board, gitRoot set to the board host's repository.
  * @param {Record<string, any>} receipt
  * @param {string} main - The accepted main the gate job was offered against.
- * @param {((request: { root: string, db: import('node:sqlite').DatabaseSync, main: string, cases: object[], files: string[] }) =>
+ * @param {((request: { root: string, db: import('node:sqlite').DatabaseSync, main: string, cases: object[], files: string[], inputKeys: Record<string, string> }) =>
  *   { files?: { file: string, result: 'red' | 'green' | null, receipt: string | null, job: string | null }[] } | null) | null} lookup
  * @returns {{ main: string, files: { file: string, result: 'red' | 'green' | null, receipt: string | null, job: string | null }[], jobs: string[], unavailable?: string } | null}
  *   unavailable says why main was not checked, with no files: main's config names no focused runner (affectedTests), or no
@@ -93,20 +101,40 @@ export function compareFilesWithMain(board, receipt, main, lookup) {
   // A red that names neither cases nor files is never guessed to be main's: it says why main was not checked.
   if (!files.length) return { main, files: [], jobs: [], unavailable: 'could not read which tests failed' };
   let found = null;
-  try { found = lookup({ root: board.gitRoot, db: board.db, main, cases: [], files }); } catch (error) { if (!error?.code) throw error; }
+  try { found = lookup({ root: board.gitRoot, db: board.db, main, cases: [], files, inputKeys: ledgerInputKeys(red) }); } catch (error) { if (!error?.code) throw error; }
   const rows = new Map((Array.isArray(found?.files) ? found.files : []).map(row => [row.file, row]));
   if (files.some(file => !rows.has(file))) return null;
   const compared = files.map(file => {
     const row = rows.get(file);
-    return { file, result: ['red', 'green'].includes(row.result) ? row.result : null, receipt: row.receipt ?? null, job: row.job ?? null };
+    // A budget-only main run failed no case: main's file reads green here, so a file's own unnamed failure is never excused by a budget overrun [C7,#12692].
+    const result = row.result === 'red' && budgetOnlyReceipt(board.db, row.receipt) ? 'green' : ['red', 'green'].includes(row.result) ? row.result : null;
+    return { file, result, receipt: row.receipt ?? null, job: row.job ?? null, absentOnMain: result === null && tryGit(board.gitRoot, ['cat-file', '-e', `${main}:${file}`]).status !== 0 };
   });
   return { main, files: compared, jobs: [...new Set(compared.map(row => row.job).filter(Boolean))] };
 }
 
 /**
+ * Each failed file's test input key, read from the red phases' proof-ledger rows: the key hashes the file, its whole
+ * import closure and its declared inputs. Why: main's lookup then takes a receipt another main recorded under the same
+ * key, so a main that moved only outside the file's closure still answers [C7,SC11]. A file with no keyed row is left out.
+ *
+ * @param {Record<string, any>[]} phases
+ * @returns {Record<string, string>}
+ */
+export function ledgerInputKeys(phases) {
+  const keys = {};
+  for (const phase of phases) {
+    for (const row of Array.isArray(phase?.ledger?.files) ? phase.ledger.files : []) {
+      if (Array.isArray(row) && typeof row[0] === 'string' && PROJECT_FILE.test(row[0]) && /^[0-9a-f]{64}$/u.test(row[1] ?? '')) keys[row[0]] = row[1];
+    }
+  }
+  return keys;
+}
+
+/**
  * The gate fact's lines for a file comparison, worded as the inline gate's refusal words them: why main was not
  * checked, or the files main also fails (with the open rework that owns them, through the provided wording) and each
- * file main's receipt is still missing for. A file green on main is the change's own red and adds no line, as before.
+ * file main's receipt is still missing for. A file green on main is the change's own red and adds no line, as before. A file absent from main can never get a main receipt, so its line says the red is the item's own.
  *
  * @param {any} board
  * @param {NonNullable<ReturnType<typeof compareFilesWithMain>>} compared
@@ -118,5 +146,7 @@ export function fileMainLines(board, compared) {
   const red = compared.files.filter(row => row.result === 'red').map(row => row.file);
   const said = mainRedLines(board, compared.main, red);
   return [...(red.length ? [`also red on main: ${red.join(', ')}`] : []), ...said.filter(line => !line.startsWith('also red on main')),
-    ...compared.files.filter(row => row.result === null).map(row => `main receipt missing: ${row.file}`)];
+    ...compared.files.filter(row => row.result === null).map(row => row.absentOnMain
+      ? `not on main: ${row.file} is new in this item; the red is the item's own, fix the test or the code, do not resubmit unchanged`
+      : `main receipt missing: ${row.file}${row.job ? `; main-test job ${row.job} records it; next: wait for that job, do not resubmit` : ''}`)];
 }

@@ -1,4 +1,4 @@
-/** @pullboard-test-input packages/runners/index.js packages/runners/src/io/dispatch.js packages/runners/src/io/main.js packages/runners/src/io/module/parser.js packages/runners/src/io/package.js packages/runners/src/io/tooling/snapshot.js */
+/** @pullboard-test-input packages/runners/index.js packages/runners/src/io/main.js packages/runners/src/io/module/parser.js packages/runners/src/io/package.js packages/runners/src/io/tooling/snapshot.js */
 /** @pullboard-test-loads packages/runners/src/io/tooling/snapshot.js packages/runners/src/io/module/parser.js packages/runners/src/io/main.js packages/runners/index.js */
 /** The moved runner controller keeps its private compiler independent and its loaded generation pinned [C7,P3]. */
 import assert from 'node:assert/strict';
@@ -17,7 +17,7 @@ import { copyPackageFiles } from '../../../src/io/package/files.js';
 import { toolSourcePath } from '../../../src/io/package/files.js';
 import { captureRunnerTooling } from '../../../src/io/tooling/snapshot.js';
 import { currentRunnerTooling } from '../../../src/io/tooling/snapshot.js';
-import { runFixtureChild } from '../../../../../apps/cli/tests/fixtures/child.js';
+import { runFixtureChild } from '../../../../gate/tests/fixtures/child.js';
 
 const ROOT = resolve(import.meta.dirname, '../../../../..');
 
@@ -38,7 +38,7 @@ function fixture(t) {
 }
 
 /** Private compiler imports must not initialize the unrelated public controller facade. */
-test('private compiler stays independent while the public facade still initializes eagerly [C7,P3]', t => {
+test('runners.generation.private-compiler-stays-independent-while-the: private compiler stays independent while the public facade still initializes eagerly [C7,P3]', t => {
   const f = fixture(t);
   const installed = join(f.directory, 'installed');
   copyPackageFiles(ROOT, installed);
@@ -67,7 +67,7 @@ await assert.rejects(import(${JSON.stringify(pathToFileURL(join(installed, 'pack
   assert.match(backEdge.stderr, /FACADE_EAGER_MARKER/);
 });
 
-test('moved controller step bodies stay bound to the loaded runner generation [C7,P3]', t => {
+test('runners.generation.moved-controller-step-bodies-stay-bound: moved controller step bodies stay bound to the loaded runner generation [C7,P3]', t => {
   const installed = mkdtempSync(join(tmpdir(), 'pullboard-controller-generation-'));
   t.after(() => rmSync(installed, { recursive: true, force: true }));
   copyPackageFiles(ROOT, installed);
@@ -79,7 +79,7 @@ test('moved controller step bodies stay bound to the loaded runner generation [C
     assert.throws(() => currentRunnerTooling(installed, loaded, { rescan: false }),
       error => error.code === 'RUNNER_TOOLING_CHANGED', 'packages/runners/index.js');
   } finally { writeFileSync(index, originalIndex); }
-  for (const file of ['packages/runners/src/io/main.js', 'packages/runners/src/io/dispatch.js']) {
+  for (const file of ['packages/runners/src/io/main.js']) {
     const path = toolSourcePath(installed, file);
     const original = readFileSync(path);
     try {

@@ -15,11 +15,10 @@ import { getItem } from '../../../../../packages/store/index.js';
 import { submitHandoff } from '../../../../../packages/store/index.js';
 import { endedSubmitHandoff } from '../../../../../packages/store/index.js';
 import { fixtureAdd } from '../testkit.js';
-import { driverRecord } from '../gate/driver.js';
+import { fixtureMachineSettings } from '../testkit.js';
 import { jobView } from '../../../../../packages/jobs/index.js';
 import { jobsOf } from '../../../../../packages/jobs/index.js';
 import { DatabaseSync } from 'node:sqlite';
-import { DISPATCHER_JOB } from '../../../../../packages/drive/index.js';
 
 /** Require authentic command success before interpreting any native result. */
 export function document(result) {
@@ -45,6 +44,12 @@ export function withBoardFile(box, use) {
   try { db.exec('PRAGMA busy_timeout = 10000'); return use(db); } finally { db.close(); }
 }
 
+/** The board a queued-hand-off test drives directly, opened once here so the raw-board count does not grow. */
+export function queueBoard(box) {
+  // @pullboard-board-file journey: a second native connection to the fixture board file the real CLI wrote
+  return openBoard(box.boardFile, undefined, { gitRoot: box.web });
+}
+
 /** The item's newest gate job, with its steps and lease, read from the fixture's board file. */
 export function gateJob(box) {
   return withBoardFile(box, db => { const job = jobsOf(db, { kind: 'gate', item: box.id }).at(-1); return job ? jobView(db, job.id) : null; });
@@ -54,7 +59,7 @@ export function gateJob(box) {
 export function word(value) { return `'${value.replaceAll("'", "'\\''")}'`; }
 
 /** Build a native project whose frozen check waits for a real release file, not a timing margin. */
-export function fixture(t, { enabled = true, result = 'green', companion = false, cells = false, firstFolder = false, perSeat = firstFolder ? 2 : null } = {}) {
+export async function fixture(t, { enabled = true, result = 'green', companion = false, cells = false, firstFolder = false, fourth = false, perSeat = firstFolder ? 2 : null, inProcessHooks } = {}) {
   const helpers = createE2eHelpers();
   const isolated = helpers.sandbox();
   // Isolate admission before init and commit hooks, as well as the nested queued worker.
@@ -62,6 +67,10 @@ export function fixture(t, { enabled = true, result = 'green', companion = false
   let box;
   try { box = helpers.project('true', isolated); }
   catch (error) { helpers.cleanup(); throw error; }
+  if (inProcessHooks !== undefined) {
+    const settings = JSON.parse(readFileSync(join(box.env.PULLBOARD_MACHINE_HOME, 'settings.json'), 'utf8'));
+    fixtureMachineSettings(box.env.PULLBOARD_MACHINE_HOME, { ...settings, test: { ...settings.test, inProcessHooks } });
+  }
   const armed = join(box.dir, 'armed');
   const release = join(box.dir, 'release');
   const releases = [release];
@@ -88,7 +97,8 @@ export function fixture(t, { enabled = true, result = 'green', companion = false
   // A first-folder seat claims its second build beside the first, and a journey that holds several builds names its cap [B5];
   // the journey projects pin one claim per seat otherwise.
   const twoClaims = perSeat && !cells ? { claims: { ...config.claims, perSeat } } : {};
-  writeFileSync(configFile, JSON.stringify({ ...config, submit: { handoff: enabled }, ...cellsPolicy, ...twoClaims }, null, 2) + '\n');
+  const cellsPlan = cells ? { cells: { ...config.cells, plan: 'packages/codemap/data/plan/cells.json' } } : {};
+  writeFileSync(configFile, JSON.stringify({ ...config, submit: { handoff: enabled }, ...cellsPolicy, ...twoClaims, ...cellsPlan }, null, 2) + '\n');
   if (cells) {
     mkdirSync(join(box.repo, 'packages/codemap/data/plan'), { recursive: true });
     writeFileSync(join(box.repo, 'packages/codemap/data/plan/cells.json'), JSON.stringify({ version: 1, cells: [], stays: [] }) + '\n');
@@ -99,17 +109,19 @@ export function fixture(t, { enabled = true, result = 'green', companion = false
   box.git(box.web, 'merge', '-q', '--ff-only', 'main');
   box.boardFile = join(box.repo, '.git', 'pullboard', 'board.sqlite');
   const check = `${word(process.execPath)} ${word(script)}`;
-  const id = document(fixtureAdd(box.run, box.repo, 'web', cells ? 'Cells move 1/1: captured submit source' : 'Captured submit source', '--specs', 'G1',
+  const id = document(fixtureAdd(box.runSync, box.repo, 'web', cells ? 'Cells move 1/1: captured submit source' : 'Captured submit source', '--specs', 'G1',
     '--criterion', 'The captured candidate passes its real gate.', '--check', check, '--wait', '--json')).item.item_id;
-  const third = document(fixtureAdd(box.run, box.repo, 'web', 'Third ordinary build', '--specs', 'G1',
+  const third = document(fixtureAdd(box.runSync, box.repo, 'web', 'Third ordinary build', '--specs', 'G1',
     '--criterion', 'An ordinary third build stays refused.', '--check', 'true', '--wait', '--json')).item.item_id;
-  const second = document(fixtureAdd(box.run, box.repo, 'web', 'Independent second build', '--specs', 'G1',
+  const second = document(fixtureAdd(box.runSync, box.repo, 'web', 'Independent second build', '--specs', 'G1',
     '--criterion', 'The second build remains separate.', '--check', 'true', '--accept-green', 'filler build that only holds a second claim', '--wait', '--json')).item.item_id;
-  const claim = document(box.run(box.web, 'claim', String(id), '--json'));
+  // A journey that holds four claims files its fourth build here: add --wait runs its check on the one local runner, which a held gate would occupy [C7].
+  const fourthId = fourth ? document(fixtureAdd(box.runSync, box.repo, 'web', 'Fourth ordinary build', '--specs', 'G1', '--criterion', 'One ordinary build at a time.', '--check', 'true', '--accept-green', 'filler build that only holds a fourth claim', '--wait', '--json')).item.item_id : null;
+  const claim = document(box.runSync(box.web, 'claim', String(id), '--json'));
   const source = firstFolder ? claim.itemFolder : box.web;
   // B5: with a second live claim, the commit hook must still stamp the folder's own item.
-  const secondFolder = firstFolder ? document(box.run(box.web, 'claim', String(second), '--json')).itemFolder : null;
-  assert.equal(helpers.commitFile(box, source, 'web/snapshot.txt', result + '\n', 'feat(web): captured candidate [G1]').status, 0);
+  const secondFolder = firstFolder ? document(box.runSync(box.web, 'claim', String(second), '--json')).itemFolder : null;
+  assert.equal((await helpers.commitFile(box, source, 'web/snapshot.txt', result + '\n', 'feat(web): captured candidate [G1]')).status, 0);
   const commit = box.git(source, 'rev-parse', 'HEAD');
   writeFileSync(armed, 'armed\n');
   t.after(async () => {
@@ -119,52 +131,11 @@ export function fixture(t, { enabled = true, result = 'green', companion = false
       const current = state(box, id).job;
       return current && !existsSync(join(box.repo, '.git', 'pullboard', 'submit-handoffs', current.id, 'source'));
     }, `normal queued worker cleanup: ${workerDiagnostic(box, id)}`);
-    if (job) await workerGone(helpers, box, job.id);
     await removeSandboxes(helpers);
   });
-  return { ...box, helpers, id, second, third, commit, source, secondFolder, release, releases, started, finished };
+  return { ...box, helpers, id, second, third, fourth: fourthId, commit, source, secondFolder, release, releases, started, finished };
 }
 
-
-/**
- * Wait for the job's own supervisor to exit before removing its tree, without blocking the event loop.
- * Why: node:test runs a test's after hooks once run-tests arms its 30 s file-exit ceiling, so teardown that
- * races a still-exiting supervisor must wait for it asynchronously and stay well under that ceiling.
- */
-export async function workerGone(helpers, box, job) {
-  let pid;
-  try { pid = driverRecord(box.boardFile ?? join(box.repo, '.git', 'pullboard', 'board.sqlite'), job)?.pid; } catch { return; /* No launched driver to wait for. */ }
-  if (!Number.isSafeInteger(pid) || pid <= 0) return;
-  await helpers.waitFor(() => { // budget: owned supervisor exit ceiling inside the file-exit window, not a timing assertion.
-    try { process.kill(pid, 0); return false; }
-    catch (error) { return error.code === 'ESRCH'; }
-  }, `queued submit supervisor ${pid} exit before fixture removal`, 10_000);
-}
-
-/**
- * Wait until a fixture's gate processes have made their last write: the job's driver has exited and the board's
- * dispatcher row is free, which the dispatcher writes last before it exits.
- * Why: both outlive the job's terminal record by design. The driver ends its drive job and removes its checkout after
- * it records the result, and the dispatcher's last pass records the worker cap under the machine home and then frees
- * its board row. A fixture removed under them got a folder back after rmSync had walked past it, and rmSync then slept
- * in its retry backoff on the root until run-tests killed the file (#3495).
- *
- * @param {any} helpers - The fixture's e2e helpers.
- * @param {{ boardFile?: string, repo: string }} box - The fixture project.
- * @param {string | undefined} job - The hand-off job whose driver must exit, when one was queued.
- */
-export async function gateSettled(helpers, box, job) {
-  const boardFile = box.boardFile ?? join(box.repo, '.git', 'pullboard', 'board.sqlite');
-  if (job) await workerGone(helpers, { ...box, boardFile }, job);
-  await helpers.waitFor(() => { // budget: dispatcher last-pass ceiling inside the file-exit window, not a timing assertion.
-    // @pullboard-board-file journey: read the dispatcher's own board row, the last thing it writes before it exits.
-    const board = openBoard(boardFile);
-    try {
-      const row = jobView(board.db, DISPATCHER_JOB);
-      return !row?.leaseOwner || row.leaseUntil < Date.now();
-    } finally { board.db.close(); }
-  }, 'the gate dispatcher frees its board row before fixture removal', 15_000);
-}
 
 /**
  * Remove this fixture's sandboxes with asynchronous retries and a bound under the file-exit ceiling.

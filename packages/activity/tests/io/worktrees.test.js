@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { cellBoard } from '../../../store/tests/fixtures/cell.js';
+import { cellBoard } from '../../../board/tests/fixtures/cell-board.js';
 import { cellRepo } from '../../../store/tests/fixtures/cell.js';
-import { privateFixtureFiles } from '../../../../apps/cli/tests/fixtures/child.js';
-import { runFixtureGit } from '../../../../apps/cli/tests/fixtures/child.js';
+import { privateFixtureFiles } from '../../../git/tests/fixtures/child.js';
+import { runFixtureGit } from '../../../git/tests/fixtures/child.js';
 import { activityMainFiles } from '../../index.js';
 import { batchMainFiles } from '../../index.js';
 import { claimOverlapLines } from '../../index.js';
@@ -17,7 +17,7 @@ import { recordedClaimWorktrees } from '../../index.js';
 
 /** A repo holding shared.js at a base commit and two detached worktrees of it, each editing shared.js its own way. */
 function twoWorktrees(t) {
-  const repo = cellRepo(t);
+  const repo = cellRepo(t, { real: true });
   repo.put('shared.js', 'old\n');
   const base = repo.commitAll();
   const scratch = privateFixtureFiles('pullboard-worktrees-');
@@ -36,7 +36,7 @@ function twoWorktrees(t) {
   return { repo, base, first, second, items, agents };
 }
 
-test('each claimed seat\'s worktree is read from Git against its claim base, and a seat with no checkout reads unknown [N2]', t => {
+test('activity.worktrees.claim-base-read: each claimed seat\'s worktree is read from Git against its claim base, and a seat with no checkout reads unknown [N2]', t => {
   const { items, agents, first } = twoWorktrees(t);
   const seen = claimWorktrees(items, agents);
   assert.deepEqual([...seen.keys()], [1, 2, 3], 'only claimed items are observed');
@@ -51,7 +51,7 @@ test('each claimed seat\'s worktree is read from Git against its claim base, and
   assert.equal(claimWorktrees([{ ...items[0], item_claim_head: 'not-a-commit' }], agents).get(1).unknown, true, 'an unusable claim base is unknown, never zero');
 });
 
-test('overlap lines name a shared edit and an out-of-scope edit to the holder only, and an unobserved claim is named unknown [N2]', t => {
+test('activity.worktrees.overlap-lines: overlap lines name a shared edit and an out-of-scope edit to the holder only, and an unobserved claim is named unknown [N2]', t => {
   const { items, agents } = twoWorktrees(t);
   const project = () => new Map([[1, { overlaps: [{ item: 2, builder: 'two', files: ['shared.js'] }], outOfScope: [{ item: 4, files: ['a.js', 'b.js'] }], unknown: false }],
     [2, { overlaps: [], outOfScope: [], unknown: true }]]);
@@ -62,9 +62,9 @@ test('overlap lines name a shared edit and an out-of-scope edit to the holder on
   assert.deepEqual(claimOverlapLines(items, agents, 'nobody', () => assert.fail('no claim, no projection')), []);
 });
 
-test('background maintenance records each claim\'s files, and a later read answers from the record with no Git [N2,B3]', t => {
+test('activity.worktrees.maintenance-record: background maintenance records each claim\'s files, and a later read answers from the record with no Git [N2,B3]', t => {
   const { repo, items, agents, first } = twoWorktrees(t);
-  const board = cellBoard(t, repo.boardFile);
+  const board = cellBoard(t, repo.boardFile, undefined, { real: true });
   const observed = recordClaimWorktrees(board, items, agents, { now: new Date('2026-11-09T12:00:00.000Z') });
   assert.deepEqual(observed.get(1), { files: ['shared.js'], unknown: false });
   const recorded = recordedClaimWorktrees(items, agents, board);
@@ -78,8 +78,8 @@ test('background maintenance records each claim\'s files, and a later read answe
   assert.deepEqual(recordedClaimWorktrees(items, agents, null).get(1), { files: [], unknown: true, unrecorded: true });
 });
 
-test('a landed commit names the files it changed against its base, and an unreadable pair is unknown [R2,N26]', t => {
-  const repo = cellRepo(t);
+test('activity.worktrees.landed-commit-files: a landed commit names the files it changed against its base, and an unreadable pair is unknown [R2,N26]', t => {
+  const repo = cellRepo(t, { real: true });
   repo.put('a.txt', 'one\n');
   const first = repo.commitAll();
   repo.put('b.txt', 'two\n');
@@ -95,7 +95,7 @@ test('a landed commit names the files it changed against its base, and an unread
   assert.deepEqual(activityMainFiles(repo.root, second, { base: first }, { batch }), { files: ['b.txt'], rows: [], unknownRows: false });
 });
 
-test('the file waiter wakes on a change made before it sleeps, honours a past deadline, and settles on close [C7]', async t => {
+test('activity.worktrees.file-waiter: the file waiter wakes on a change made before it sleeps, honours a past deadline, and settles on close [C7]', async t => {
   const scratch = privateFixtureFiles('pullboard-waiter-');
   const file = join(scratch.root, 'watched.txt');
   writeFileSync(file, 'one\n');

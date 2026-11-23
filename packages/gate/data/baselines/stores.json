@@ -2,6 +2,8 @@
   "foreign": [
     "package.json",
     "composer.json",
+    "deno.json",
+    "deno.jsonc",
     "package-lock.json",
     "npm-shrinkwrap.json",
     ".mcp.json",
@@ -74,6 +76,11 @@
     }
   },
   "dirs": {
+    "accepted-records": {
+      "kind": "dir",
+      "disk": "other",
+      "owner": "packages/commits/src/io/accepted-record.js"
+    },
     "automatic-landing": {
       "kind": "dir",
       "disk": "other",
@@ -92,6 +99,11 @@
       "kind": "dir",
       "disk": "other",
       "owner": "packages/keys/src/io/relay.js"
+    },
+    "board-links": {
+      "kind": "dir",
+      "disk": "other",
+      "owner": "apps/cli/src/io/link/ports.js"
     },
     "census": {
       "kind": "dir",
@@ -194,6 +206,11 @@
       "disk": "other",
       "owner": "packages/gate/src/io/release.js"
     },
+    "remote-items": {
+      "kind": "dir",
+      "disk": "other",
+      "owner": "packages/pin/src/io/main.js"
+    },
     "review-comparisons": {
       "kind": "dir",
       "disk": "other",
@@ -207,15 +224,30 @@
       "disk": "other",
       "owner": "packages/verify/src/io/review/packet.js"
     },
+    "runner-time": {
+      "kind": "dir",
+      "disk": "other",
+      "owner": "packages/jobs/src/io/gate/runner-time.js"
+    },
     "sandbox-exports": {
       "kind": "dir",
       "disk": "other",
       "owner": "packages/sandbox/src/io/verify.js"
     },
+    "screenshots": {
+      "kind": "dir",
+      "disk": "other",
+      "owner": "packages/transport/src/io/screenshots.js"
+    },
     "search": {
       "kind": "dir",
       "disk": "other",
       "owner": "packages/search/src/logic/sidecar.js"
+    },
+    "slice-cache": {
+      "kind": "dir",
+      "disk": "other",
+      "owner": "packages/codemap/src/io/slice.js"
     },
     "source-advances": {
       "kind": "dir",
@@ -349,6 +381,18 @@
         "packages/store/src/io/presence.js": 1
       }
     },
+    "*.proof-derived.sqlite": {
+      "kind": "sqlite",
+      "owner": "packages/verify/src/io/proof/derived.js"
+    },
+    "*.derived-state.sqlite": {
+      "kind": "sqlite",
+      "owner": "packages/health/src/io/derived.js"
+    },
+    "*.rigor-derived.sqlite": {
+      "kind": "sqlite",
+      "owner": "packages/rigor/src/io/derived.js"
+    },
     "*.profile.json": {
       "kind": "json",
       "owner": "packages/gate/src/io/submit.js",
@@ -394,9 +438,17 @@
       "kind": "json",
       "owner": "apps/cli/src/io/exit/rules.js"
     },
+    "import-edges-*.json": {
+      "kind": "json",
+      "owner": "packages/git/src/io/check/definition.js"
+    },
     "landing-worker-starts-*.jsonl": {
       "kind": "jsonl",
       "owner": "packages/gate/src/io/run-tests.js"
+    },
+    "pullboard-tooling-bundle-*.json": {
+      "kind": "json",
+      "owner": "packages/runners/src/io/tooling/bundle.js"
     },
     "reply-*.json": {
       "kind": "json",
@@ -419,6 +471,10 @@
         "packages/runners/src/io/module/parser.js": 1,
         "packages/runners/src/io/module/parser/worker.js": 1
       }
+    },
+    "review-lease-*.json": {
+      "kind": "json",
+      "owner": "apps/cli/src/io/next/review-lease.js"
     },
     "setup-*.json": {
       "kind": "json",
@@ -454,12 +510,44 @@
       "kind": "json",
       "owner": "packages/gate/src/io/main/audit/worker.js"
     },
+    "adapter-lint-clock.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/io/adapter-lints/clock.js"
+    },
+    "adapter-lint-env.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/io/adapter-lints/env.js"
+    },
+    "adapter-lint-fs.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/io/adapter-lints/fs.js"
+    },
+    "adapter-lint-github.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/io/adapter-lints/github.js"
+    },
+    "adapter-lint-signing.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/io/adapter-lints/signing.js"
+    },
+    "adapter-lint-ssh.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/io/adapter-lints/ssh.js"
+    },
+    "adapter-lint-timers.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/io/adapter-lints/timers.js"
+    },
+    "allowed-edges.json": {
+      "kind": "repo-data",
+      "owner": "packages/codemap/src/io/cell/rule.js"
+    },
     "auth.sqlite": {
       "kind": "sqlite",
-      "owner": "apps/relay/src/io/deploy/server.mjs"
+      "owner": "apps/relay/src/io/auth.js"
     },
     "baseline.json": {
-      "kind": "json",
+      "kind": "repo-data",
       "owner": "packages/store/src/io/board/hold/ratchet.js"
     },
     "blocks.jsonl": {
@@ -491,7 +579,7 @@
       "owner": "apps/cli/src/io/worktree/maintenance/compaction.js"
     },
     "board-hold-baseline.json": {
-      "kind": "json",
+      "kind": "repo-data",
       "owner": "packages/store/src/io/board/hold/ratchet.js"
     },
     "board-holds.jsonl": {
@@ -507,7 +595,7 @@
       "owner": "packages/store/src/io/board/hold/log.js"
     },
     "board.json": {
-      "kind": "json",
+      "kind": "repo-data",
       "owner": "apps/cli/src/logic/help.js"
     },
     "board.runs.sqlite": {
@@ -536,7 +624,7 @@
     },
     "browser-refusal.json": {
       "kind": "json",
-      "owner": "apps/runner/src/io/worker/entry.js"
+      "owner": "packages/resources/src/io/main.js"
     },
     "budgets.json": {
       "kind": "json",
@@ -552,7 +640,7 @@
     },
     "cells-edges.json": {
       "kind": "repo-data",
-      "owner": "packages/gate/src/io/test/tier/selection.js"
+      "owner": "packages/gate/src/io/edges.js"
     },
     "cells-test-batches.json": {
       "kind": "json",
@@ -590,13 +678,25 @@
       "kind": "json",
       "owner": "apps/runner/src/io/worker/cleanup.js"
     },
+    "cli-child-importers.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/io/test/child-fixture.js"
+    },
     "cli-launches.json": {
       "kind": "repo-data",
       "owner": "packages/gate/src/io/static/registry.js"
     },
+    "closure-budget.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/logic/budgets.js"
+    },
     "code-map.json": {
       "kind": "json",
-      "owner": "apps/cli/src/io/commands/map.js"
+      "owner": "packages/codemap/src/io/map.js"
+    },
+    "app-harnesses.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/io/matrix.js"
     },
     "compiler.json": {
       "kind": "json",
@@ -642,13 +742,9 @@
       "kind": "json",
       "owner": "apps/cli/src/io/disk/use.js"
     },
-    "dispatcher-idle.jsonl": {
-      "kind": "jsonl",
-      "owner": "packages/resources/src/io/handoff/worker/cap.js"
-    },
-    "dispatcher.json": {
-      "kind": "json",
-      "owner": "packages/resources/src/io/handoff/worker/cap.js"
+    "event-moves.json": {
+      "kind": "repo-data",
+      "owner": "apps/cli/src/io/generated/declarations.js"
     },
     "events.json": {
       "kind": "json",
@@ -678,6 +774,10 @@
       "kind": "repo-data",
       "owner": "apps/cli/src/io/generated/declarations.js"
     },
+    "freeze-moves.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/io/test/freeze.js"
+    },
     "gate-receipts.jsonl": {
       "kind": "jsonl",
       "disk": "receipts",
@@ -703,6 +803,10 @@
       "kind": "json",
       "owner": "packages/runners/src/io/transport.js"
     },
+    "idiom-spread.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/io/adapter-lints/idiom-spread.js"
+    },
     "index.json": {
       "kind": "json",
       "owner": "packages/gate/src/io/test/action/memo.js"
@@ -718,7 +822,11 @@
     "keys.json": {
       "kind": "json",
       "owner": "packages/gate/src/io/test/action/cache.js"
+    },    "lookup-cache.json": {
+      "kind": "json",
+      "owner": "apps/cli/src/io/pinned/tool/build.js"
     },
+
     "landing-file-times.json": {
       "kind": "json",
       "owner": "apps/view/src/io/live/read.js"
@@ -729,7 +837,7 @@
     },
     "last-green.json": {
       "kind": "json",
-      "owner": "packages/gate/src/io/main/audit/commits.js"
+      "owner": "packages/gate/src/io/main/audit/state.js"
     },
     "last-run.json": {
       "kind": "json",
@@ -743,8 +851,12 @@
       "kind": "json",
       "owner": "packages/state/src/io/engine/numbers.js"
     },
+    "literal-pins-allowlist.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/io/adapter-lints/literal-pins.js"
+    },
     "load-bearing.json": {
-      "kind": "json",
+      "kind": "repo-data",
       "owner": "packages/gate/src/logic/load/bearing.js"
     },
     "lock.sqlite": {
@@ -759,6 +871,14 @@
       "kind": "json",
       "owner": "apps/cli/src/io/worktree/maintenance/archive.js"
     },
+    "mark-spool.jsonl": {
+      "kind": "jsonl",
+      "owner": "apps/cli/src/io/mark-spool.js"
+    },
+    "markdown-allowlist.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/logic/markdown/allowlist.js"
+    },
     "missing-paths.json": {
       "kind": "json",
       "owner": "packages/gate/src/io/paths/lint.js"
@@ -767,17 +887,45 @@
       "kind": "repo-data",
       "owner": "apps/view/src/io/cost/tab.js"
     },
+    "renderer-moves.json": {
+      "kind": "repo-data",
+      "owner": "apps/cli/src/io/static/view.js"
+    },
+    "runtime-profiles.json": {
+      "kind": "repo-data",
+      "owner": "packages/seats/src/io/runtime-profile.js"
+    },
     "model-tiers.json": {
       "kind": "repo-data",
       "owner": "packages/config/src/io/main.js"
     },
     "models.json": {
-      "kind": "json",
+      "kind": "repo-data",
       "owner": "packages/stats/src/logic/pipeline.js"
+    },
+    "new-package.json": {
+      "kind": "repo-data",
+      "owner": "apps/cli/src/logic/new-package.js"
     },
     "no-runtime-assumptions.json": {
       "kind": "json",
       "owner": "packages/codemap/src/io/no-runtime-assumptions.js"
+    },
+    "golden.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/io/test/manifest.js"
+    },
+    "moved-journeys.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/io/test/manifest.js"
+    },
+    "guards.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/io/test/manifest.js"
+    },
+    "job-terminal.json": {
+      "kind": "json",
+      "owner": "apps/runner/src/io/sweep.js"
     },
     "push-only.json": {
       "kind": "repo-data",
@@ -804,7 +952,7 @@
       "owner": "packages/codemap/src/io/parsed.js"
     },
     "path-map.json": {
-      "kind": "json",
+      "kind": "repo-data",
       "owner": "packages/codemap/src/logic/path/map.js"
     },
     "pending.json": {
@@ -817,7 +965,7 @@
     },
     "post-land-suite.json": {
       "kind": "json",
-      "owner": "apps/cli/src/io/ports/suite.js"
+      "owner": "packages/landing/src/io/post/land.js"
     },
     "profile.json": {
       "kind": "json",
@@ -835,6 +983,10 @@
       "kind": "json",
       "owner": "packages/landing/src/io/pause.js"
     },
+    "pull.json": {
+      "kind": "json",
+      "owner": "packages/transport/src/io/pull/store.js"
+    },
     "pullboard-activity.json": {
       "kind": "json",
       "owner": "packages/activity/src/io/inbox.js"
@@ -851,13 +1003,21 @@
       "kind": "jsonl",
       "owner": "packages/gate/src/io/control.js"
     },
+    "pullboard-inbox-marks.jsonl": {
+      "kind": "jsonl",
+      "owner": "packages/store/src/io/inbox-marks.js"
+    },
     "pullboard-item.json": {
       "kind": "json",
-      "owner": "apps/cli/src/io/item/folder/identity.js"
+      "owner": "packages/items/src/io/claim.js"
     },
     "pullboard-parent-session.json": {
       "kind": "json",
       "owner": "packages/seats/src/io/agent/session.js"
+    },
+    "pullboard-policy-cache.json": {
+      "kind": "json",
+      "owner": "packages/sandbox/src/io/trusted/policy/committed.js"
     },
     "pullboard-pruned-refs.jsonl": {
       "kind": "jsonl",
@@ -865,7 +1025,7 @@
     },
     "pullboard-runner-policy.json": {
       "kind": "json",
-      "owner": "apps/cli/src/io/read.js"
+      "owner": "packages/landing/src/io/runner/job.js"
     },
     "pullboard-source-snapshot.json": {
       "kind": "json",
@@ -879,10 +1039,6 @@
       "kind": "repo-data",
       "owner": "apps/cli/src/io/static/view.js"
     },
-    "queue.json": {
-      "kind": "json",
-      "owner": "packages/resources/src/io/handoff/owner.js"
-    },
     "receipt.json": {
       "kind": "json",
       "owner": "packages/gate/src/io/release/transport.js"
@@ -893,7 +1049,7 @@
     },
     "recovery.json": {
       "kind": "json",
-      "owner": "packages/config/src/io/git/sync.js"
+      "owner": "packages/sync/src/io/git/repair.js"
     },
     "refusal-trials.json": {
       "kind": "json",
@@ -913,7 +1069,7 @@
     },
     "relay-health.sqlite": {
       "kind": "sqlite",
-      "owner": "packages/api/src/io/main.js"
+      "owner": "packages/link/src/io/relay/canary/health.js"
     },
     "relay-outbox.guard.sqlite": {
       "kind": "sqlite",
@@ -922,6 +1078,10 @@
     "relay-outbox.summary.json": {
       "kind": "json",
       "owner": "packages/link/src/io/relay/relink.js"
+    },
+    "relay-outbox.unsealed.json": {
+      "kind": "json",
+      "owner": "packages/outbox/src/io/relay.js"
     },
     "relay-relink.json": {
       "kind": "json",
@@ -967,6 +1127,10 @@
       "kind": "json",
       "owner": "packages/runners/src/io/pull/scripts.js"
     },
+    "runner-keys.json": {
+      "kind": "json",
+      "owner": "packages/transport/src/io/pull/keys.js"
+    },
     "runner-runtimes.json": {
       "kind": "json",
       "owner": "packages/runners/src/io/runtime.js"
@@ -1009,7 +1173,7 @@
     },
     "settled.json": {
       "kind": "json",
-      "owner": "packages/sandbox/src/io/source/advance/worker.js"
+      "owner": "packages/gate/src/io/main/audit/state.js"
     },
     "setup-complete.json": {
       "kind": "json",
@@ -1041,7 +1205,15 @@
     },
     "sources.json": {
       "kind": "json",
-      "owner": "packages/codemap/src/io/cell/uses.js"
+      "owner": "packages/codemap/src/io/module/imports.js"
+    },
+    "spec-row-origins.jsonl": {
+      "kind": "jsonl",
+      "owner": "packages/spec/src/io/approval.js"
+    },
+    "starting.json": {
+      "kind": "json",
+      "owner": "packages/drive/src/io/local.js"
     },
     "startup.json": {
       "kind": "json",
@@ -1053,11 +1225,15 @@
     },
     "stats-history.jsonl": {
       "kind": "jsonl",
-      "owner": "apps/cli/src/io/commands/stats.js"
+      "owner": "packages/stats/src/io/time/history.js"
     },
     "storage-quota.sqlite": {
       "kind": "sqlite",
       "owner": "apps/relay/src/io/quota.js"
+    },
+    "board-writers.json": {
+      "kind": "json",
+      "owner": "packages/gate/src/io/board-writers.js"
     },
     "store-homes.json": {
       "kind": "json",
@@ -1103,6 +1279,10 @@
       "kind": "table",
       "owner": "packages/items/src/io/decision.js"
     },
+    "table:derived_state": {
+      "kind": "table",
+      "owner": "packages/health/src/io/derived.js"
+    },
     "table:device": {
       "kind": "table",
       "owner": "apps/relay/src/io/store/device.js"
@@ -1119,6 +1299,10 @@
       "kind": "table",
       "owner": "packages/store/src/io/board/event/log.js"
     },
+    "table:event_archive": {
+      "kind": "table",
+      "owner": "packages/store/src/io/board/event/log.js"
+    },
     "table:excluded_inventory": {
       "kind": "table",
       "owner": "apps/relay/src/io/store/excluded.js"
@@ -1130,6 +1314,10 @@
     "table:facts": {
       "kind": "table",
       "owner": "packages/codemap/src/io/main-facts-cache.js"
+    },
+    "table:field_decl": {
+      "kind": "table",
+      "owner": "packages/store/src/io/board/item/fields.js"
     },
     "table:file_call": {
       "kind": "table",
@@ -1146,6 +1334,10 @@
     "table:fingerprint": {
       "kind": "table",
       "owner": "packages/pages/src/io/relay/cache.js"
+    },
+    "table:gate_hop": {
+      "kind": "table",
+      "owner": "packages/store/src/io/board/hop.js"
     },
     "table:heartbeat": {
       "kind": "table",
@@ -1166,6 +1358,14 @@
     "table:item": {
       "kind": "table",
       "owner": "packages/items/src/io/rehome.js"
+    },
+    "table:item_field": {
+      "kind": "table",
+      "owner": "packages/store/src/io/board/item/fields.js"
+    },
+    "table:item_related": {
+      "kind": "table",
+      "owner": "packages/store/src/io/board/item/related.js"
     },
     "table:job": {
       "kind": "table",
@@ -1249,11 +1449,15 @@
     },
     "table:person_enrollment": {
       "kind": "table",
-      "owner": "apps/relay/src/logic/person/enrollment/store.js"
+      "owner": "apps/relay/src/io/store/enrollment.js"
     },
     "table:phone_approval": {
       "kind": "table",
       "owner": "apps/relay/src/io/store/device.js"
+    },
+    "table:program": {
+      "kind": "table",
+      "owner": "packages/jobs/src/io/store.js"
     },
     "table:registry_lock": {
       "kind": "table",
@@ -1381,7 +1585,7 @@
     },
     "table:temp": {
       "kind": "table",
-      "owner": "packages/outbox/src/logic/undo.js"
+      "owner": "packages/outbox/src/io/relay/undo.js"
     },
     "table:test_result": {
       "kind": "table",
@@ -1393,7 +1597,11 @@
     },
     "table:verdict": {
       "kind": "table",
-      "owner": "packages/verify/src/logic/verdict/assurance.js"
+      "owner": "packages/verify/src/io/review/independence.js"
+    },
+    "table:vault": {
+      "kind": "table",
+      "owner": "apps/relay/src/io/store/vault.js"
     },
     "table:waiter": {
       "kind": "table",
@@ -1404,8 +1612,8 @@
       "owner": "apps/relay/src/io/store/device.js"
     },
     "temporary-edges.json": {
-      "kind": "json",
-      "owner": "packages/codemap/src/io/cells/scripts/cache.js"
+      "kind": "repo-data",
+      "owner": "apps/cli/src/io/cells/cache.js"
     },
     "test-cells.json": {
       "kind": "repo-data",
@@ -1435,13 +1643,17 @@
       "kind": "repo-data",
       "owner": "packages/commits/src/logic/change/row/tier.js"
     },
+    "test-manifest.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/io/test/manifest.js"
+    },
     "timer.guard.sqlite": {
       "kind": "sqlite",
-      "owner": "packages/gate/src/io/main/audit/scheduler.js"
+      "owner": "packages/gate/src/io/main/audit/state.js"
     },
     "timer.json": {
       "kind": "json",
-      "owner": "packages/gate/src/io/main/audit/scheduler.js"
+      "owner": "packages/gate/src/io/main/audit/state.js"
     },
     "tooling-pin.json": {
       "kind": "json",
@@ -1451,8 +1663,12 @@
       "kind": "repo-data",
       "owner": "packages/codemap/src/io/cell/lint/inventory.js"
     },
+    "vault.sqlite": {
+      "kind": "sqlite",
+      "owner": "apps/relay/src/io/store/vault.js"
+    },
     "vendors.json": {
-      "kind": "json",
+      "kind": "repo-data",
       "owner": "packages/items/src/logic/vendors.js"
     },
     "view-bind.json": {
@@ -1462,6 +1678,10 @@
     "view-reuse.json": {
       "kind": "json",
       "owner": "apps/cli/src/io/setup.js"
+    },
+    "view-timer-layout.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/io/adapter-lints/view-timer-layout.js"
     },
     "view.json": {
       "kind": "json",
@@ -1475,9 +1695,9 @@
       "kind": "repo-data",
       "owner": "packages/gate/src/io/static/registry.js"
     },
-    "worker-cap.json": {
-      "kind": "json",
-      "owner": "packages/resources/src/io/handoff/worker/cap.js"
+    "worker-imports.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/io/static/worker-imports.js"
     },
     "worker-owner.json": {
       "kind": "json",
@@ -1490,30 +1710,28 @@
     "workers-usage.json": {
       "kind": "json",
       "owner": "apps/cli/src/io/scale.js"
+    },
+    "readiness-cache.json": {
+      "kind": "json",
+      "owner": "packages/moves/src/io/selection.js"
+    },
+    "pullboard-warm-status.json": {
+      "kind": "json",
+      "owner": "packages/moves/src/io/selection.js"
+    },
+    "push.sqlite": {
+      "kind": "sqlite",
+      "owner": "apps/relay/src/io/push/subscriptions.js"
+    },
+    "table:push_subscription": {
+      "kind": "table",
+      "owner": "apps/relay/src/io/push/subscriptions.js"
+    },
+    "runs.json": {
+      "kind": "repo-data",
+      "owner": "packages/gate/src/io/conformance-rows.js"
     }
   },
   "exceptions": [],
-  "writeOwnerDebt": [
-    "auth.sqlite",
-    "baseline.json",
-    "board-hold-baseline.json",
-    "board-links.sqlite",
-    "board.json",
-    "code-map.json",
-    "last-green.json",
-    "models.json",
-    "path-map.json",
-    "post-land-suite.json",
-    "publish.json",
-    "pullboard-item.json",
-    "pullboard-runner-policy.json",
-    "recovery.json",
-    "relay-health.sqlite",
-    "row.json",
-    "settled.json",
-    "stats-history.jsonl",
-    "timer.guard.sqlite",
-    "timer.json",
-    "vendors.json"
-  ]
+  "writeOwnerDebt": []
 }

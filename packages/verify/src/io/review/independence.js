@@ -19,6 +19,7 @@ import { familyAliasesOf } from '../../logic/review/policy.js';
 import { familiesDiffer } from '../../logic/review/policy.js';
 import { itemReviewPolicy } from '../../logic/review/policy.js';
 import { lineSettings } from '../../../../state/light.js';
+import { relaxRequiredFamilyEnabled } from '../../../../config/index.js';
 export { itemReviewPolicy } from '../../logic/review/policy.js';
 
 /** Old sealed moves keep their recorded authorship and family semantics. */
@@ -87,9 +88,13 @@ export function strictReviewProblem(board, item, reviewer) {
   return touched ? new Refused('STRICT_REVIEW_TOUCHED', `Strict review refuses this session: it wrote ${touched.event_kind} event ${touched.event_id} on #${item.item_id}; ask a session that has not written to this item`) : null;
 }
 
-/** Preserve existing known-vendor policy; only the explicit board input adds unknown-family refusal. */
-export function reviewFamilyProblem(board, item, reviewer, familyPolicy = 'off') {
+/**
+ * Preserve existing known-vendor policy; only the explicit board input adds unknown-family refusal. With review.relaxRequiredFamily on and
+ * `relaxationFor(item)` returning a witness, no family refusal stands, the same witness that lets reviewerChecks pass the required-family guard [C7].
+ */
+export function reviewFamilyProblem(board, item, reviewer, familyPolicy = 'off', { relaxationFor = null } = {}) {
   if (!twoTierReviews(board)) return null;
+  if (relaxRequiredFamilyEnabled() && relaxationFor?.(item)) return null;
   const policy = itemReviewPolicy(board, item.item_id);
   const declared = seatFamily(board, reviewer);
   const family = familyName(declared, familyAliasesOf(board));
@@ -114,6 +119,17 @@ export function reviewFamilyProblem(board, item, reviewer, familyPolicy = 'off')
 }
 
 /**
+ * The one family check for a reviewer, used alike by reservation, verdict and the eligibility listing: the two-tier rule on
+ * current engines, and below the independence engine the original require rule, compared through familiesDiffer so an alias
+ * of the builder's family is refused the same way everywhere (#3781).
+ */
+export function reviewFamilyEligibility(board, item, reviewer, familyPolicy = 'off', { relaxationFor = null } = {}) {
+  if (twoTierReviews(board)) return reviewFamilyProblem(board, item, reviewer, familyPolicy, { relaxationFor });
+  return familyPolicy === 'require' && !familiesDiffer(board, seatFamily(board, reviewer), builderFamilyOf(board, item))
+    ? new Refused('O2_FAMILY_MATCH', `#${item.item_id} needs a verifier from another declared family under verify.family require; ask the coordinator to assign one`) : null;
+}
+
+/**
  * Refuse a reviewer that ever held the item when review.excludeEarlierHolders is on: it claimed, released, built or submitted it.
  * Why: a seat that dropped or handed on an item still knows its code, so its review is not independent (5287, 11 Nov).
  */
@@ -122,4 +138,15 @@ export function earlierHolderProblem(board, item, reviewer) {
   const held = item.item_built_by === reviewer || board.db.prepare("SELECT event_id,event_kind,event_detail FROM event WHERE item_id=? AND event_by=? AND event_kind IN ('claim','release','submit')").all(item.item_id, reviewer)
     .some(event => event.event_kind !== 'release' || JSON.parse(event.event_detail ?? '{}').review !== true);
   return held ? new Refused('REVIEW_EARLIER_HOLDER', `${reviewer} claimed, built or released #${item.item_id} earlier, and review.excludeEarlierHolders is on; ask a seat that never held it`) : null;
+}
+
+/**
+ * Insert the immutable native verdict and return its row id; the one write of the verdict table [V1,B3].
+ * Why here: this module is already loaded wherever verdicts are recorded, so the write adds no module to the status path.
+ */
+export function insertVerdict(board, item, { agentId, decision, reason, note, digest, head, family }) {
+  return board.db.prepare(`INSERT INTO verdict (item_id, verdict_by, verdict_decision, verdict_reason, verdict_note,
+    verdict_commit, verdict_digest, verdict_head, verdict_verifier_family, verdict_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(item.item_id, agentId, decision, reason, note.trim(), item.item_commit,
+    digest, head, family, board.clock.now().toISOString()).lastInsertRowid;
 }

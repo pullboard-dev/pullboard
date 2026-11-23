@@ -1,43 +1,136 @@
 /** Per-item Git worktrees for a joined seat [B5,C7]. */
-import { existsSync } from 'node:fs';
-import { readdirSync } from 'node:fs';
-import { readFileSync } from 'node:fs';
-import { renameSync } from 'node:fs';
-import { realpathSync } from 'node:fs';
+import { environmentAdapter } from '../../../../../packages/env/index.js';
 import { basename } from 'node:path';
 import { resolve } from 'node:path';
 import { dirname } from 'node:path';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { agentAt } from '../../../../../packages/store/index.js';
 import { getItem } from '../../../../../packages/store/index.js';
 import { Refused } from '../../../../../packages/kernel/index.js';
-import { archiveMaintenanceWorktree } from '../worktree/maintenance/archive.js';
+import { archiveOrRefuse } from '../worktree/maintenance/archive.js';
 import { maintenanceArchiveMatches } from '../worktree/maintenance/archive.js';
 import { git } from '../../../../../packages/git/index.js';
 import { tryGit } from '../../../../../packages/git/index.js';
 import { checkoutBranch } from '../../../../../packages/git/index.js';
 import { checkoutCommonDir } from '../../../../../packages/git/index.js';
+import { checkoutHead } from '../../../../../packages/git/index.js';
+import { checkoutRefCommit } from '../../../../../packages/git/index.js';
 import { trunkRef } from '../../../../../packages/sandbox/index.js';
 import { primaryCheckoutRoot } from '../worktree.js';
 import { unfinishedFolderMessage } from '../unfinished.js';
 import { unfinishedItemFolders } from '../unfinished.js';
 import { unfinishedOperation } from '../unfinished.js';
+import { restoreWip } from './wip.js';
 import { writeItemMarker } from './folder/identity.js';
 export { itemFolderIdentity, itemFolderPath } from './folder/identity.js';
 import { itemFolderPath } from './folder/identity.js';
 import { seatRoot } from './folder/identity.js';
 import { prepareSpareFolder } from './folder/spare.js';
 import { takeSpareFolder } from './folder/spare.js';
-import { itemFolderRunner } from '../commands/runner.js';
-import { openHostedItemFolder } from '../commands/runner.js';
+import { fileSystemAdapter } from '../../../../../packages/fs/index.js';
+
+const fs = fileSystemAdapter();
+
+/** Git selectors an inherited environment may set; any of them means the config files alone do not say what Git reads. */
+const CONFIG_SELECTORS = ['GIT_CONFIG', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_SYSTEM', 'GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE'];
+/** The system config files Git builds on this machine read, since none can be asked without a launch. */
+const SYSTEM_CONFIGS = ['/etc/gitconfig', '/opt/homebrew/etc/gitconfig', '/usr/local/etc/gitconfig',
+  '/Library/Developer/CommandLineTools/usr/etc/gitconfig', '/Applications/Xcode.app/Contents/Developer/usr/etc/gitconfig'];
+
+/**
+ * Read one Git config file for checkout.workers: whether it sets it, and whether it turns on per-worktree config.
+ * An include directive or an unreadable file returns null, since only Git can say what those mean.
+ * @param {string} file
+ * @returns {{ workers: boolean, worktreeConfig: boolean } | null}
+ */
+function configFacts(file) {
+  let text;
+  try { text = fs.readFile(file, 'utf8'); } catch (error) { return ['ENOENT', 'ENOTDIR'].includes(error.code) ? { workers: false, worktreeConfig: false } : null; }
+  const facts = { workers: false, worktreeConfig: false };
+  let section = '';
+  for (const raw of text.split(/\r?\n/u)) {
+    let line = raw.trim();
+    const header = /^\[\s*([A-Za-z0-9.-]+)(\s+"(?:[^"\\]|\\.)*")?\s*\](.*)$/u.exec(line);
+    if (header) {
+      const name = header[1].toLowerCase();
+      if (name === 'include' || name === 'includeif') return null;
+      // A quoted subsection is never the plain checkout or extensions section.
+      section = header[2] ? '' : name;
+      line = header[3].trim();
+    }
+    if (section === 'checkout' && /^workers\s*(=|$|[#;])/iu.test(line)) facts.workers = true;
+    if (section === 'extensions' && /^worktreeconfig\s*(=\s*(true|yes|on|1)\b|$)/iu.test(line)) facts.worktreeConfig = true;
+  }
+  return facts;
+}
+
+/**
+ * Whether the GIT_CONFIG_COUNT pairs in the environment set checkout.workers: Git reads GIT_CONFIG_KEY_n and GIT_CONFIG_VALUE_n as its highest-priority config,
+ * and test and agent environments carry them (gc.auto, user.useConfigOnly), so they are read here instead of asking Git [C7,#5329].
+ * A count that is not a non-negative integer, a missing key, or a key that turns on per-worktree config returns null, since only Git can say what those mean.
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {boolean | null}
+ */
+function workersSetInEnvironment(env) {
+  if (env.GIT_CONFIG_COUNT === undefined) return false;
+  if (!/^\d+$/u.test(env.GIT_CONFIG_COUNT)) return null;
+  let found = false;
+  for (let index = 0; index < Number(env.GIT_CONFIG_COUNT); index += 1) {
+    const key = env[`GIT_CONFIG_KEY_${index}`]?.toLowerCase();
+    if (key === undefined || key === 'extensions.worktreeconfig') return null;
+    found ||= key === 'checkout.workers';
+  }
+  return found;
+}
+
+/**
+ * Whether the repository's own config files set checkout.workers, read with no Git launch; null when only Git can say.
+ * @param {string} root any checkout of the repository
+ * @returns {boolean | null}
+ */
+function workersSetInFiles(root) {
+  const env = environmentAdapter().all();
+  if (CONFIG_SELECTORS.some(key => env[key] !== undefined)) return null;
+  const fromEnvironment = workersSetInEnvironment(env);
+  if (fromEnvironment === null) return null;
+  let gitDir = join(root, '.git');
+  try {
+    if (!fs.stat(gitDir).isDirectory()) {
+      const match = /^gitdir:\s*(.+)$/u.exec(fs.readFile(gitDir, 'utf8').trim());
+      if (!match) return null;
+      gitDir = resolve(root, match[1].trim());
+    }
+    const commonFile = join(gitDir, 'commondir');
+    const commonDir = fs.exists(commonFile) ? resolve(gitDir, fs.readFile(commonFile, 'utf8').trim()) : gitDir;
+    const home = env.HOME ?? '';
+    const global = env.GIT_CONFIG_GLOBAL !== undefined ? [env.GIT_CONFIG_GLOBAL]
+      : [join(env.XDG_CONFIG_HOME || join(home, '.config'), 'git', 'config'), join(home, '.gitconfig')];
+    const files = [...(env.GIT_CONFIG_NOSYSTEM ? [] : SYSTEM_CONFIGS), ...global, join(commonDir, 'config')];
+    const local = configFacts(join(commonDir, 'config'));
+    if (!local) return null;
+    // Git reads a worktree's own config only when the repository turns it on.
+    if (local.worktreeConfig) files.push(join(gitDir, 'config.worktree'));
+    let found = false;
+    for (const file of files) {
+      const facts = file === join(commonDir, 'config') ? local : configFacts(file);
+      if (!facts) return null;
+      found ||= facts.workers;
+    }
+    return found || fromEnvironment;
+  } catch { return null; }
+}
 
 /**
  * Git config arguments that write a checkout's files with parallel workers, one per core, unless the repository sets its own count.
  * Why: a sequential worktree add wrote this repository's 4,595 files in 2.4-4.3 s, most of a claiming next; parallel workers took 0.9 s [C7,#5776].
+ * The setting is read from the config files, since asking Git cost a median 21.5 ms per claim; an include directive or an unreadable file asks Git [C7,#5329].
  * @param {string} root any checkout of the repository
  * @returns {string[]}
  */
 export function parallelCheckout(root) {
-  return tryGit(root, ['config', '--get', 'checkout.workers']).status === 0 ? [] : ['-c', 'checkout.workers=0'];
+  const set = workersSetInFiles(root) ?? tryGit(root, ['config', '--get', 'checkout.workers']).status === 0;
+  return set ? [] : ['-c', 'checkout.workers=0'];
 }
 
 /** The item's branch in the seat's lane. */
@@ -47,13 +140,13 @@ function branch(lane, id) { return `${lane}/item-${id}`; }
 function seatFolderIds(root) {
   const prefix = `${basename(root)}-item-`;
   let names;
-  try { names = readdirSync(dirname(root)); } catch { return []; }
+  try { names = fs.list(dirname(root)); } catch { return []; }
   return names.filter(name => name.startsWith(prefix) && /^[1-9]\d*$/u.test(name.slice(prefix.length))).map(name => Number(name.slice(prefix.length)));
 }
 
 /** The real path of a folder, or null when it vanished or is a dangling link, so cleanup skips it. */
 function canonical(path) {
-  try { return realpathSync(path); } catch { return null; }
+  try { return fs.realpath(path); } catch { return null; }
 }
 
 /** The trunk branch read once per root for the life of the process, so one claim runs git config pullboard.trunk once [C7]. */
@@ -103,8 +196,8 @@ function worktreeBranches(root) {
  * @param {string} root The repository root.
  * @param {object} item The board item.
  * @param {string} ref The item branch.
- * @param {string|undefined} commit The folder's commit from the worktree list.
- * @param {string|null} mainCommit Main's commit from the same worktree list.
+ * @param {string|undefined} commit The folder's commit.
+ * @param {string|null|undefined} mainCommit Main's commit.
  * @returns {boolean} True when the folder must be kept.
  */
 function holdsUnlandedWork(root, item, ref, commit, mainCommit) {
@@ -121,20 +214,20 @@ function holdsUnlandedWork(root, item, ref, commit, mainCommit) {
  * @param {{ id: string, lane: string }} me the seat
  * @param {string} root the seat checkout
  * @param {number} id the item the folder was made for
- * @param {() => ReturnType<typeof worktreeBranches>} registry The lazy worktree list shared by one pass.
  * @returns {{ item: object, path: string, ref: string }|null} The idle folder, or null when it must be kept in place.
  */
-function idleFolder(ctx, board, me, root, id, registry) {
+function idleFolder(ctx, board, me, root, id) {
   let item;
   try { item = getItem(board, id); } catch { return null; }
   if (!item || (item.item_status === 'claimed' && item.item_owner === me.id) || item.item_status === 'submitted') return null;
   const path = itemFolderPath(root, id), ref = branch(me.lane, id);
-  const branches = registry();
-  if ((branches.get(path) ?? branches.get(canonical(path))) !== ref) return null;
+  // The folder's own files say its branch, commit and repository, so no worktree list launches Git [C7,#12391].
+  if (!fs.exists(path) || checkoutBranch(path) !== ref || !sameDirectory(checkoutCommonDir(path), ctx.info.commonDir)) return null;
   const status = tryGit(path, ['status', '--porcelain', '--untracked-files=all', '--ignored=matching']);
   if (status.status !== 0 || status.stdout) return null;
-  const commit = branches.commits.get(path) ?? branches.commits.get(canonical(path));
-  if (holdsUnlandedWork(ctx.info.root, item, ref, commit, branches.mainCommit)) return null;
+  const commit = checkoutHead(path);
+  const mainCommit = checkoutRefCommit(ctx.info.root, `refs/heads/${trunkBranch(ctx.info.root)}`);
+  if (holdsUnlandedWork(ctx.info.root, item, ref, commit, mainCommit)) return null;
   return { item, path, ref };
 }
 
@@ -144,19 +237,61 @@ function idleFolder(ctx, board, me, root, id, registry) {
  * thousands of items costs one directory listing, one worktree list and one status per folder.
  * With `spare`, the first idle folder is kept so the seat's next claim switches it to that item instead of creating a worktree [C7].
  */
-export function cleanItemFolders(ctx, board, me, { spare = false } = {}) {
+export function cleanItemFolders(ctx, board, me, { spare = false, onDeferredFailure = null } = {}) {
   if (me.id === 'coordinator') return;
   const root = seatRoot(ctx, board, me);
-  let branches = null;
-  const registry = () => (branches ??= worktreeBranches(ctx.info.root));
   let spared = !spare;
   for (const id of seatFolderIds(root)) {
-    const idle = idleFolder(ctx, board, me, root, id, registry);
+    const idle = idleFolder(ctx, board, me, root, id);
     if (!idle) continue;
     if (!spared) { spared = true; continue; }
-    git(ctx.info.root, ['worktree', 'remove', idle.path]);
-    if (idle.item.item_status === 'withdrawn' || idle.item.item_merged_commit) tryGit(ctx.info.root, ['branch', '-d', idle.ref]);
+    const dropBranch = idle.item.item_status === 'withdrawn' || Boolean(idle.item.item_merged_commit);
+    removeIdleFolder(ctx.info.root, idle.path, { seat: root, ref: dropBranch ? idle.ref : null, running: [ctx.info.root, runningCheckout()], onDeferredFailure });
   }
+}
+
+/** Where main() keeps the folder removals it runs after its last step; absent outside a running command. */
+export const DEFERRED_FOLDER_REMOVALS = Symbol.for('pullboard.deferred-folder-removals');
+
+/** The checkout this CLI's own modules load from, resolved once (apps/cli/src/io/item/ sits five levels below it). */
+let ownCheckout;
+function runningCheckout() {
+  return (ownCheckout ??= canonical(fileURLToPath(new URL('../../../../../', import.meta.url))));
+}
+
+/**
+ * Remove one idle item folder, or, while a command runs from inside it, leave it until main() finishes.
+ * Why: release removed the folder the agent stood in, and when that folder held the CLI it ran, every later lazy
+ * import resolved into a deleted tree: the release recorded, then Node crashed ERR_MODULE_NOT_FOUND (#10891).
+ *
+ * @param {string} gitRoot the checkout the command runs git in
+ * @param {string} path the clean item folder to remove
+ * @param {{ seat: string, ref?: string|null, running?: (string|null)[], onDeferredFailure?: Function|null }} options the seat checkout that survives,
+ *   the item branch to delete after removal, the running folders, and an observer for deferred removal failure
+ * @returns {boolean} true when the folder was removed now, false when its removal waits for main() to finish
+ */
+export function removeIdleFolder(gitRoot, path, { seat, ref = null, running = [], onDeferredFailure = null }) {
+  const pending = globalThis[DEFERRED_FOLDER_REMOVALS];
+  const here = canonical(path);
+  const inside = here !== null && running.some(folder => {
+    const real = folder ? canonical(folder) : null;
+    return real !== null && (real === here || real.startsWith(here + '/'));
+  });
+  if (Array.isArray(pending) && inside) {
+    // Run from the seat, which survives, never from the folder being removed.
+    pending.push(() => {
+      const removed = tryGit(seat, ['worktree', 'remove', path]);
+      if (removed.status !== 0) {
+        onDeferredFailure?.(new Error(removed.stderr || removed.error?.message || `git worktree remove failed (status ${removed.status})`));
+        return;
+      }
+      if (ref) tryGit(seat, ['branch', '-d', ref]);
+    });
+    return false;
+  }
+  git(gitRoot, ['worktree', 'remove', path]);
+  if (ref) tryGit(gitRoot, ['branch', '-d', ref]);
+  return true;
 }
 
 /**
@@ -176,11 +311,9 @@ export function cleanItemFolders(ctx, board, me, { spare = false } = {}) {
 async function reuseIdleFolder(ctx, me, id, desired, ref, exists, { board }) {
   if (!board) return false;
   const root = seatRoot(ctx, board, me);
-  let branches = null;
-  const registry = () => (branches ??= worktreeBranches(ctx.info.root));
   for (const old of seatFolderIds(root)) {
     if (old === id) continue;
-    const idle = idleFolder(ctx, board, me, root, old, registry);
+    const idle = idleFolder(ctx, board, me, root, old);
     if (!idle) continue;
     const session = await import('../join.js');
     let prior;
@@ -204,6 +337,25 @@ function branchCheckout(root, ref) {
     if (!fields.includes(`branch refs/heads/${ref}`)) continue;
     return { path: fields.find(field => field.startsWith('worktree '))?.slice(9),
       locked: fields.some(field => field === 'locked' || field.startsWith('locked ')) };
+  }
+  return null;
+}
+
+/**
+ * The same checkout branchCheckout finds, read from the registry Git keeps under the common directory, with no Git launch:
+ * the primary checkout's HEAD, then worktrees/<name>/HEAD, gitdir and locked. Why: every fresh claim asked Git for the list, 23 ms median (#10862).
+ */
+function branchCheckoutFromFiles(commonDir, ref) {
+  const read = file => { try { return fs.readFile(file, 'utf8').trim(); } catch { return null; } };
+  const wanted = `ref: refs/heads/${ref}`;
+  if (basename(commonDir) === '.git' && read(join(commonDir, 'HEAD')) === wanted) return { path: dirname(commonDir), locked: false };
+  let names;
+  try { names = fs.list(join(commonDir, 'worktrees')); } catch { return null; }
+  for (const name of names) {
+    const entry = join(commonDir, 'worktrees', name);
+    if (read(join(entry, 'HEAD')) !== wanted) continue;
+    const gitdir = read(join(entry, 'gitdir'));
+    if (gitdir) return { path: dirname(gitdir), locked: fs.exists(join(entry, 'locked')) };
   }
   return null;
 }
@@ -275,7 +427,7 @@ async function recoverPriorFolder(ctx, me, id, desired, ref, { board, onArchive 
   if (status.status !== 0) throw new Error(`cannot inspect prior item folder ${tree.path}; retained`);
   if (status.stdout) {
     if (typeof onArchive !== 'function') throw new Error('a dirty item folder needs a native recovery note before removal');
-    const archive = archiveMaintenanceWorktree(tree.path, ctx.info.commonDir, { includeMetadata: true });
+    const archive = archiveOrRefuse(tree.path, ctx.info.commonDir, { includeMetadata: true });
     await onArchive({ ...archive, previousPath: tree.path, previousHolder: holder.agent_id });
     requireOwnership();
     if (!maintenanceArchiveMatches(tree.path, archive)) throw new Error(`prior item folder ${tree.path} changed after archive; retained`);
@@ -301,9 +453,9 @@ async function recoverPriorFolder(ctx, me, id, desired, ref, { board, onArchive 
 export async function liveFolderRefusal(ctx, board, me, id) {
   if (me.id === 'coordinator') return null;
   const path = itemFolderPath(seatRoot(ctx, board, me), id);
-  const prior = existsSync(path) ? null : branchCheckout(ctx.info.root, branch(me.lane, id));
+  const prior = fs.exists(path) ? null : branchCheckoutFromFiles(ctx.info.commonDir, branch(me.lane, id));
   const folder = prior ? prior.path : path;
-  if (!folder || !existsSync(folder)) return null;
+  if (!folder || !fs.exists(folder)) return null;
   // A locked or foreign folder is never adopted (recoverPriorFolder); next passes over its item instead of refusing the call.
   if (prior && (prior.locked || !folder.endsWith(`-item-${id}`))) return protectedFolderRefusal(branch(me.lane, id), folder);
   const session = await import('../join.js');
@@ -341,9 +493,9 @@ function dirtyFiles(path) {
  */
 export async function claimFolderRefusal(ctx, board, me, id, { renewing = false } = {}) {
   const live = await liveFolderRefusal(ctx, board, me, id);
-  if (live || renewing || me.id === 'coordinator' || itemFolderRunner()) return live;
+  if (live || renewing || me.id === 'coordinator' || await hostedRunner()) return live;
   const path = itemFolderPath(seatRoot(ctx, board, me), id);
-  if (!existsSync(path) || checkoutBranch(path) !== branch(me.lane, id)) return null;
+  if (!fs.exists(path) || checkoutBranch(path) !== branch(me.lane, id)) return null;
   const dirty = dirtyFiles(path);
   return dirty?.length ? dirtyFolderRefusal(path, dirty) : null;
 }
@@ -363,30 +515,30 @@ export function claimedFolderProblem(error, id) {
 
 /** Whether two paths name one existing directory, however each was spelled. */
 function sameDirectory(first, second) {
-  try { return first !== null && realpathSync(first) === realpathSync(second); } catch { return false; }
+  try { return first !== null && fs.realpath(first) === fs.realpath(second); } catch { return false; }
 }
 
 /**
- * Bring a clean item folder up to main's tip, keeping every commit the item branch already has.
- * Why: a claim handed over a branch hundreds of commits behind main, so the submit merge was a huge new head every time (#3797).
- * A dirty folder is left as it was; a merge that conflicts is aborted on the clean tree, and submit still merges main then.
- * A reopened item resumes its earlier builder's branch the same way; a conflict is named file by file (#2906).
- *
+ * Fast-forward a clean item folder with no commits of its own, or return a note about a divergent branch.
+ * Finish and submit merge main, so claim can leave divergent folders untouched [C7,#12577].
  * @param {string} path the item folder
- * @param {string} root the repository root, whose trunk setting is shared by every folder
- * @returns {string[]} the files a conflicting merge with main named; empty when the folder is at main's tip
+ * @param {string} trunk the repository's trunk branch
+ * @returns {string|null} the note to report, if the branch has diverged
  */
-function advanceToMain(path, root) {
-  const trunk = trunkBranch(root);
-  if (tryGit(path, ['merge-base', '--is-ancestor', trunk, 'HEAD']).status === 0) return [];
+function advanceToMain(path, trunk) {
+  // A folder at the trunk tip needs no Git process on a warm claim (#8691).
+  const head = checkoutHead(path);
+  if (head !== undefined && head === checkoutRefCommit(path, `refs/heads/${trunk}`)) return null;
+  const distance = tryGit(path, ['rev-list', '--left-right', '--count', `HEAD...${trunk}`]);
+  if (distance.status !== 0) return null;
+  const [ahead, behind] = distance.stdout.split(/\s+/u).map(Number);
+  if (!behind) return null;
+  if (ahead) return `item branch is ${behind} commit${behind === 1 ? '' : 's'} behind ${trunk}, and submit merges ${trunk}`;
   const status = tryGit(path, ['status', '--porcelain', '--untracked-files=all']);
-  if (status.status !== 0 || status.stdout) return [];
-  const workers = parallelCheckout(path);
-  if (tryGit(path, [...workers, 'merge', '--ff-only', '-q', trunk]).status === 0) return [];
-  if (tryGit(path, [...workers, 'merge', '--no-edit', '-q', trunk]).status === 0 || !unfinishedOperation(path, tryGit)) return [];
-  const conflicted = tryGit(path, ['diff', '--name-only', '--diff-filter=U']);
-  tryGit(path, ['merge', '--abort']);
-  return conflicted.status === 0 ? conflicted.stdout.split('\n').filter(Boolean) : [];
+  if (status.status === 0 && !status.stdout) {
+    tryGit(path, [...parallelCheckout(path), 'merge', '--ff-only', '-q', trunk]);
+  }
+  return null;
 }
 
 /**
@@ -396,11 +548,11 @@ function advanceToMain(path, root) {
  */
 function worktreeGone(path) {
   const link = `${path}/.git`;
-  if (!existsSync(link)) return true;
+  if (!fs.exists(link)) return true;
   let text;
-  try { text = readFileSync(link, 'utf8'); } catch { return false; }
+  try { text = fs.readFile(link, 'utf8'); } catch { return false; }
   const target = /^gitdir:\s*(.+)$/mu.exec(text)?.[1]?.trim();
-  return Boolean(target) && !existsSync(resolve(path, target));
+  return Boolean(target) && !fs.exists(resolve(path, target));
 }
 
 /**
@@ -414,7 +566,7 @@ function worktreeGone(path) {
  */
 function replaceGoneFolder(root, path, ref) {
   const kept = `${path}.gone-${Date.now()}`;
-  renameSync(path, kept);
+  fs.rename(path, kept);
   tryGit(root, ['worktree', 'prune']);
   const exists = tryGit(root, ['show-ref', '--verify', '--quiet', `refs/heads/${ref}`]).status === 0;
   const ahead = exists ? Number(tryGit(root, ['rev-list', '--count', `${trunkBranch(root)}..${ref}`]).stdout) || 0 : 0;
@@ -423,19 +575,49 @@ function replaceGoneFolder(root, path, ref) {
       : `${ref} holds no earlier commits: nothing waits to be submitted.\n`));
 }
 
-/**
- * Open or reuse this item's branch (starting a new branch at the current primary main) and bring it to main's tip; a runner-hosted seat's folder lives only on its runner [C7].
- * A merge with main that conflicts is left undone and its files go to `options.onConflict`, else one stderr line (#2906).
- */
+/** Open or reuse the item's branch folder, fast-forwarding where possible. Runner-hosted folders stay on their runner [C7]. */
 export async function openItemFolder(ctx, me, id, options = {}) {
   const path = await openFolder(ctx, me, id, options);
-  const trunk = trunkBranch(ctx.info.root);
-  const conflicts = typeof path === 'string' && existsSync(path) ? advanceToMain(path, ctx.info.root) : [];
-  if (conflicts.length) {
-    const line = `merging ${trunk} into the item branch conflicts in ${conflicts.join(', ')}; the folder keeps the branch as it was: run git merge ${trunk} there and resolve those files`;
-    if (options.onConflict) options.onConflict(conflicts, line); else process.stderr.write(`warning: ${line}\n`);
+  if (typeof path === 'string' && fs.exists(path)) {
+    const note = advanceToMain(path, trunkBranch(ctx.info.root));
+    if (note) {
+      if (options.onBehind) options.onBehind(note);
+      else process.stderr.write(`${note}\n`);
+    }
   }
   return path;
+}
+
+/**
+ * Whether the repository has a primary checkout to build a new folder from, answered from Git's files for an ordinary clone and by Git only otherwise [C7,#10821].
+ * Why: asking Git (a worktree list and a rev-parse) cost two launches on every claim that opens a new folder.
+ * An ordinary clone's shared Git directory is the .git folder inside its primary checkout, which is what the files show.
+ * @param {{ isMain?: boolean, root: string, commonDir: string }} info the checkout facts of the command
+ * @returns {boolean}
+ */
+function hasPrimaryCheckout(info) {
+  if (info.isMain) return true;
+  try {
+    const common = fs.realpath(info.commonDir);
+    if (basename(common) === '.git' && fs.stat(common).isDirectory() && fs.realpath(join(dirname(common), '.git')) === common) return true;
+  } catch { /* Files cannot answer; Git does. */ }
+  return Boolean(primaryCheckoutRoot(info));
+}
+
+/**
+ * Whether the item's branch exists, read from Git's ref files, or from Git when the files cannot answer [C7,#10821].
+ * @param {string} root any checkout of the repository
+ * @param {string} ref the item branch
+ * @returns {boolean}
+ */
+function branchExists(root, ref) {
+  const commit = checkoutRefCommit(root, `refs/heads/${ref}`);
+  return commit === undefined ? tryGit(root, ['show-ref', '--verify', '--quiet', `refs/heads/${ref}`]).status === 0 : commit !== null;
+}
+
+/** The runner hosting this seat's item folders, or null; the runner command and its cells load only when the seat names one, so a plain command never pays for them [C7]. */
+async function hostedRunner() {
+  return environmentAdapter().get('PULLBOARD_ITEM_FOLDER_RUNNER')?.trim() ? (await import('../commands/runner.js')).itemFolderRunner() : null;
 }
 
 /**
@@ -445,19 +627,21 @@ export async function openItemFolder(ctx, me, id, options = {}) {
  * @param {{ id: string, lane: string }} me the claiming seat
  * @param {number} id the item
  * @param {any} options
- * @returns {Promise<string|object|null>} the folder path, a runner-hosted folder record, or null for the coordinator
+ * @returns {Promise<string|object|null>} the folder path, a runner-hosted folder record, or null for the coordinator and a URL-joined seat
  */
 async function openFolder(ctx, me, id, options = {}) {
   if (me.id === 'coordinator') return null;
-  const runner = itemFolderRunner();
+  // A seat joined by board URL builds in its own clone; a folder here on the board host would hold nothing it can submit [C7].
+  if (ctx.io?.remoteAgent) return null;
+  const runner = await hostedRunner();
   if (runner) {
     const hooks = tryGit(ctx.info.root, ['config', '--get', 'core.hooksPath']);
-    return openHostedItemFolder(runner, { itemId: id, branch: branch(me.lane, id), commonDir: ctx.info.commonDir,
+    return (await import('../commands/runner.js')).openHostedItemFolder(runner, { itemId: id, branch: branch(me.lane, id), commonDir: ctx.info.commonDir,
       hooksPath: hooks.status === 0 ? hooks.stdout : undefined });
   }
   const root = ctx.info.root, path = itemFolderPath(seatRoot(ctx, options.board, me), id), ref = branch(me.lane, id);
-  if (existsSync(path) && worktreeGone(path)) replaceGoneFolder(root, path, ref);
-  if (existsSync(path)) {
+  if (fs.exists(path) && worktreeGone(path)) replaceGoneFolder(root, path, ref);
+  if (fs.exists(path)) {
     if (checkoutBranch(path) !== ref || !sameDirectory(checkoutCommonDir(path), ctx.info.commonDir)) throw new Error(`item folder ${path} is occupied by another checkout`);
     if (!options.renewed) {
       const dirty = dirtyFiles(path);
@@ -470,15 +654,16 @@ async function openFolder(ctx, me, id, options = {}) {
     writeItemMarker(path, me.id, id);
     return path;
   }
-  const main = primaryCheckoutRoot(ctx.info);
-  if (!main) throw new Error('cannot locate the primary checkout for the item folder');
-  const exists = tryGit(root, ['show-ref', '--verify', '--quiet', `refs/heads/${ref}`]).status === 0;
+  if (!hasPrimaryCheckout(ctx.info)) throw new Error('cannot locate the primary checkout for the item folder');
+  const exists = branchExists(root, ref);
   if (exists && await recoverPriorFolder(ctx, me, id, path, ref, options)) {
     writeItemMarker(path, me.id, id);
+    restoreWip(path, id);
     return path;
   }
   if (await reuseIdleFolder(ctx, me, id, path, ref, exists, options)) {
     writeItemMarker(path, me.id, id);
+    restoreWip(path, id);
     return path;
   }
   // A prepared spare is moved into place and switched to the branch; only without one is every file written (#5776).
@@ -487,6 +672,7 @@ async function openFolder(ctx, me, id, options = {}) {
     git(root, [...workers, ...(exists ? ['worktree', 'add', path, ref] : ['worktree', 'add', '-b', ref, path, trunk])]);
   }
   writeItemMarker(path, me.id, id);
+  restoreWip(path, id);
   await prepareSpareFolder(root, seat, trunk, workers);
   return path;
 }

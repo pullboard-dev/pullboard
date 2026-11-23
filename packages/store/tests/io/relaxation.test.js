@@ -10,7 +10,7 @@ import { confirmRelaxation } from '../../src/io/relaxation.js';
 import { itemReviewPolicy } from '../../../verify/index.js';
 import { seatFamily } from '../../../verify/index.js';
 import { familiesDiffer } from '../../../verify/index.js';
-import { fixtureBoard } from '../../../../apps/cli/tests/fixtures/board.js';
+import { fixtureBoard } from '../../../board/tests/fixtures/board.js';
 import { submitFixture } from '../fixtures/submit.js';
 
 /** The model name the fixture seats register with. */
@@ -20,7 +20,7 @@ const FIXTURE_MODEL = ['fixture', 'model'].join('-');
 const ports = { reviewerChecks: store.reviewerChecks, reviewHolder, reviewReleaseCooldown: store.reviewReleaseCooldown,
   listItems, getItem, seatFamily, familiesDiffer, itemReviewPolicy };
 
-test('clause 1: relaxationWitness and confirmRelaxation run with waiting submitted items and free seats [C7]', t => {
+test('store.io-relaxation.relaxationwitness-and-confirmrelaxation-run-with-waiting: clause 1: relaxationWitness and confirmRelaxation run with waiting submitted items and free seats [C7]', t => {
   const board = fixtureBoard(t);
   let now = new Date('2026-01-01T00:00:00.000Z');
   board.clock = { now: () => new Date(now) };

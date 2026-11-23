@@ -1,4 +1,5 @@
 /** Deterministic release placement from existing spec, lane and prerequisite assignments [N26,B35]. */
+import { isLanded } from './progress.js';
 
 /** Resolve a local reference; foreign board references have no comparable local release index. */
 function localId(value) {
@@ -18,7 +19,7 @@ export function placementFor(entries, { lane, specIds = [], after = [] }, itemOf
   // unlanded work, as work progress and milestone ship read it [C7].
   const live = !liveReleases ? open : open.filter(({ entry }) => entry.items.some(ref => {
     const row = itemOf(localId(ref));
-    return Boolean(row) && row.item_status !== 'withdrawn' && !row.item_merged_commit;
+    return Boolean(row) && row.item_status !== 'withdrawn' && !isLanded(row);
   }));
   /** Find the first unshipped release still holding unlanded work that contains a live item supplying this input. */
   const holding = matches => live.find(({ entry }) => entry.items.some(ref => {
@@ -38,6 +39,8 @@ export function placementFor(entries, { lane, specIds = [], after = [] }, itemOf
   let chosen = spec ?? laneRelease ?? current;
   let rule = spec ? 'spec rows' : laneRelease ? 'lane release' : 'current release';
   if (chosen && floor > chosen.index) { chosen = open.find(({ index }) => index >= floor); rule = 'dependencies'; }
+  // Under the live-release engine an item waiting on a current-release item stays in the current release, never a later one [C7,#4028].
+  if (liveReleases && current && chosen && chosen.index > current.index && waits.some(row => row.at?.index === current.index)) { chosen = current; rule = 'dependencies'; }
   const inputs = {
     after: waits.map(row => ({ id: row.id, milestone: row.at?.entry.name ?? null })),
     specs: rows.size ? { rows: [...rows], milestone: spec?.entry.name ?? null } : null,

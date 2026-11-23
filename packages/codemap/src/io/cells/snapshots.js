@@ -8,14 +8,13 @@ import {
   git,
   cellGitEnvironment,
 } from './git.js';
-import { cellsCacheDirectory } from './scripts/cache.js';
+import { cellsCacheDirectory } from './cache-files.js';
 import { withCellSourceSnapshots } from './git.js';
 import { readPlan } from './scripts/plan.js';
 import { unplanned } from './scripts/plan.js';
 import { stalePlanRows } from './scripts/plan.js';
 import { entryPlacementProblems } from './plan/cuts.js';
 import { ownedStayProblems } from './plan/cuts.js';
-import { mkdtempSync } from 'node:fs';
 import { scratchBase } from '../../../../kernel/light.js';
 
 /** Parse immutable tree metadata, retaining symlinks and gitlinks as nonregular entries. */
