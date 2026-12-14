@@ -157,6 +157,9 @@ function finish(socket, value) {
 const { cliMain$main: main, selectedToolEntry } = await import('../../../index.js');
 const { loadNativeBoard, loadProcessPorts, gateWaitReporter } = await import('../ports/process.js');
 const { holdReadConnections, openBoardReadOnly } = await import('../../../../../packages/store/index.js');
+// A claim this process serves binds its beater to the calling client's agent session, never to this process's own
+// parent, which is whatever started it (systemd --user on Linux) (GitHub #49).
+(await import('../beater.js')).serveCallers(() => running?.caller ?? null);
 const TRACE = baseEnv.PULLBOARD_RESIDENT_TRACE;
 const IDLE_CONNECTIONS = 4;
 /** Idle read-only board connections by board file, each with the file identity it was opened on. */
@@ -287,7 +290,7 @@ async function serve(socket, request) {
     retire(request.code !== loadedCode ? 'code' : 'age');
     return finish(socket, { t: 'stale' });
   }
-  const store = { env: { ...request.env }, cwd: request.cwd,
+  const store = { env: { ...request.env }, cwd: request.cwd, caller: request.caller ?? null,
     send: (frame, chunk) => send({ t: frame, d: typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8') }) };
   inFlight.add(store);
   lastActive = clock();

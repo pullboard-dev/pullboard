@@ -1,84 +1,28 @@
 import { pageStore } from "./store.js";
 /**
- * Part 1 of the hosted page's script, verbatim from apps/cli/src/io/cockpit.js lines 227-330 (#745): its
+ * Part 1 of the page's script, verbatim from apps/cli/src/io/cockpit.js lines 227-330 (#745): its
  * text is what the page served before the split, with the values its ${} expressions read passed in as scope.
  *
  * @param {Record<string, any>} scope - The values cockpitPage passes for the names this part interpolates.
  * @returns {string} The script text of this part.
  */
 export function pageScriptPart1(scope) {
-  const { connection, hostedOptions, moduleOption, pageStartup, paths, privateCost, readOnly, requestMode, snapshot, tabValue } = scope;
+  const { connection, paths, privateCost, readOnly, snapshot } = scope;
 return `const snapshot = ${JSON.stringify(snapshot)};
 const privateCost = ${JSON.stringify(Boolean(privateCost))};
 let readOnly = ${JSON.stringify(readOnly)};
-let requests = ${JSON.stringify(requestMode)};
 const pageReadOnly = ${JSON.stringify(readOnly)};
-const pageRequests = ${JSON.stringify(requestMode)};
-const relayRequestsEnabled = requests;
-const configuredTransportModule = ${moduleOption};
-let transportModule = configuredTransportModule;
 const connection = ${connection};
-let transport = null;
-let transportLoadError = null;
-/**
- * The footer's words when a read fails. A page reading through the relay names the relay and says the one next step for
- * its fault, wait for a relay that is down, slow or failing, or reload for a new version; this machine's view is asked
- * about only when the page reads from it. The text is searched, never matched with a pattern that needs an escape [H5].
- */
-function offlineLine(error) {
-  if (!transport) return 'offline: is pullboard view still running?';
-  if (/ENGINE_VERSION/.test(String(error?.code ?? '') + ' ' + String(error?.message ?? error ?? ''))) return 'offline: this page is older than the relay. Reload this page to get the new version.';
-  return 'offline: the relay is not answering. Wait a moment; this page tries again by itself.';
+/** The footer's words when a read of this machine's view fails. */
+function offlineLine() {
+  return 'offline: is pullboard view still running?';
 }
-// Hosted pages can read two independent authorities at once. Local boards use the view's API; relay boards
-// retain the relay client's device-only decryption and event stream. The board id, never a mutable global mode,
-// selects the authority for each request.
-const boardSources = new Map();
+// The page reads this machine's view only, through its API and the session's secret.
+const localReadBase = connection.base;
+const localReadHeaders = { ...connection.headers };
+// The boards the last listing named, by id.
+const boardRows = new Map();
 const localBoardIds = new Set();
-let localReadBase = connection.base;
-let localReadHeaders = { ...connection.headers };
-// The hosted page (N26, #513): at https://app.pullboard.dev, on the machine that runs pullboard view, the page reads
-// that view straight instead of the relay. The view hands it the session's secret by a round trip that ends back here
-// with the secret in the address's fragment, which no request carries; the page takes it out of the address before
-// anything else reads the address, and keeps it for this tab only. Every request then sends it in x-pullboard-key.
-const hosted = ${hostedOptions};
-const LOCAL_VIEW = 'http://127.0.0.1:4890';
-const LOCAL_TAB = 'pullboard.local.session';
-const LOCAL_TRIPS = 'pullboard.local.trips';
-let localSession = null;
-let localProblem = null;
-let localConfirmed = false;
-const tabValue = (${tabValue.toString()});
-/** Whether a value is a local session this page may use: version 1, a loopback origin with its port, and a secret. */
-function validLocalSession(value) {
-  if (!value || value.version !== 1 || typeof value.key !== 'string' || !/^[\\x21-\\x7e]{1,256}$/.test(value.key) || typeof value.origin !== 'string') return false;
-  try {
-    const address = new URL(value.origin);
-    return address.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(address.hostname) && address.port !== '' && address.origin === value.origin;
-  } catch { return false; }
-}
-const pageStartup = (${pageStartup.toString()});
-// A relay pairing link carries its own fragment; that load stays the relay's, as before.
-const relayPairing = hosted.local && ['board', 'key', 'device'].some((name) => new URLSearchParams(location.hash.slice(1)).has(name));
-if (hosted.local && !relayPairing) {
-  const fragment = new URLSearchParams(location.hash.slice(1));
-  const returned = fragment.get('pullboard-local');
-  if (returned !== null) {
-    fragment.delete('pullboard-local');
-    const rest = fragment.toString();
-    let removed = true;
-    try { history.replaceState(history.state, '', location.pathname + location.search + (rest ? '#' + rest : '')); }
-    catch { removed = false; }
-    let returnedSession = null;
-    try { returnedSession = JSON.parse(returned); } catch { /* refused below */ }
-    if (!removed) localProblem = 'This browser kept the connection secret in the address, so this page will not use it. Close this tab, then open your board below.';
-    else if (validLocalSession(returnedSession)) localSession = { version: 1, origin: returnedSession.origin, key: returnedSession.key };
-    else localProblem = 'Pullboard on this computer sent back a connection this page cannot read.';
-  } else {
-    try { const kept = JSON.parse(tabValue(LOCAL_TAB) ?? 'null'); if (validLocalSession(kept)) localSession = kept; } catch { /* nothing kept for this tab */ }
-  }
-  tabValue(LOCAL_TAB, localSession ? JSON.stringify(localSession) : null);
-}
 const snapshotReplay = { final: null, events: [], index: 0, playing: false, timer: null };
 const keep = (name, value) => { name = snapshot ? 'snapshot.' + name : name; try { if (value === undefined) return localStorage.getItem(name); localStorage.setItem(name, value); } catch { return null; } return value; };
 // Whether the host serves this page at /roadmap as well as at /, so the Roadmap's address is a path;

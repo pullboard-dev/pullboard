@@ -1,6 +1,5 @@
 import { viewApiPorts } from '../../../view/index.js';
 import { apiBoardOpeners } from '../../tests/fixtures/board.js';
-import { nativeBoardPorts as relayPresentationNativePorts } from '../../../lib/index.js';
 import { openBoard } from '../../../lib/index.js';
 /** Exercise typed item threads and deterministic replication on isolated SQLite boards [B29,B30,B31,B32]. */
 import assert from 'node:assert/strict';
@@ -20,8 +19,6 @@ import { resolve } from 'node:path';
 import { serveApi } from '../../../../packages/api/index.js';
 import { refusalDocument } from '../../index.js';
 import { main } from '../../tests/fixtures/native.js';
-import { relayPresentation } from '../../../../packages/pages/index.js';
-import { relaySnapshot } from '../../../../packages/pages/index.js';
 import { test } from 'node:test';
 import * as store from '../../../../packages/store/index.js';
 import { applyEngineMove } from '../../../../packages/state/index.js';
@@ -31,8 +28,6 @@ import { exportBoard } from '../../../../packages/store/index.js';
 import { importBoard } from '../../../../packages/store/index.js';
 import { fetchFresh } from '../../tests/fixtures/http.js';
 
-/** Bind the real canonical presentation providers once for this fixture module. */
-const RELAY_PRESENTATION_PORTS = relayPresentationNativePorts().presentation;
 
 const HOUR = 3_600_000;
 const SHA = 'a'.repeat(40);
@@ -364,21 +359,9 @@ test('cli.journeys-show-thread.b29-b30-b31-b32-a2-cli: [B29,B30,B31,B32,A2] CLI 
   const apiState = await box.call(box.path + '/items/' + id);
   const apiItem = apiState.document.item;
   assert.deepEqual(terminalJson.thread, apiItem.thread, 'CLI JSON and API state expose the same stamped thread');
-  assert.deepEqual(relayPresentation(box.root, {}, RELAY_PRESENTATION_PORTS).state.items.find((entry) => entry.id === id).thread, apiItem.thread, 'sealed presentation carries the same facts');
   assert.deepEqual(apiItem.thread.filter((entry) => entry.type === 'fact').map(({ id: factId, text, supersedes }) => ({ id: factId, text, supersedes })), [
     { id: observationId, text: '--literal evidence', supersedes: null },
     { id: holderCorrection.id, text: 'corrected evidence', supersedes: observationId },
   ]);
 
-  const borrowed = openBoard(':memory:');
-  try {
-    importBoard(borrowed, relaySnapshot(box.root, {}, RELAY_PRESENTATION_PORTS));
-    store.appendFact(borrowed, id, { agentId: 'coordinator', kind: 'note', text: 'staged-only relay observation', factId: 'staged-relay-fact' });
-    const staged = relaySnapshot(box.root, { board: borrowed }, RELAY_PRESENTATION_PORTS);
-    const stagedThread = staged.presentation.state.items.find((entry) => entry.id === id).thread;
-    assert.equal(stagedThread.some((entry) => entry.id === 'staged-relay-fact'), true, 'the supplied board drives item-thread projection too');
-    assert.equal(relayPresentation(box.root, {}, RELAY_PRESENTATION_PORTS).state.items.find((entry) => entry.id === id).thread.some((entry) => entry.id === 'staged-relay-fact'), false,
-      'the ordinary source-board presentation does not include a staged-only fact');
-    assert.ok(borrowed.db.prepare('SELECT COUNT(*) AS count FROM event').get().count > 0, 'the borrowed board remains open after projection');
-  } finally { store.closeBoard(borrowed); }
 });

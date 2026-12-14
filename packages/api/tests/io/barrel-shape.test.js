@@ -107,6 +107,7 @@ const BEFORE = [
   'shardJobs',
   'shardedResult',
   'sprintLandable',
+  'tickGateProvedClauses',
   'trialClaims',
   'withLandingPermit',
   'withdrawLandShards',

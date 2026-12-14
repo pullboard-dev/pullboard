@@ -6,6 +6,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createE2eHelpers } from '../../../tests/fixtures/e2e.js';
+import { settleSubmit } from '../../../tests/fixtures/submit/settle.js';
 
 const ITEMS = 5;
 const POLICY_COMMITS = 50;
@@ -54,7 +55,8 @@ test('cli.journeys-claim-policy-chaos.fifty-policy-commits-zero-no-policy: claus
     box.git(box.web, 'add', `web/page${n}.html`);
     box.git(box.web, 'commit', '-q', '-m', `feat(web): render page ${n} [G1]`);
     policyBefore(box, n, 1);
-    await step(box, box.web, 'submit', String(n), '--no-next');
+    // A pull submit returns queued at once; the item has a submitted commit only once the gate's receipt applies.
+    await settleSubmit(t, box, JSON.parse((await step(box, box.web, 'submit', String(n), '--no-next', '--json')).out));
     const shown = JSON.parse((await step(box, box.repo, 'show', String(n), '--json')).out);
     const submittedAt = shown.item_commit;
     assert.ok(submittedAt, `item ${n} has no submitted commit; status ${shown.item_status}`);

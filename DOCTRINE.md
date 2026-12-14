@@ -2,6 +2,10 @@
 
 House rules, as rows. SPEC.md says what; this file says how.
 
+Every repo inherits Pullboard's standard doctrine: twelve rules, PB1 to PB12, versioned, in `packages/doctrine/src/io/standard.md`. A repo's `DOCTRINE.md` holds only its own rules. It adds rules with its own ids, overrides a standard rule by repeating its PB id with new text, or declines one with a `wont` row that gives the reason. A legacy `PRACTICE.md` remains a compatibility fallback. Agents and the view see the merged set, each rule marked as the standard's, with its version, or the repo's.
+
+Releases end in three moves: **Cut** (the person closes the scope and freezes its Clear checks), **Clear** (agents make every Clear check pass on one commit, and no landing adds a red main didn't have) and **Ship** (the person publishes that commit). The [release skill](skills/pullboard-release/SKILL.md) runs it.
+
 New to doctrine? Read [Lesson 1: Doctrine](https://pullboard.dev/tutorials/doctrine/).
 
 - **Gates:** a check fails the build; a review guides.
@@ -73,7 +77,7 @@ New to doctrine? Read [Lesson 1: Doctrine](https://pullboard.dev/tutorials/doctr
 - S1 [approved, must] No secrets and no env files in git; test fixtures build fake secrets at run time. | gate: pre-commit secret scan
 - S2 [approved, must] The board never stores source code, only ids, commits and digests. | gate: review
 - S22 [draft, must] outside contributions are MIT, carry a DCO sign-off and are verified in a sandbox with no credentials or network. | gate: review
-- S23 [draft, must] a change from outside that touches the relay, sealing, signing, person moves or hooks lands only with the owner's approval. | gate: review
+- S23 [draft, must] a change from outside that touches sealing, signing, person moves or hooks lands only with the owner's approval. | gate: review
 - S24 [draft, must] never copy code from an issue or comment into Pullboard; reimplement it. Only code from a signed pull request is used. | gate: review
 
 ## DR · Rulings
@@ -92,82 +96,82 @@ New to doctrine? Read [Lesson 1: Doctrine](https://pullboard.dev/tutorials/doctr
 - DR13 [draft, must] Shouts are written for a person to read: words and numbers separated by spaces, items referenced as #N, and no internal message or event ids without a link. Source: Pullboard Marketing session relay of the person's Activity walk, 30 Oct 2026; drafted for his approval, wording not yet ruled | gate: review
 - DR14 [draft, must] Derived structure is computed from current state when it is needed, never kept as a committed copy that must match: a check compares a change with main as it is now, and board commands do no derived bookkeeping on their path. Source: chat, 2026-11-02 (person, relayed by the architect session) | gate: a lint that fails on committed baseline files required to equal the source
 
-## CD · Cells (RFC 0006)
-- CD1 [approved, must] Nothing blocks: 100+ agents now, 10,000 across a factory. (RFC 0006.) | gate: review
-- CD2 [approved, must] A single source of truth: every fact lives in one place. (RFC 0006.) | gate: review
-- CD3 [approved, must] Least confusion: familiar words and shapes, no new vocabulary in the file tree. (RFC 0006.) | gate: review
-- CD4 [approved, must] Structure over intuition: rules a tool enforces, not habits. (RFC 0006.) | gate: review
-- CD5 [approved, must] Declare intent, compute facts: only what a person decides is recorded, as a decision when it changes. (RFC 0006.) | gate: review
-- CD6 [approved, must] Zero flaky tests. (RFC 0006.) | gate: review
-- CD7 [approved, must] Plain JavaScript, no build step, no dependencies of any kind. (RFC 0006.) | gate: review
-- CD8 [approved, must] Prove in small parts and roll out; never rewrite everything at once. (RFC 0006.) | gate: review
-- CD9 [approved, must] Many agents first; models of about 27B parameters are the practical floor. (RFC 0006.) | gate: review
-- CD10 [approved, must] Make the structure visible and queryable, so agents use it to go faster instead of being slowed by it. (RFC 0006.) | gate: review
-- CD11 [approved, must] Every app and package is a cell; "cell" names the standard, never a folder. (RFC 0006.) | gate: review
-- CD12 [approved, must] `apps/` holds what runs, and nothing imports an app; `packages/` holds what apps use. (RFC 0006.) | gate: review
-- CD13 [approved, must] A cell is the unit of ownership, testing and context. (RFC 0006.) | gate: review
-- CD14 [approved, must] Cell names are one lowercase word, never hyphenated; when one word is ambiguous, choose a more specific word. (RFC 0006.) | gate: review
-- CD15 [approved, must] A cell is `index.js`, `src/core/`, `src/shell/`, `tests/` and `contract/`, and nothing else at its top level. (RFC 0006.) | gate: review
-- CD16 [approved, must] No metadata file: the name is the folder, the purpose is the front door's comment, the owner is the lanes, and order is computed. (RFC 0006.) | gate: review
-- CD17 [approved, must] No generated file is committed in a cell. (RFC 0006.) | gate: review
-- CD18 [approved, must] Inside a cell, only code and its assets: no documents; docs live in the root `docs/`. (RFC 0006.) | gate: review
-- CD19 [approved, must] Packages import each other only by name (`#pricing`) through one wildcard map in the root `package.json`, the only `package.json`. (RFC 0006.) | gate: review
-- CD20 [approved, must] A root `jsconfig.json` lets editors follow `#` imports. (RFC 0006.) | gate: review
-- CD21 [approved, must] `index.js` only re-exports: no logic and no side effects on import. (RFC 0006.) | gate: review
-- CD22 [approved, must] Named exports only; no default export. (RFC 0006.) | gate: review
-- CD23 [approved, must] No import cycles between cells. (RFC 0006.) | gate: review
-- CD24 [approved, must] During the move, a package still in a cycle may import a named file inside another (`#store/src/board.js`) until it leaves the cycle. (RFC 0006.) | gate: review
-- CD25 [approved, must] A split keeps the old name as a front door that re-exports, until its callers move. (RFC 0006.) | gate: review
-- CD26 [approved, must] No TypeScript; types live only in contract tests, through a shape checker, never in comments. (RFC 0006.) | gate: review
-- CD27 [approved, must] Only a front-door export carries a `/** */` comment: its purpose, in one sentence. Any other comment is a why that cites a row. (RFC 0006.) | gate: review
-- CD28 [approved, must] A function with three or more parameters takes one named-options object instead. (RFC 0006.) | gate: review
-- CD29 [approved, must] Every front-door export has a shape: a contract asserts its form, or the lint refuses it. (RFC 0006.) | gate: review
-- CD30 [approved, must] A small kernel that features plug into; no central lists. (RFC 0006.) | gate: review
-- CD31 [approved, must] The kernel package, named `kernel`, holds only ids, errors, registries and the plugin shape. (RFC 0006.) | gate: review
-- CD32 [approved, must] A change to the kernel's front door needs the maintainer. (RFC 0006.) | gate: review
-- CD33 [approved, must] Files aim for under 500 lines; 1,500 is the hard maximum. (RFC 0006.) | gate: review
-- CD34 [approved, must] One concept per file, under the size limit. (RFC 0006.) | gate: review
-- CD35 [approved, aim] A cell aims for 1,000–3,000 lines, merges under about 300, and splits over about 5,000. (RFC 0006.) | gate: review
-- CD36 [approved, aim] Packages aim for a pure core and a thin shell; a target per package, never a gate. (RFC 0006.) | gate: review
-- CD37 [approved, must] Prefer factories with passed-in dependencies to classes; plain objects for data. (RFC 0006.) | gate: review
-- CD38 [approved, must] Shared mutable state outside shells only falls, measured per package. (RFC 0006.) | gate: review
-- CD39 [approved, must] A shell reaches the outside (git, files, databases, processes, clocks, the environment, networks, browsers, keys) only through adapters, each with a fake proven by the adapter's contract tests. (RFC 0006.) | gate: review
-- CD40 [approved, must] Configuration is JSON, never YAML. (RFC 0006.) | gate: review
-- CD41 [approved, must] Contracts are consumer-written tests in the provider's `contract/`, citing rows; weakening one needs the owner. (RFC 0006.) | gate: review
-- CD42 [approved, must] A contract's identity is its computed fingerprint plus a committed manifest of its tests. (RFC 0006.) | gate: review
-- CD43 [approved, must] Removing or loosening a contract test needs the owner's decision on the board. (RFC 0006.) | gate: review
-- CD44 [approved, must] The full suite is an audit, never a gate per change; a change walks up until a contract holds. (RFC 0006.) | gate: review
-- CD45 [approved, must] Tests follow the import rules, and may use lower cells' front doors for fixtures. (RFC 0006.) | gate: review
-- CD46 [approved, must] Shared test helpers live in a `testkit` package that any test may import. (RFC 0006.) | gate: review
-- CD47 [approved, must] An integration test lives in the lowest cell or app that uses everything it tests; whole-system journeys live in apps. (RFC 0006.) | gate: review
-- CD48 [approved, must] Each cell's own tests cover 100% of its branches; coverage from other cells' tests doesn't count. (RFC 0006.) | gate: review
-- CD49 [approved, must] A test checks the code's own behavior; anything outside it appears only in its adapter's contract tests and in journeys. (RFC 0006.) | gate: review
-- CD50 [approved, must] Each adapter switches between real and fake per run and per test; the audit runs everything real on a cadence, and any difference between real and fake becomes a contract test first. (RFC 0006.) | gate: review
-- CD51 [approved, must] Each cell has one owner: the lane whose folders include it. (RFC 0006.) | gate: review
-- CD52 [approved, must] An agent never edits another cell; it files an item for that cell's lane with the contract it needs. (RFC 0006.) | gate: review
-- CD53 [approved, must] An agent's context is generated on demand from the cell's board and code, never a hand-written file. (RFC 0006.) | gate: review
-- CD54 [approved, must] Generators, lints and golden examples come before any wiki or RAG for agent context. (RFC 0006.) | gate: review
-- CD55 [approved, must] A feature is a parent item holding the person's bar; its work is child items. (RFC 0006.) | gate: review
-- CD56 [approved, must] A feature's first child states the contract in the providing cell, approved by that cell's owner. (RFC 0006.) | gate: review
-- CD57 [approved, must] Every child item touches exactly one cell; children in different cells build in parallel. (RFC 0006.) | gate: review
-- CD58 [approved, must] A feature's last child is an integration test in the app that proves it end to end. (RFC 0006.) | gate: review
-- CD59 [approved, must] Work that can't be cut by cell runs as a rare wide item in a serialized slot; its share only falls. (RFC 0006.) | gate: review
-- CD60 [approved, must] Moving code between cells is its own item with a path map, never mixed with behavior. (RFC 0006.) | gate: review
-- CD61 [approved, must] Nothing lives outside `apps/`, `packages/` and a short root allowlist; the lint refuses strays. (RFC 0006.) | gate: review
-- CD62 [approved, must] Every package, export and file is reachable from an app; tests never count as reach. (RFC 0006.) | gate: review
-- CD63 [approved, must] A file-name prefix repeated across files means a folder is missing. (RFC 0006.) | gate: review
-- CD64 [approved, must] Pullboard restructures first, package by package, leaves first, behind shims, with file, shim and cycle counts that only fall. (RFC 0006.) | gate: review
-- CD65 [approved, must] A strong model builds the move; a different model family verifies. (RFC 0006.) | gate: review
+## CD · Cells
+- CD1 [approved, must] Nothing blocks: 100+ agents now, 10,000 across a factory. | gate: review
+- CD2 [approved, must] A single source of truth: every fact lives in one place. | gate: review
+- CD3 [approved, must] Least confusion: familiar words and shapes, no new vocabulary in the file tree. | gate: review
+- CD4 [approved, must] Structure over intuition: rules a tool enforces, not habits. | gate: review
+- CD5 [approved, must] Declare intent, compute facts: only what a person decides is recorded, as a decision when it changes. | gate: review
+- CD6 [approved, must] Zero flaky tests. | gate: review
+- CD7 [approved, must] Plain JavaScript, no build step, no dependencies of any kind. | gate: review
+- CD8 [approved, must] Prove in small parts and roll out; never rewrite everything at once. | gate: review
+- CD9 [approved, must] Many agents first; models of about 27B parameters are the practical floor. | gate: review
+- CD10 [approved, must] Make the structure visible and queryable, so agents use it to go faster instead of being slowed by it. | gate: review
+- CD11 [approved, must] Every app and package is a cell; "cell" names the standard, never a folder. | gate: review
+- CD12 [approved, must] `apps/` holds what runs, and nothing imports an app; `packages/` holds what apps use. | gate: review
+- CD13 [approved, must] A cell is the unit of ownership, testing and context. | gate: review
+- CD14 [approved, must] Cell names are one lowercase word, never hyphenated; when one word is ambiguous, choose a more specific word. | gate: review
+- CD15 [approved, must] A cell is `index.js`, `src/core/`, `src/shell/`, `tests/` and `contract/`, and nothing else at its top level. | gate: review
+- CD16 [approved, must] No metadata file: the name is the folder, the purpose is the front door's comment, the owner is the lanes, and order is computed. | gate: review
+- CD17 [approved, must] No generated file is committed in a cell. | gate: review
+- CD18 [approved, must] Inside a cell, only code and its assets: no documents; docs live in the root `docs/`. | gate: review
+- CD19 [approved, must] Packages import each other only by name (`#pricing`) through one wildcard map in the root `package.json`, the only `package.json`. | gate: review
+- CD20 [approved, must] A root `jsconfig.json` lets editors follow `#` imports. | gate: review
+- CD21 [approved, must] `index.js` only re-exports: no logic and no side effects on import. | gate: review
+- CD22 [approved, must] Named exports only; no default export. | gate: review
+- CD23 [approved, must] No import cycles between cells. | gate: review
+- CD24 [approved, must] During the move, a package still in a cycle may import a named file inside another (`#store/src/board.js`) until it leaves the cycle. | gate: review
+- CD25 [approved, must] A split keeps the old name as a front door that re-exports, until its callers move. | gate: review
+- CD26 [approved, must] No TypeScript; types live only in contract tests, through a shape checker, never in comments. | gate: review
+- CD27 [approved, must] Only a front-door export carries a `/** */` comment: its purpose, in one sentence. Any other comment is a why that cites a row. | gate: review
+- CD28 [approved, must] A function with three or more parameters takes one named-options object instead. | gate: review
+- CD29 [approved, must] Every front-door export has a shape: a contract asserts its form, or the lint refuses it. | gate: review
+- CD30 [approved, must] A small kernel that features plug into; no central lists. | gate: review
+- CD31 [approved, must] The kernel package, named `kernel`, holds only ids, errors, registries and the plugin shape. | gate: review
+- CD32 [approved, must] A change to the kernel's front door needs the maintainer. | gate: review
+- CD33 [approved, must] Files aim for under 500 lines; 1,500 is the hard maximum. | gate: review
+- CD34 [approved, must] One concept per file, under the size limit. | gate: review
+- CD35 [approved, aim] A cell aims for 1,000–3,000 lines, merges under about 300, and splits over about 5,000. | gate: review
+- CD36 [approved, aim] Packages aim for a pure core and a thin shell; a target per package, never a gate. | gate: review
+- CD37 [approved, must] Prefer factories with passed-in dependencies to classes; plain objects for data. | gate: review
+- CD38 [approved, must] Shared mutable state outside shells only falls, measured per package. | gate: review
+- CD39 [approved, must] A shell reaches the outside (git, files, databases, processes, clocks, the environment, networks, browsers, keys) only through adapters, each with a fake proven by the adapter's contract tests. | gate: review
+- CD40 [approved, must] Configuration is JSON, never YAML. | gate: review
+- CD41 [approved, must] Contracts are consumer-written tests in the provider's `contract/`, citing rows; weakening one needs the owner. | gate: review
+- CD42 [approved, must] A contract's identity is its computed fingerprint plus a committed manifest of its tests. | gate: review
+- CD43 [approved, must] Removing or loosening a contract test needs the owner's decision on the board. | gate: review
+- CD44 [approved, must] The full suite is an audit, never a gate per change; a change walks up until a contract holds. | gate: review
+- CD45 [approved, must] Tests follow the import rules, and may use lower cells' front doors for fixtures. | gate: review
+- CD46 [approved, must] Shared test helpers live in a `testkit` package that any test may import. | gate: review
+- CD47 [approved, must] An integration test lives in the lowest cell or app that uses everything it tests; whole-system journeys live in apps. | gate: review
+- CD48 [approved, must] Each cell's own tests cover 100% of its branches; coverage from other cells' tests doesn't count. | gate: review
+- CD49 [approved, must] A test checks the code's own behavior; anything outside it appears only in its adapter's contract tests and in journeys. | gate: review
+- CD50 [approved, must] Each adapter switches between real and fake per run and per test; the audit runs everything real on a cadence, and any difference between real and fake becomes a contract test first. | gate: review
+- CD51 [approved, must] Each cell has one owner: the lane whose folders include it. | gate: review
+- CD52 [approved, must] An agent never edits another cell; it files an item for that cell's lane with the contract it needs. | gate: review
+- CD53 [approved, must] An agent's context is generated on demand from the cell's board and code, never a hand-written file. | gate: review
+- CD54 [approved, must] Generators, lints and golden examples come before any wiki or RAG for agent context. | gate: review
+- CD55 [approved, must] A feature is a parent item holding the person's bar; its work is child items. | gate: review
+- CD56 [approved, must] A feature's first child states the contract in the providing cell, approved by that cell's owner. | gate: review
+- CD57 [approved, must] Every child item touches exactly one cell; children in different cells build in parallel. | gate: review
+- CD58 [approved, must] A feature's last child is an integration test in the app that proves it end to end. | gate: review
+- CD59 [approved, must] Work that can't be cut by cell runs as a rare wide item in a serialized slot; its share only falls. | gate: review
+- CD60 [approved, must] Moving code between cells is its own item with a path map, never mixed with behavior. | gate: review
+- CD61 [approved, must] Nothing lives outside `apps/`, `packages/` and a short root allowlist; the lint refuses strays. | gate: review
+- CD62 [approved, must] Every package, export and file is reachable from an app; tests never count as reach. | gate: review
+- CD63 [approved, must] A file-name prefix repeated across files means a folder is missing. | gate: review
+- CD64 [approved, must] Pullboard restructures first, package by package, leaves first, behind shims, with file, shim and cycle counts that only fall. | gate: review
+- CD65 [approved, must] A strong model builds the move; a different model family verifies. | gate: review
 
-## CS · Cells (RFC 0006)
-- CS1 [approved, must] A new dependency between cells is computed and flagged at submit, and the owner approves it on the board. (RFC 0006.) | gate: review
-- CS2 [approved, must] Kernel churn is measured and reported weekly. (RFC 0006.) | gate: review
-- CS3 [approved, must] An audit failure no contract predicted becomes a draft contract test through Rigor. (RFC 0006.) | gate: review
-- CS4 [approved, must] Each cell holds a verdict keyed by its files and the contracts it reaches. (RFC 0006.) | gate: review
-- CS5 [approved, must] The audit's cadence is computed: every √(2 × run cost ÷ (escapes per hour × delay cost)) hours. (RFC 0006.) | gate: review
-- CS6 [approved, must] The queue sequences writers by cell at claim, so two agents never edit one place at once. (RFC 0006.) | gate: review
-- CS7 [approved, aim] Items complete within minutes: a typical item goes from claim to landed in about 15 minutes. (RFC 0006.) | gate: review
-- CS8 [approved, must] Collision mass (each file's conflict rate × the square of its share of changes, summed) and cells per item are measured weekly and only fall. (RFC 0006.) | gate: review
+## CS · Cell measures
+- CS1 [approved, must] A new dependency between cells is computed and flagged at submit, and the owner approves it on the board. | gate: review
+- CS2 [approved, must] Kernel churn is measured and reported weekly. | gate: review
+- CS3 [approved, must] An audit failure no contract predicted becomes a draft contract test through Rigor. | gate: review
+- CS4 [approved, must] Each cell holds a verdict keyed by its files and the contracts it reaches. | gate: review
+- CS5 [approved, must] The audit's cadence is computed: every √(2 × run cost ÷ (escapes per hour × delay cost)) hours. | gate: review
+- CS6 [approved, must] The queue sequences writers by cell at claim, so two agents never edit one place at once. | gate: review
+- CS7 [approved, aim] Items complete within minutes: a typical item goes from claim to landed in about 15 minutes. | gate: review
+- CS8 [approved, must] Collision mass (each file's conflict rate × the square of its share of changes, summed) and cells per item are measured weekly and only fall. | gate: review
 
 ## RG · Rigor proposals
 - RG498311 [draft, aim] Consider splitting "src/board.js" into independently owned modules (for example, one module per command). It caused 10 conflict reopens and 0 conflict holds across items #298, #966, #1027, #1047, #1048, #1097 in 14 days; review the architecture before deciding. Source: rigor-auto:%7B%22version%22%3A1%2C%22unproved%22%3Atrue%2C%22key%22%3A%22conflict%3Asrc%2Fboard.js%22%2C%22evidence%22%3A%7B%22items%22%3A%5B%7B%22id%22%3A298%2C%22commits%22%3A%5B%5D%7D%2C%7B%22id%22%3A966%2C%22commits%22%3A%5B%5D%7D%2C%7B%22id%22%3A1027%2C%22commits%22%3A%5B%5D%7D%2C%7B%22id%22%3A1047%2C%22commits%22%3A%5B%5D%7D%2C%7B%22id%22%3A1048%2C%22commits%22%3A%5B%5D%7D%2C%7B%22id%22%3A1097%2C%22commits%22%3A%5B%5D%7D%5D%2C%22occurrences%22%3A10%2C%22neverAgain%22%3Afalse%2C%22events%22%3A%5B44215%2C44997%2C45507%2C47617%2C47841%2C47843%2C48360%2C49170%2C49818%2C49831%5D%7D%7D | gate: review

@@ -1,0 +1,20 @@
+{
+  "jobs.review.silent-reviewer-reclaimed": {
+    "proves": {
+      "specs": ["C7", "V15"],
+      "claim": "With silentMs set, a live review lease whose reviewer was last seen silentMs ago or never is reclaimed with a lapsed step, and a reviewer seen within silentMs keeps it."
+    },
+    "why": "The review lease lasts as long as the reservation, so without it a reviewer whose agent is gone would hold the item for the whole reservation (#43).",
+    "kind": "contract",
+    "inputs": ["packages/jobs/index.js"]
+  },
+  "jobs.review.silent-null-keeps-live-lease": {
+    "proves": {
+      "specs": ["C7", "V15"],
+      "claim": "With silentMs null a live review lease is never ended early, whoever was last seen."
+    },
+    "why": "Callers that pass no silence window must keep the plain lease rule, or a live reviewer could lose its reservation (#43).",
+    "kind": "contract",
+    "inputs": ["packages/jobs/index.js"]
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "cli.io-commands-runner-pause.pause-and-resume": {
+    "proves": {
+      "specs": [
+        "P7",
+        "C7"
+      ],
+      "claim": "clause 1: pullboard runner pause leaves the local runner paused and pullboard runner resume lifts it; an extra argument is a usage refusal."
+    },
+    "why": "In 0.9.5 there was no pause or drain for the local runner and a stopped one was started again, so a publish's main proof competed with the gates it took and went red on timeouts (#58).",
+    "kind": "journey",
+    "inputs": [
+      "apps/cli/src/io/commands/runner.js",
+      "apps/cli/src/io/commands/publish.js",
+      "packages/drive/src/io/local.js",
+      "apps/cli/tests/io/commands/runner/pause.test.js"
+    ]
+  },
+  "cli.io-commands-runner-pause.resume-names-a-live-hold": {
+    "proves": {
+      "specs": [
+        "P7",
+        "C7"
+      ],
+      "claim": "clause 2: pullboard runner resume while a live publish holds the pause says the runner stays paused until that publish ends."
+    },
+    "why": "A person's resume must not let gates in under a running publish proof (#58).",
+    "kind": "journey",
+    "inputs": [
+      "apps/cli/src/io/commands/runner.js",
+      "apps/cli/src/io/commands/publish.js",
+      "packages/drive/src/io/local.js",
+      "apps/cli/tests/io/commands/runner/pause.test.js"
+    ]
+  },
+  "cli.io-commands-runner-pause.publish-holds-the-runner": {
+    "proves": {
+      "specs": [
+        "P7",
+        "C7"
+      ],
+      "claim": "clause 3: publish's hold pauses the local runner under its own pid, its release lifts it, and a person's pause is left alone."
+    },
+    "why": "In 0.9.5 there was no pause or drain for the local runner and a stopped one was started again, so a publish's main proof competed with the gates it took and went red on timeouts (#58).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/src/io/commands/runner.js",
+      "apps/cli/src/io/commands/publish.js",
+      "packages/drive/src/io/local.js",
+      "apps/cli/tests/io/commands/runner/pause.test.js"
+    ]
+  },
+  "cli.io-commands-runner-pause.local-runner-admits-nothing-while-paused": {
+    "proves": {
+      "specs": [
+        "P7",
+        "C7"
+      ],
+      "claim": "clause 4: the admission pullboard runner local serves with refuses every claim while the local runner is paused, admits an idle runner after resume, and logs each change once."
+    },
+    "why": "In 0.9.5 a stopped local runner was started again and took gates during publish; the pause must be read by the running and the restarted runner alike (#58).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/src/io/runner/local/serve.js",
+      "packages/drive/src/io/local.js",
+      "apps/cli/tests/io/commands/runner/pause.test.js"
+    ]
+  }
+}

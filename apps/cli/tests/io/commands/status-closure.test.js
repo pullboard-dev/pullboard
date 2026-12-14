@@ -133,7 +133,7 @@ async function statusAt(box, lines) {
 test('cli.io-commands-status-closure.release-check-asked-once: clause 1: a cold status on a home that never answered prints the release-check question once, records the answer through the store, prints nothing on the next status, and the cold status module count does not rise [C7,#12109]', async (t) => {
   const box = await fixture(t);
   const budget = JSON.parse(readFileSync(resolve(root, 'apps/cli/journeys/imports/closure-budget.json'), 'utf8'));
-  assert.equal(budget.status, 1331, 'the cold status row holds its count');
+  assert.equal(budget.status, 1254, 'the cold status row holds its count');
   assert.equal(loadMachineSettings().update?.check, undefined, 'the private home has never answered');
   const json = await cli(box, box.root, ['status']);
   assert.equal(json.code, 0, json.out + json.err);

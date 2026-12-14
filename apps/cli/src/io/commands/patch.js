@@ -13,8 +13,6 @@ import * as store from '../../../../../packages/store/index.js';
 import { Refused } from '../../../../../packages/kernel/index.js';
 import { refuseLiveAttach } from '../../../../../packages/items/index.js';
 import { validateItemPatchInput } from '../../../../../packages/items/index.js';
-import { relayCommandReceipt } from '../../../../../packages/link/index.js';
-import { relayCommandReceiptReported } from '../../../../../packages/link/index.js';
 import { actOn } from '../entry.js';
 import { idArg } from '../entry.js';
 import { ordered } from '../entry.js';
@@ -68,13 +66,6 @@ function writeParts(root, directory, parts) {
   return parts.map((part, n) => ({ ...part, file: files[n] }));
 }
 
-/** Apply an already-recorded receipt to this CLI invocation without rereading its patch file. */
-function replay(io, recovered) {
-  io.recordedMove = true;
-  for (const event of recovered.events) io.onEvent?.(event);
-  return recovered.result;
-}
-
 /** Run the coordinator-only `patch attach|list|remove` command. */
 export async function run(io, { first, second, rest, values }) {
   const subcommand = first;
@@ -107,16 +98,6 @@ export async function run(io, { first, second, rest, values }) {
   }
 
   return actOn(io, async (ctx, board, me) => {
-    const recovered = await relayCommandReceipt(ctx.info.root, io.relayCommand, io);
-    if (recovered) {
-      const result = replay(io, recovered);
-      io.result?.(result);
-      if (subcommand === 'attach') io.say(`${result.changed ? 'attached' : 'unchanged'} patch ${result.key} on #${id} (${result.digest})`);
-      else io.say(`${result.changed ? 'removed' : 'unchanged'} patch ${result.key} from #${id} (${result.digest})`);
-      await relayCommandReceiptReported(ctx.info.root, recovered.move.id, io);
-      return 0;
-    }
-
     let result;
     if (subcommand === 'attach') {
       if (rest.length !== 1 || !values.key || !values.author) {

@@ -129,6 +129,6 @@ export function reserveWithin(board, id, { agentId, leaseMs, policy, familyPolic
     set: () => ({ item_review_by: agentId, item_review_until: until }),
   });
   logEvent(board, agentId, 'reserve', id, { until, ...(witness ? { commit: found.item_commit, digest: found.item_frozen_digest, familyRelaxation: witness } : {}) });
-  holdReviewLease(board, id, agentId);
+  holdReviewLease(board, id, agentId, leaseMs);
   return getItem(board, id);
 }

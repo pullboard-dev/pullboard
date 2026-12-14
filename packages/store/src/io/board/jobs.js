@@ -42,7 +42,7 @@ export const JOB_SCHEMA_SQL = `
 /**
  * The board's one row per runner job a move decides on: its id, kind, item, state, outcome, receipt summary and
  * hand-off record [B2,R2]. Additive like the job tables; run ids are never reused. Runner traffic itself lives in the
- * runs file (~/pbseat/coord/runner-store-design.md, section 1), so this table stays small.
+ * runs file (the runner store design, section 1), so this table stays small.
  */
 export const RUN_SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS run (

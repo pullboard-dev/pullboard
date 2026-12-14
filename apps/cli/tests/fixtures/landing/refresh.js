@@ -1,4 +1,4 @@
-/** @pullboard-test-input apps/cli/pullboard.js apps/cli/src/io/command-docs/heartbeat.json docs/tools/update-docs.js packages/codemap/data/plan/cells.json packages/gate/data/tests/tiers.json packages/landing/src/io/derive.js */
+/** @pullboard-test-input apps/cli/pullboard.js apps/cli/src/io/command-docs/heartbeat.json apps/cli/src/io/generated/update-docs.js packages/codemap/data/plan/cells.json packages/gate/data/tests/tiers.json packages/landing/src/io/derive.js */
 /** @pullboard-test-input docs-tree */
 /** Clean landing merges regenerate shared documentation before the real gate [B3,C7,V4]. */
 import assert from 'node:assert/strict';
@@ -176,7 +176,7 @@ export async function runLandingDocsRefresh(disabled) {
       // The board records the merge when the land job's receipt is applied, which can follow the settled command [P7,C7].
       await waitForCondition(() => success(box, box.repo, 'show', String(entry.item)).item_merged_commit === tip, `the board records #${entry.item} merged at ${tip}`, {
         signal: AbortSignal.timeout(60_000), state: () => { const row = success(box, box.repo, 'show', String(entry.item)); return { status: row.item_status, merged: row.item_merged_commit, main: box.git(box.repo, 'rev-parse', 'main'), receipt: landJobs(box).at(-1)?.receipt?.trunk ?? null }; } });
-      const checked = runFixtureChild(process.execPath, ['docs/tools/update-docs.js', '--check'], { cwd: box.repo, env: box.env, encoding: 'utf8' });
+      const checked = runFixtureChild(process.execPath, ['apps/cli/src/io/generated/update-docs.js', '--check'], { cwd: box.repo, env: box.env, encoding: 'utf8' });
       assert.equal(checked.status, 0, checked.context);
       assert.equal(box.git(box.repo, 'rev-list', '--parents', '-n', '1', tip).split(' ').length, 3,
         'the refreshed item remains an actual two-parent merge');

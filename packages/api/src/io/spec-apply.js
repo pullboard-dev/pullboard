@@ -5,7 +5,7 @@
  * @param {{ verb?: string, args?: { ids?: unknown } }} body the move that just succeeded
  * @param {string} personChannel the channel the move came from
  * @param {object} result the move's own result
- * @param {{ cwd: string, remoteAgent?: string }} seat where the move ran
+ * @param {{ cwd: string }} seat where the move ran
  * @param {Function} runCommand the CLI runner the move ran with
  * @param {() => boolean} commitOnApplyEnabled whether spec.commitOnApply is on, read through the config cell by the caller
  * @returns {Promise<object>} the result, with `applied` when an apply ran
@@ -20,7 +20,7 @@ export async function withApplied(body, personChannel, result, seat, runCommand,
  * Why: the view's approval message names what the apply did, so the move result carries it as `applied`.
  *
  * @param {unknown} ids the approved row ids, comma or space separated
- * @param {{ cwd: string, remoteAgent?: string }} seat where the approve ran
+ * @param {{ cwd: string }} seat where the approve ran
  * @param {Function} runCommand the CLI runner the approve ran with
  * @param {string} personChannel the channel the approve came from
  * @returns {Promise<{ committed: boolean, commit?: string, code?: string, left?: string }>} the last apply's outcome: the new head, or the refusal's one command left
@@ -31,7 +31,6 @@ async function applyApprovedRows(ids, seat, runCommand, personChannel) {
     let output = '';
     const status = await runCommand(['spec', 'apply', '--row', id, '--commit', '--json'], {
       cwd: seat.cwd,
-      ...(seat.remoteAgent ? { remoteAgent: seat.remoteAgent } : {}),
       personChannel,
       stdout: { isTTY: false, write: (text) => { output += text; } },
       stderr: { write: () => {} },

@@ -8,7 +8,7 @@ import { recordAcceptedCellsFailure } from '../../../../../packages/gate/heavy.j
 import { toolingIsPinned } from '../../../../../packages/gate/heavy.js';
 import { warmAcceptedCells } from '../../../../../packages/gate/heavy.js';
 import { withMainCheckout } from '../../../../../packages/landing/index.js';
-import { withFileLock } from '../../../../../packages/outbox/index.js';
+import { withFileLock } from '../../../../../packages/fs/index.js';
 
 /**
  * Run the pinned checkout's main-audit entry without blocking this process's event loop.

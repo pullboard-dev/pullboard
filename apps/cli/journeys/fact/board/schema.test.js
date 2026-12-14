@@ -22,12 +22,7 @@ import { recordSchemaStamp } from '../../../../../packages/store/index.js';
 import { createE2eHelpers } from '../../../tests/fixtures/e2e.js';
 import { exportBoard } from '../../../../../packages/store/index.js';
 import { importBoard } from '../../../../../packages/store/index.js';
-import { undoQueued } from '../../../../../packages/outbox/index.js';
-import { pinAuthority } from '../../../../../packages/person/index.js';
-import { setPersonSigning } from '../../../../../packages/person/index.js';
-import { localAuthority } from '../../../../../packages/person/index.js';
 import { restoreRelaySnapshot } from '../../../../../packages/store/index.js';
-import { ENGINE_VERSION } from '../../../../../packages/state/index.js';
 
 
 import { createSchemaFixture } from '../../../../../packages/store/tests/fixtures/schema-declaration.js';
@@ -145,28 +140,6 @@ test('cli.journeys-fact-board-schema.an-older-checkpoint-restore-preserves-newer
   } finally { store.closeBoard(board); store.closeBoard(source); }
 });
 
-test('cli.journeys-fact-board-schema.an-older-queued-undo-restores-exact: an older queued undo restores exact newer guards, including when its transaction rolls back [M3,A5,A6,H16]', () => {
-  const board = openBoard(':memory:');
-  try {
-    const session = board.db.createSession({ table: 'shout' });
-    board.db.prepare('INSERT INTO shout(shout_from,shout_to,shout_text,shout_at) VALUES(?,?,?,?)')
-      .run('coordinator', 'all', 'Queued private fixture', new Date().toISOString());
-    const changes = session.changeset();
-    session.close();
-    newerDeclaration(board.db);
-    const before = guardImage(board);
-    const diagnostics = [];
-    board.onDiagnostic = text => diagnostics.push(text);
-    assert.equal(undoQueued(board, [{ changes: [Buffer.from(changes).toString('base64')] }]), null);
-    assert.equal(board.db.prepare('SELECT count(*) AS n FROM shout').get().n, 0, 'the actual queued row was undone');
-    assert.deepEqual(guardImage(board), before);
-    assert.equal(boardStanding(board.db, SCHEMA_DIGEST, SCHEMA_VERSION), 'current');
-    assert.match(diagnostics.join('\n'), /preserving the installed trunk guards/u);
-    assert.throws(() => undoQueued(board, [{ changes: [Buffer.from('invalid SQLite changeset').toString('base64')] }]));
-    assert.deepEqual(guardImage(board), before, 'failed undo rolls back both the temporary guard suspension and its data');
-  } finally { store.closeBoard(board); }
-});
-
 test('cli.journeys-fact-board-schema.main-recovers-a-guard-only-downgrade: main recovers a guard-only downgrade only when the unchanged stamp attests its complete target shape [M3,A5,A6,C7]', t => {
   const file = legacyBoard(t);
   store.closeBoard(openBoard(file));
@@ -213,126 +186,7 @@ test('cli.journeys-fact-board-schema.unrecognized-stamps-and-non-guard-drift: un
       assert.throws(() => importBoard(empty, exportBoard(source)), error => error.code === 'SCHEMA_DRIFT');
       assert.deepEqual(guardImage(empty), unknown, 'checkpoint restore cannot approve an unrecognized stamp');
     } finally { store.closeBoard(empty); }
-    assert.throws(() => undoQueued(board, []), error => error.code === 'SCHEMA_DRIFT');
     assert.deepEqual(observe(file), before, 'refused restores leave both rows and guards unchanged');
     assert.match(messages.join('\n'), /different shape/u);
   } finally { store.closeBoard(board); store.closeBoard(source); }
-});
-
-
-test('cli.journeys-fact-board-schema.normal-authority-pinning-and-signed-format: normal authority pinning and signed-format restore keep a verified stamp without approving prior drift [M3,E22,H16]', () => {
-  const board = openBoard(':memory:');
-  const source = openBoard(':memory:');
-  try {
-    const authority = { version: 1, algorithm: 'Ed25519', publicKey: 'a'.repeat(43) };
-    pinAuthority(board, 'https://relay.fixture', authority);
-    assert.equal(boardStanding(board.db, SCHEMA_DIGEST, SCHEMA_VERSION), 'current', 'authorized authority guards are stamped atomically');
-    const guards = guardImage(board);
-    importBoard(source, exportBoard(board));
-    source.db.prepare('INSERT INTO board_meta(meta_key,meta_value) VALUES(?,?)').run('relay_applied_sequence', '0');
-    source.db.prepare('INSERT INTO board_meta(meta_key,meta_value) VALUES(?,?)').run('relay_engine_version', String(ENGINE_VERSION));
-    setPersonSigning(source, { agentId: 'coordinator', signed: true });
-    assert.equal(boardStanding(source.db, SCHEMA_DIGEST, SCHEMA_VERSION), 'current', 'authorized signed format is stamped atomically');
-    restoreRelaySnapshot(board, exportBoard(source), 0);
-    assert.deepEqual(guardImage(board).triggers, guards.triggers);
-    assert.equal(boardStanding(board.db, SCHEMA_DIGEST, SCHEMA_VERSION), 'current', 'signed restore stamps only the unchanged complete SQL shape');
-    assert.equal(localAuthority(board).origin, 'https://relay.fixture', 'restore retains the target authority');
-    assert.equal(undoQueued(board, []), null, 'normal pinned boards remain usable for queued undo');
-    board.db.exec('CREATE INDEX unexpected_signed_item ON item(item_title)');
-    const badStamp = guardImage(board).stamp;
-    setPersonSigning(board, { agentId: 'coordinator', signed: true });
-    assert.equal(guardImage(board).stamp, badStamp, 'an authorized format operation must never bless pre-existing drift');
-    assert.equal(boardStanding(board.db, SCHEMA_DIGEST, SCHEMA_VERSION), 'drifted');
-  } finally { store.closeBoard(board); store.closeBoard(source); }
-});
-
-
-/** Reproduce an old normal API's unchanged header using its actual pre-operation stamp. */
-function legacySigningBoard(t, mode) {
-  const directory = mkdtempSync(join(tmpdir(), 'pullboard-legacy-signing-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const file = join(directory, 'board.sqlite');
-  const board = openBoard(file);
-  store.ensureGateHopTable(board.db);
-  try {
-    store.addItem(board, { by: 'coordinator', lane: 'web', title: 'Keep signed legacy data' });
-    board.db.prepare('INSERT INTO board_meta(meta_key,meta_value) VALUES(?,?)').run('relay_applied_sequence', '0');
-    board.db.prepare('INSERT INTO board_meta(meta_key,meta_value) VALUES(?,?)').run('relay_engine_version', String(ENGINE_VERSION));
-    let stamp = guardImage(board).stamp;
-    const pin = () => pinAuthority(board, 'https://relay.fixture', { version: 1, algorithm: 'Ed25519', publicKey: 'a'.repeat(43) });
-    if (mode === 'sign-then-pin') {
-      setPersonSigning(board, { agentId: 'coordinator', signed: true });
-      stamp = guardImage(board).stamp;
-      pin();
-    } else {
-      if (mode !== 'signed-only') pin();
-      if (mode === 'pin-then-sign') stamp = guardImage(board).stamp;
-      if (mode !== 'pin-only') setPersonSigning(board, { agentId: 'coordinator', signed: true });
-    }
-    // Prior implementations performed these same normal operations but left this pre-operation header.
-    board.db.exec(`PRAGMA application_id = ${stamp}`);
-  } finally { store.closeBoard(board); }
-  return file;
-}
-
-test('cli.journeys-fact-board-schema.main-recognizes-exact-legacy-pin-only: main recognizes exact legacy pin-only, signed-only and intermediate signed-format stamps [M3,E22,H16]', t => {
-  for (const mode of ['pin-only', 'signed-only', 'both', 'pin-then-sign', 'sign-then-pin']) {
-    const file = legacySigningBoard(t, mode);
-    const before = observe(file);
-    assert.equal(before.standing, 'drifted', mode);
-    store.openBoardReadOnly(file).close();
-    store.closeBoard(openBoard(file, undefined, { isMain: false, onDiagnostic: () => {} }));
-    assert.deepEqual(observe(file), before, `${mode}: readers and non-main do not heal`);
-    const board = openBoard(file);
-    try {
-      assert.equal(boardStanding(board.db, SCHEMA_DIGEST, SCHEMA_VERSION), 'current', mode);
-      assert.deepEqual(observe(file).items, before.items, `${mode}: business rows survive`);
-      assert.equal(observe(file).identity, before.identity);
-      assert.equal(board.db.prepare("SELECT count(*) AS n FROM event WHERE event_kind='schema-signing-recovery'").get().n, 1);
-      const checkpoint = exportBoard(board);
-      restoreRelaySnapshot(board, checkpoint, 0);
-      assert.equal(undoQueued(board, []), null, `${mode}: restored and queued paths remain usable`);
-      assert.equal(boardStanding(board.db, SCHEMA_DIGEST, SCHEMA_VERSION), 'current');
-      assert.equal(localAuthority(board)?.origin ?? null, mode === 'signed-only' ? null : 'https://relay.fixture');
-    } finally { store.closeBoard(board); }
-    const bytes = readFileSync(file);
-    store.closeBoard(openBoard(file));
-    assert.deepEqual(readFileSync(file), bytes, `${mode}: recovery is idempotent`);
-  }
-});
-
-test('cli.journeys-fact-board-schema.legacy-signing-recognition-also-recovers-the: legacy signing recognition also recovers the exact attested machine declaration [M3,E22,H16]', t => {
-  const file = legacySigningBoard(t, 'both');
-  olderDeclaration(file, false);
-  const before = observe(file);
-  const board = openBoard(file);
-  try {
-    assert.equal(boardStanding(board.db, SCHEMA_DIGEST, SCHEMA_VERSION), 'current');
-    assert.deepEqual(observe(file).items, before.items);
-    assert.equal(guardImage(board).triggers.find(row => row.name === 'machine_item_move').sql,
-      storeTriggers().find(row => row.name === 'machine_item_move').sql);
-  } finally { store.closeBoard(board); }
-});
-
-test('cli.journeys-fact-board-schema.legacy-pin-or-signing-recovery-never: legacy pin or signing recovery never approves missing guards, extra schema or unknown headers [M3,E22,H16]', t => {
-  const damage = [
-    "DROP TRIGGER person_authority_delete",
-    "DROP TRIGGER person_authority_delete; CREATE TRIGGER person_authority_delete BEFORE DELETE ON board_meta BEGIN SELECT 1; END",
-    "CREATE INDEX unexpected_legacy_index ON item(item_title)",
-    "DROP TRIGGER machine_fields_claimed",
-    "PRAGMA application_id = 123",
-  ];
-  for (const sql of damage) {
-    const file = legacySigningBoard(t, 'both');
-    const db = new DatabaseSync(file);
-    try { db.exec(sql); } finally { db.close(); }
-    const before = observe(file);
-    const board = openBoard(file, undefined, { onDiagnostic: () => {} });
-    try {
-      assert.equal(boardStanding(board.db, SCHEMA_DIGEST, SCHEMA_VERSION), 'drifted', sql);
-      assert.deepEqual(observe(file), before, sql);
-      assert.throws(() => undoQueued(board, []), error => error.code === 'SCHEMA_DRIFT');
-      assert.deepEqual(observe(file), before, 'refusal preserves damaged evidence');
-    } finally { store.closeBoard(board); }
-  }
 });

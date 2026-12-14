@@ -464,12 +464,8 @@ export function demoWidthTest(only, phase = 'both') {
 
     const posts = chrome.requests.filter((request) => request.method === 'POST' && new URL(request.url).pathname.endsWith('/moves'));
     if (actions) assert.equal(posts.length, 5, 'the viewport sends add, shout, answer, hold and release through the public move endpoint');
-    // The local view also asks its own server whether it can link boards (/api/v1/view-link, #633); every board read
-    // and move still goes through the public boards API.
-    const apiRequests = chrome.requests.filter((request) => {
-      const path = new URL(request.url).pathname;
-      return path.includes('/api/') && path !== '/api/v1/view-link';
-    });
+    // Every board read and move goes through the public boards API.
+    const apiRequests = chrome.requests.filter((request) => new URL(request.url).pathname.includes('/api/'));
     const offPublic = [...new Set(apiRequests.map((request) => new URL(request.url).pathname)
       .filter((path) => !path.startsWith('/api/v1/boards')))];
     assert.ok(apiRequests.length > 0 && offPublic.length === 0,

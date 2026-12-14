@@ -1,0 +1,17 @@
+{
+  "cli.hooks-release-tag.push-from-main-checkout": {
+    "proves": {
+      "specs": [
+        "C3"
+      ],
+      "claim": "clause 1: from the main checkout, after main is published and moves on, git push origin of an annotated tag on the published commit passes the installed pre-push hook and reaches the remote, while a tag on an unpublished commit and a branch that is not checked out are refused and leave the remote unchanged."
+    },
+    "why": "In 0.9.5 the pre-push hook refused every tag that was not checked out, and checking a tag out would detach the board's main checkout, so a release tag could not be pushed (#60).",
+    "kind": "journey",
+    "inputs": [
+      "apps/cli/tests/io/commands/hooks/release-tag.test.js",
+      "apps/cli/src/io/hook/pre-push.js",
+      "packages/commits/src/io/hooks.js"
+    ]
+  }
+}

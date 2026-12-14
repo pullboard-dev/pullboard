@@ -12,9 +12,6 @@ import { closeBoard } from '../../../lib/index.js';
 import { projectState } from '../../src/io/view.js';
 import { join } from 'node:path';
 import { submitFixture } from '../../tests/fixtures/board/submit.js';
-import { exportBoard } from '../../../../packages/store/index.js';
-import { snapshotState } from '../../../relay/index.js';
-import { presentationState } from '../../../relay/index.js';
 
 /** Use actual board moves; synthetic submit proof is only a lifecycle input, not a gate claim. */
 function fixture(t, clock) {
@@ -41,19 +38,12 @@ test('cli.journeys-settings-reason.withdrawn-summary-and-detail-keep-the: withdr
     assert.equal(store.recentEvents(f.board, 80).some(event => event.event_kind === 'withdraw'), false);
     const detail = f.project();
     const summary = itemSummary(detail);
-    const legacy = snapshotState(exportBoard(f.board), store.boardId(f.board));
-    const olderPresentation = structuredClone(legacy);
-    for (const item of olderPresentation.items) { delete item.withdrawnReason; delete item.withdrawnFrom; }
-    const presented = presentationState({ version: 1, state: olderPresentation }, store.boardId(f.board));
-    for (const projected of [detail, summary, JSON.parse(JSON.stringify(summary)), legacy.items[0]]) {
+    for (const projected of [detail, summary, JSON.parse(JSON.stringify(summary))]) {
       assert.equal(projected.withdrawnReason, 'Superseded by the new design');
       assert.equal(projected.withdrawnFrom, stage);
       assert.ok(Object.hasOwn(projected, 'withdrawnReason'));
       assert.ok(Object.hasOwn(projected, 'withdrawnFrom'));
     }
-    assert.equal(presented.items[0].withdrawnReason, null, 'sanitized older presentation carries no authoritative reason to recover');
-    assert.equal(presented.items[0].withdrawnFrom, stage, 'complete lifecycle history still proves the prior stage');
-    assert.deepEqual(Object.keys(presented.items[0]).filter(key => key.startsWith('withdrawn')).sort(), ['withdrawnFrom', 'withdrawnReason']);
     assert.deepEqual(Object.keys(summary).filter(key => key.startsWith('withdrawn')), ['withdrawnReason', 'withdrawnFrom']);
   }
 });
@@ -93,30 +83,9 @@ test('cli.journeys-settings-reason.withdrawal-uses-the-public-stage-at: withdraw
     assert.equal(f.board.db.prepare('SELECT item_status FROM item WHERE item_id=?').get(f.id).item_status, 'claimed', 'the old writer row alone cannot prove the public stage');
     store.withdraw(f.board, f.id, { agentId: 'coordinator', reason: 'Use the public lifecycle stage' });
     const native = f.project();
-    const hosted = snapshotState(exportBoard(f.board), store.boardId(f.board)).items[0];
     assert.equal(native.withdrawnFrom, expected);
-    assert.equal(hosted.withdrawnFrom, expected);
     assert.equal(native.history.find(event => event.kind === 'claim').leaseUntil, deadline);
   }
-});
-
-test('cli.journeys-settings-reason.legacy-hosted-snapshots-replay-the-same: legacy hosted snapshots replay the same withdrawal lifecycle including retained refreezes [A2,C15,N26]', t => {
-  const f = fixture(t);
-  f.claim();
-  store.editItem(f.board, f.id, { agentId: 'coordinator', criterion: 'Corrected promise', reason: 'Clarify the bar', freeze: f.freeze });
-  assert.equal(store.refreeze(f.board, f.id, { agentId: 'coordinator', freeze: f.freeze }).retainedClaim, true);
-  store.withdraw(f.board, f.id, { agentId: 'coordinator', reason: 'The replacement is ready' });
-  const document = exportBoard(f.board);
-  const boardId = store.boardId(f.board);
-  const hosted = snapshotState(document, boardId).items.find(item => item.id === f.id);
-  const native = f.project();
-  for (const key of ['withdrawnReason', 'withdrawnFrom']) assert.equal(hosted[key], native[key]);
-  assert.equal(hosted.withdrawnFrom, 'claimed');
-  assert.equal(hosted.history.findLast(event => event.kind === 'refreeze').retainedClaim, true);
-  assert.equal(hosted.history.some(event => Object.hasOwn(event, 'event_detail')), false);
-  const malformed = structuredClone(document);
-  malformed.tables.event.find(event => event.event_kind === 'refreeze').event_detail = '{';
-  assert.throws(() => snapshotState(malformed, boardId), { code: 'RELAY_SNAPSHOT' });
 });
 
 test('cli.journeys-settings-reason.withdrawal-facts-agree-in-http-summary: withdrawal facts agree in HTTP summary, detail and sealed projection [A2,C15,N26]', async t => {

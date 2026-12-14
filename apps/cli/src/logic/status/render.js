@@ -1,13 +1,16 @@
 /** The lines `pullboard status` prints for a collected summary, as a pure function so the full door and a thin door print the same text. */
 
+/** The one line a board that was linked to the relay gets: the relay is gone and the board keeps working locally. */
+export const RELAY_REMOVED_NOTICE = 'relay: removed in Pullboard 0.9.6; this board was linked to it and now runs local-only, with nothing lost';
+
 /**
  * Return the status lines for a collected summary. The caller binds the readers that need the board or an async import and passes them in `options.format`.
  * @param {object} summary what status collected inside its board read, plus the receipts, holds and disk it adds after
- * @param {object} options all: show gone seats; reviewQueue and landing: the already-built lines; originHint: print the origin hint; format: the line formatters
+ * @param {object} options all: show gone seats; reviewQueue and landing: the already-built lines; format: the line formatters
  * @returns {string[]} the lines, in print order
  */
 export function statusLines(summary, options) {
-  const { all = false, reviewQueue, landing, originHint = false, format } = options;
+  const { all = false, reviewQueue, landing, format } = options;
   const lines = [];
   const { stages, accepted, rejected } = summary.stats;
   lines.push(`${summary.me.displayName}: ${summary.unread} unread shouts; holding ${summary.mine.map((item) => `#${item.item_id}`).join(', ') || 'nothing'}`);
@@ -22,7 +25,6 @@ export function statusLines(summary, options) {
   lines.push(...format.capacityLines(summary.capacityForecast));
   if (summary.staffing) lines.push(format.staffingLines(summary.staffing));
   if (summary.usefulBuilders) lines.push(...format.usefulBuilderLines(summary.usefulBuilders));
-  lines.push(format.signingLine(summary.person));
   for (const entry of [...summary.staleState.holds, ...summary.staleState.claims, ...summary.staleState.reviews]) {
     const incomplete = entry.evidence?.complete !== true;
     const classification = entry.classificationUnknown ? '; blocker classification unknown; shown at shortest possible half-limit' : '';
@@ -53,6 +55,6 @@ export function statusLines(summary, options) {
   lines.push(...format.diskLines(summary.disk));
   for (const proposal of summary.submitInvariantProposals) lines.push(format.submitInvariantLine(proposal));
   for (const need of summary.needs.filter(need => need.kind === 'agent-approved')) lines.push(`${need.text}; ${need.what}`);
-  if (originHint) lines.push('optional: add a GitHub origin and run pullboard relay on to link this board');
+  if (summary.relayRemoved) lines.push(RELAY_REMOVED_NOTICE);
   return lines;
 }

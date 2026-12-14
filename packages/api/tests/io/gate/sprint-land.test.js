@@ -17,6 +17,7 @@ import { offerJob } from '../../../index.js';
 import { offerLandingJob } from '../../../index.js';
 import { provideLandingStart } from '../../../index.js';
 import { provideScreenStart } from '../../../index.js';
+import { sprintLandable } from '../../../index.js';
 
 const STAMP = '2026-11-19T12:00:00.000Z';
 const CONFIG = { trunk: { remote: '/trunk.git' } };
@@ -73,7 +74,7 @@ function pulledSubmit(t, pace) {
     request: { run: ['true'], input: { data: {} }, submit: { agentId: seat.id, digest: held.item_frozen_digest, tree, files: [] } } });
   const lease = claimJob(board.db, { runner: 'r-sprint', capabilities: [], now: 2 });
   const post = (receipt) => boardJobQueueCall(board, { action: 'receipt', job, runner: 'r-sprint', token: lease.token, receipt }, { mode: 'pull', now: 3 });
-  return { board, id: item.item_id, head, root: repo.root, post };
+  return { board, id: item.item_id, head, root: repo.root, repo, post };
 }
 
 /** Item 7 submitted (frozen at `pace`; steady freezes none) with one land job for it offered against its commit and claimed by a runner. */
@@ -157,4 +158,73 @@ test('api.gate.sprint-land.steady-and-stale-unchanged: clause 2: a submitted ste
   }
   await settled();
   assert.deepEqual(landings, [], 'no steady, strict, red-screened or stale-screened item gets a landing start');
+});
+
+/** Move the fixture repo's trunk one commit on; returns the new tip. */
+function moveTrunk(repo, name) {
+  repo.put(`moved/${name}.txt`, `${name}\n`);
+  return repo.commitAll();
+}
+
+/** A screen starter that stores a screen on the tip it is asked for, as runScreenJob does, answers green, and runs `before` first. */
+function storingStarter(board, screens, before = () => {}) {
+  return request => {
+    before(request, screens.length);
+    screens.push(request);
+    storeScreen(board.db, { item: request.item, commit: request.commit, base: request.trunk });
+    return { state: 'produced', result: { green: true } };
+  };
+}
+
+test('api.gate.sprint-land.rescreen-moved-tip: clause 1: rescreens on the current tip when the trunk moved after the gate, and lands once that screen is green [V2,V16,#42]', async t => {
+  const { landings } = recordingStarters(t);
+
+  // The trunk moved while the gate ran: the screen runs on the tip as it stands, not on the trunk the gate ran on.
+  const moved = pulledSubmit(t, 'sprint');
+  storeScreen(moved.board.db, { item: moved.id, commit: moved.head, base: moved.head });
+  const tip = moveTrunk(moved.repo, 'gate');
+  const screens = [];
+  provideScreenStart(storingStarter(moved.board, screens));
+  assert.equal(moved.post(green(moved.head)).applied.outcome, 'review');
+  await settled();
+  assert.deepEqual(screens.map(row => row.trunk), [tip], 'the item is screened on the current tip, its screen on the gate\'s trunk no longer counting');
+  assert.deepEqual(landings, [{ root: moved.root, item: moved.id }], 'the green screen on the current tip starts the lander once');
+  assert.equal(sprintLandable(moved.board, store.getItem(moved.board, moved.id)), true, 'the item is landable on the current tip');
+
+  // The trunk moves while the screen runs: its green answer is on an older tip, so the item is screened again on the new one.
+  landings.length = 0;
+  const during = pulledSubmit(t, 'sprint');
+  const again = [];
+  let later = null;
+  provideScreenStart(storingStarter(during.board, again, (request, count) => { if (count === 0) later = moveTrunk(during.repo, 'screen'); }));
+  assert.equal(during.post(green(during.head)).applied.outcome, 'review');
+  await settled();
+  assert.deepEqual(again.map(row => row.trunk), [during.head, later], 'a screen answered after the trunk moved is run again on the new tip');
+  assert.deepEqual(landings, [{ root: during.root, item: during.id }], 'only the screen on the current tip starts the lander, once');
+
+  // A landing moves the trunk past a waiting sprint item whose screen was green on the old tip: it is screened on the new tip.
+  landings.length = 0;
+  const landing = submittedLanding(t, 'sprint');
+  storeScreen(landing.board.db, { item: 7, commit: landing.commit, base: landing.commit });
+  landing.board.db.prepare(`INSERT INTO item (item_id, item_lane, item_title, item_route, item_status, item_created_by, item_created_at, item_updated_at) VALUES (8, 'core', 'waiting', 'strong', 'open', 'coordinator', ?, ?)`).run(STAMP, STAMP);
+  landing.board.db.exec('INSERT INTO temp.moving VALUES (1)');
+  landing.board.db.prepare(`UPDATE item SET item_status='submitted', item_commit=?, item_frozen=?, item_frozen_digest=?, item_built_by=(SELECT item_built_by FROM item WHERE item_id=7) WHERE item_id=8`).run(landing.commit, JSON.stringify({ pace: 'sprint' }), 'f'.repeat(64));
+  landing.board.db.exec('DELETE FROM temp.moving');
+  storeScreen(landing.board.db, { item: 8, commit: landing.commit, base: OLDER });
+  const waiting = [];
+  provideScreenStart(storingStarter(landing.board, waiting));
+  assert.deepEqual(landing.post(LANDED).applied?.merged, [7]);
+  await settled();
+  assert.deepEqual(waiting.map(row => row.item), [8], 'the waiting sprint item, not the landed one, is screened again');
+  assert.deepEqual(landings.map(row => row.item), [8], 'its green screen on the tip starts the lander');
+});
+
+test('api.gate.sprint-land.lands-on-tip: clause 2: lands on a green screen at the current tip without a second screen [V2,V16,#42]', async t => {
+  const { landings, screens } = recordingStarters(t);
+  const ready = pulledSubmit(t, 'sprint');
+  storeScreen(ready.board.db, { item: ready.id, commit: ready.head, base: ready.head });
+  assert.equal(ready.post(green(ready.head)).applied.outcome, 'review');
+  await settled();
+  assert.deepEqual(screens, [], 'a screen already green on the current tip is not run again');
+  assert.deepEqual(landings, [{ root: ready.root, item: ready.id }], 'the item gets the landing start once');
 });

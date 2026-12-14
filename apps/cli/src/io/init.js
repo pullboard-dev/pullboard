@@ -25,6 +25,8 @@ import {
 import { loadDoctrine } from '../../../../packages/doctrine/index.js';
 import { installHooks } from '../../../../packages/commits/index.js';
 import { environmentAdapter } from '../../../../packages/env/index.js';
+import { AGENT_SHELL_MARKERS } from '../../../../packages/kernel/index.js';
+import { remoteShell } from '../../../../packages/person/index.js';
 import {
   configureAgentHooks,
   LEGACY_RESUME_HOOK,
@@ -45,8 +47,6 @@ import { Refused } from '../../../../packages/kernel/index.js';
 import { reviewerStartup } from './next/steps.js';
 import { withAffectedDefault } from '../logic/init/affected-default.js';
 import { languageNotes } from '../logic/init/language-notes.js';
-import { AGENT_SHELL_MARKERS } from '../../../../packages/kernel/index.js';
-import { remoteShell } from '../../../../packages/person/index.js';
 import { declaredAgentTools } from './skills.js';
 import { installCodexAutomation } from './skills.js';
 import { installSkills } from './skills.js';
@@ -883,20 +883,11 @@ export function initRepo({ info, openBoardHere, register, closeBoard, model, per
   return notes;
 }
 
-/** The one command that shares every board on this computer with the phone and pullboard.dev. */
-export const RELAY_ON_ALL = 'pullboard relay on --all';
-
 /** Refresh only managed permission files after a blueprint supplies the final gate command. */
 export function refreshInitPermissions(root, onWritten) {
   const gate = configuredGate(root) || detectGate(root);
   return [writeClaudeLoopPermissions(root, gate, onWritten), writeCodexLoopRules(root, gate, onWritten)];
 }
-
-/** The question init asks a person at the end of setup; Enter means yes. */
-export const RELAY_OFFER_QUESTION = 'See this board on your phone and pullboard.dev? Sign in with GitHub [Y/n] ';
-
-/** The line init prints when it does not ask, or when the person answers no. */
-export const RELAY_LATER = `To see your boards on your phone and pullboard.dev later, run ${RELAY_ON_ALL}`;
 
 /**
  * Tell whether this run is under continuous integration. CI services set CI, usually to true;
@@ -911,31 +902,16 @@ function continuousIntegration(environment) {
 }
 
 /**
- * What init does about sharing with the phone at its end (H5, H17, B26): 'ask' the person,
- * 'print' the command for later, or 'none'. Sign-in is the person's alone, so the question is
- * asked only at a person's own terminal: an agent shell is never asked even when its stdin is a
- * terminal, and neither is CI, an SSH shell (relay on --all refuses there) or a run without a
- * terminal on both stdin and stdout, so nothing ever waits on an answer no one can give. Those
- * runs print the command instead. With the machine setting off, or once this board is linked or
- * this machine already shares its boards, init says nothing about it.
+ * Whether init may 'ask' the person a question at its end, or must 'print' what to run instead (B26). The question is
+ * asked only at a person's own terminal: an agent shell is never asked even when its stdin is a terminal, and neither
+ * is CI, an SSH shell or a run without a terminal on both stdin and stdout, so nothing ever waits on an answer no one
+ * can give.
  *
- * @param {{ enabled: boolean, shared: boolean, environment?: Record<string, string | undefined>, stdin?: { isTTY?: boolean }, stdout?: { isTTY?: boolean } }} facts
- * @returns {'ask' | 'print' | 'none'}
+ * @param {{ environment?: Record<string, string | undefined>, stdin?: { isTTY?: boolean }, stdout?: { isTTY?: boolean } }} facts
+ * @returns {'ask' | 'print'}
  */
-export function relayOfferAtInit({ enabled, shared, environment = environmentAdapter().all(), stdin, stdout }) {
-  if (!enabled || shared) return 'none';
+export function initQuestionMode({ environment = environmentAdapter().all(), stdin, stdout }) {
   if (AGENT_SHELL_MARKERS.some((name) => Boolean(environment[name]))) return 'print';
   if (continuousIntegration(environment) || remoteShell(environment)) return 'print';
   return stdin?.isTTY && stdout?.isTTY ? 'ask' : 'print';
-}
-
-/**
- * Whether an answer to the sharing question is yes: Enter, y or yes. No answer at all, as when
- * the terminal closes, is no.
- *
- * @param {string | null} answer
- * @returns {boolean}
- */
-export function acceptsRelayOffer(answer) {
-  return answer !== null && ['', 'y', 'yes'].includes(answer.trim().toLowerCase());
 }

@@ -2,7 +2,7 @@
  * The whole-tree static check classes the CLI's static entry runs, listed once with a runner each [C7].
  *
  * The classes that read an app's files take those paths from the caller as `apps`, so this file names no app path:
- * `{ cliCell, cliIndex, cliHelp, relayDeploy, specCheck }`, each a repo-relative path except `specCheck`, the node arguments
+ * `{ cliCell, cliIndex, cliHelp, specCheck }`, each a repo-relative path except `specCheck`, the node arguments
  * of the spec check. A class that needs an app path and gets none reports that as its failure rather than passing silently.
  */
 import { fileSystemAdapter } from '../../../../fs/index.js';
@@ -212,13 +212,9 @@ export const STATIC_TREE_CHECKS = Object.freeze([
       .map(row => `${row.path}:${row.line}: ${row.text}`);
   } },
   { name: 'relay-boundary', reads: SOURCE, run: (root, sources, context = MEMORY) => {
-    const folder = context.apps?.relayDeploy;
-    if (!folder) return noApps('relay-boundary');
-    const relay = fs.list(join(root, folder), { withFileTypes: true }).filter(entry => entry.isFile() && /\.[cm]?js$/u.test(entry.name))
-      .map(entry => ({ file: `${folder}/${entry.name}`, source: fs.readFile(repoPath(root, `${folder}/${entry.name}`), 'utf8') }));
     // The check judges each file alone, so its rows are kept by blob [5567].
     const cache = context.cache('relay-boundary', 1);
-    return [...treeSources(root, sources), ...relay].filter(row => !context.changed || context.changed.includes(row.file)).flatMap(row => cache.get(row.file, blobOid(row.source), () => relayBoundaryProblems([row]))).map(row => `${row.file}:${row.line}: ${row.text}`);
+    return treeSources(root, sources).filter(row => !context.changed || context.changed.includes(row.file)).flatMap(row => cache.get(row.file, blobOid(row.source), () => relayBoundaryProblems([row]))).map(row => `${row.file}:${row.line}: ${row.text}`);
   } },
   // Package modules that newly reach the CLI front door; codemap's cell-lints ratchet sits below gate and cannot run this (#3808).
   // Cell-scoped: the answer reads the CLI's import closure on this tree and on main, so it is kept under the CLI cell's key plus main's commit [5567].

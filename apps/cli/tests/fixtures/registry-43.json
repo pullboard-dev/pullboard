@@ -1,0 +1,18 @@
+{
+  "cli.io-beater-run.beats-a-live-review-reservation": {
+    "proves": {
+      "specs": [
+        "B3",
+        "C7",
+        "V15"
+      ],
+      "claim": "A seat holding a live review reservation is beaten every tick while its agent runs, through a long check, and dropped once its agent exits or its reservation ends."
+    },
+    "why": "The board beater must keep a reviewer's reservation alive as the per-seat beater did (#43, #51).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/beater/run.test.js",
+      "apps/cli/src/io/beater.js"
+    ]
+  }
+}

@@ -146,16 +146,18 @@ test('cli.worker-scale.the-ledger-charges-every-seat-seen-at: the ledger charges
   assert.equal(restarted.record('day', at(12.5), ['a']).spend, 12, 'an immediate repeat sample adds nothing');
 });
 
-test('cli.worker-scale.a-missing-ledger-charges-the-seats-live: a missing ledger charges the seats live now from the window start [B26,C7]', t => {
+test('cli.worker-scale.a-missing-ledger-charges-the-seats-live: a missing ledger charges the seats live now from the sample time, not the window start [B26,C7]', t => {
   const { ledger } = ledgerFixture(t);
-  assert.equal(ledger.record('day', at(18), ['a', 'b']).spend, 36, 'nothing proves when two seats live at 18:00 began, so both are charged from midnight');
+  assert.equal(ledger.record('day', at(18), ['a', 'b']).spend, 0, 'a heartbeat does not prove two seats ran since midnight, so the first sample charges nothing');
+  assert.equal(ledger.record('day', at(19), ['a', 'b']).spend, 2, 'the hour after the first sample is charged for both seats');
   assert.equal(ledgerFixture(t).ledger.record('day', at(18), []).spend, 0, 'with no live seat there is nothing to charge');
 });
 
-test('cli.worker-scale.a-day-or-week-rollover-charges-only: a day or week rollover charges only the new window, from its start [B26,C7]', t => {
+test('cli.worker-scale.a-day-or-week-rollover-charges-only: a day or week rollover charges only the new window, from its first sample [B26,C7]', t => {
   const { ledger, write } = ledgerFixture(t);
   write({ window: 'day', start: DAY - 24 * HOUR, spend: 30, sampledAt: at(-0.5), seats: ['a', 'b'], spent: null });
-  assert.equal(ledger.record('day', at(0.5), ['a']).spend, 1, 'a and b may have run since midnight: half an hour each in the new day');
+  assert.equal(ledger.record('day', at(0.5), ['a']).spend, 0, 'the first sample of the new day carries none of the old day\'s spend and charges from its own time');
+  assert.equal(ledger.record('day', at(1.5), ['a']).spend, 1, 'the new day charges a from that sample on');
   assert.equal(windowStart('week', at(15)), Date.parse('2026-10-26T00:00:00Z'), 'a week starts on Monday UTC');
   assert.equal(windowStart('week', Date.parse('2026-10-26T00:00:00Z')), Date.parse('2026-10-26T00:00:00Z'), 'Monday midnight starts its own week');
   assert.equal(windowStart('week', Date.parse('2026-10-25T23:59:59Z')), Date.parse('2026-10-19T00:00:00Z'), 'Sunday belongs to the week before');

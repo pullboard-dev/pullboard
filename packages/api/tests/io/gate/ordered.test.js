@@ -1,4 +1,4 @@
-/** On a relay-linked board a pulled gate's receipt hands its engine moves to the relay; a local board applies them at once [C7,H3,H16]. */
+/** A board applies a pulled gate's receipt moves at once [C7,H3]. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cellBoard } from '../../../../board/tests/fixtures/cell-board.js';
@@ -34,43 +34,6 @@ function pulledSubmit(t) {
 
 const LEDGER = { contexts: ['e'.repeat(64)], files: [['web/page.test.js', '1'.repeat(64), 0, 'pass']], omitted: 0 };
 const green = head => ({ version: 1, status: 0, gate: { source: head, green: true, phases: [{ role: 'proof', status: 0, ledger: LEDGER }] } });
-const red = head => ({ version: 1, status: 1, gate: { source: head, green: false, phases: [{ role: 'proof', status: 1, failures: [{ file: 'web/page.test.js', name: 'the page renders' }] }] } });
-
-test('api.gate-ordered.linked-board-green-pulled-gate: clause 1: on a linked board a green pulled gate hands its submit to the relay, and the relay\'s order submits the item [C7,H16]', t => {
-  const { board, seat, id, head, job, post } = pulledSubmit(t);
-  const ordered = [];
-  const posted = post(green(head), { ordered });
-  assert.equal(posted.recorded, true, 'the runner\'s receipt is recorded on the job');
-  assert.equal(posted.applied.outcome, 'review', `the apply judged the gate as on a local board: ${JSON.stringify(posted.applied)} ${ordered.map(move => move.args[1]?.text).join(' | ').replace(/\n/gu, ' / ')}`);
-  assert.deepEqual(ordered.map(move => move.operation), ['submit', 'appendFact'], 'the submit and its gate note are the moves the relay orders');
-  assert.equal(ordered[0].args[0], id);
-  assert.equal(ordered[0].args[1].agentId, seat.id);
-  assert.equal(ordered[0].args[1].commit, head);
-  assert.match(ordered[1].args[1].text, new RegExp(`^Gate job ${job} green at ${head.slice(0, 12)}`, 'u'));
-  const before = store.getItem(board, id);
-  assert.equal(before.item_status, 'claimed', 'this replica waits for the relay\'s order like every other replica');
-  assert.ok(!store.itemThread(board, id).some(fact => fact.text?.startsWith(`Gate job ${job} green`)), 'no gate note is left behind on this replica alone');
-  assert.equal(board.db.prepare("SELECT COUNT(*) AS n FROM job_step WHERE job_step_job = ? AND job_step_name = 'receipt'").get(job).n, 1, 'the receipt row is kept');
-  assert.deepEqual(testResults(board.db, { inputKey: '1'.repeat(64) }).map(row => row.status), ['pass'], 'the proof-ledger row the receipt wrote, no engine move, is kept');
-
-  // The relay's order applies each move through the engine's store writer, on this replica and every other alike.
-  for (const { operation, args } of ordered) store[operation](board, ...structuredClone(args));
-  const after = store.getItem(board, id);
-  assert.equal(after.item_status, 'submitted');
-  assert.equal(after.item_commit, head);
-});
-
-test('api.gate-ordered.linked-board-red-pulled-gate: clause 1: on a linked board a red pulled gate hands its failing parts to the relay and leaves the item claimed [C7,H16]', t => {
-  const { board, id, head, job, post } = pulledSubmit(t);
-  const ordered = [];
-  const posted = post(red(head), { ordered });
-  assert.equal(posted.applied.outcome, 'red');
-  assert.ok(!ordered.some(move => move.operation === 'submit'), 'a red gate submits nothing');
-  const fact = ordered.find(move => move.operation === 'appendFact');
-  assert.match(fact.args[1].text, new RegExp(`^Gate job ${job} red at ${head.slice(0, 12)}`, 'u'));
-  assert.equal(store.getItem(board, id).item_status, 'claimed');
-  assert.ok(!store.itemThread(board, id).some(row => row.text?.startsWith(`Gate job ${job} red`)), 'the red note waits for the relay\'s order');
-});
 
 test('api.gate-ordered.local-board-applies-green-pulled: clause 1: a local board applies a green pulled gate at once, as before [C7]', t => {
   const { board, id, head, job, post } = pulledSubmit(t);

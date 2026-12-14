@@ -26,7 +26,7 @@ import {
   gitExecFileSync,
 } from '../../../git/index.js';
 import { machineHome } from '../../../resources/index.js';
-import { withFileLock } from '../../../outbox/index.js';
+import { withFileLock } from '../../../fs/index.js';
 import {
   importsIn,
   commonJsIn,

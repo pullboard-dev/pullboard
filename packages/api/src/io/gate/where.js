@@ -73,3 +73,19 @@ export function redShard(part) {
   const log = folder ? join(folder, typeof phase.kept === 'string' && /^[\w.-]+$/u.test(phase.kept) ? phase.kept : 'job.log') : null;
   return { job: part.job, runner: part.output?.runner ?? part.runner, log, cases, omitted };
 }
+
+/** Where each red shard of a phase keeps its full log, one line per shard. */
+export function shardLogLines(phase) {
+  return (Array.isArray(phase?.shardReds) ? phase.shardReds : [])
+    .map(red => `${phase.role} shard ${red.job} log: ${red.log ? `${red.log} on runner ${red.runner ?? 'unknown'}` : `none kept on runner ${red.runner ?? 'unknown'}`}`);
+}
+
+/**
+ * Where a green pulled gate ran: the tree the runner composed from main and the head when it composed them, else on main.
+ * Why: a runner that composes says so with the tree it proved, so a reviewer knows main is already merged in (GitHub #56).
+ */
+export function composedOn(receipt, main) {
+  const composed = receipt?.gate?.composed;
+  return composed && typeof composed.tree === 'string' && /^[0-9a-f]{40,64}$/u.test(composed.tree)
+    ? `composed with main ${String(composed.main).slice(0, 12)} as tree ${composed.tree.slice(0, 12)}` : `on main ${String(main).slice(0, 12)}`;
+}

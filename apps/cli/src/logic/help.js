@@ -6,6 +6,7 @@ import { WHY_EXPLANATION } from './why.js';
 import { WHY_FLAG } from './why.js';
 import { cleanFlag } from './help/flag-meanings.js';
 import { describeFlag } from './help/flag-meanings.js';
+import { FLAG_MEANINGS } from './help/flag-meanings.js';
 export { VERSION };
 
 
@@ -49,7 +50,7 @@ const HELP_EXAMPLES = {
   request: 'pullboard request hold 12 --cause routing-assignment --note "Wait for the prerequisite"',
   watch: 'pullboard watch --to web', answer: 'pullboard answer 12 "done"', pass: 'pullboard pass 12 "please decide"',
   status: 'pullboard status', view: 'pullboard view', digest: 'pullboard digest --out briefing.md', mcp: 'pullboard mcp', flow: 'pullboard flow replay --json', stats: 'pullboard stats --since 2026-10-08', log: 'pullboard log 12', ledger: 'pullboard ledger',
-  relay: 'pullboard relay on --all', 'relay recover': 'pullboard relay recover --skip 12', sync: 'pullboard sync',
+  sync: 'pullboard sync',
   'lane add': 'pullboard lane add web --owns apps/web/', lane: 'pullboard lane add web --owns apps/web/',
   queue: 'pullboard queue', coordinate: 'pullboard coordinate', split: 'pullboard split 12', moves: 'pullboard moves', roadmap: 'pullboard roadmap', rigor: 'pullboard rigor', 'rigor quality': 'pullboard rigor quality --rule silent-catch', 'rigor draft': 'pullboard rigor draft "refusal:MERGE_LOST" "Merges keep every hunk" --check "node bin/checks/merges.js" --red 0123456 --green 89abcde', milestone: 'pullboard milestone add "0.7.0"',
   'milestone order': 'pullboard milestone order "0.7.0" 13,12 --reason "the release notes need it first"',
@@ -88,7 +89,6 @@ const HELP_ALIASES = {
   done: { usage: 'pullboard done <id> [--wait]', source: 'submit <id>' },
   inbox: { usage: 'pullboard inbox', source: null, extraFlags: ['--acted-on <interrupt-ids>', '--archive <shout-ids>'] },
   'check accept': { usage: 'pullboard check accept <id>', source: 'check accept' },
-  relay: { source: 'relay', every: true },
   lifecycle: { usage: 'pullboard lifecycle', source: null },
   escalate: { usage: 'pullboard escalate <id> --note "..." [--note-file <file>]', source: 'escalate <id> --note "what was tried and how it failed"', extraFlags: ['--note-file <file>'] },
   'view export': { usage: 'pullboard view --export <dir> [--public]', source: 'view' },
@@ -186,7 +186,7 @@ function commandHelpRows(fullHelp, commandNames) {
     ...Object.keys(HELP_ALIASES),
     ...Object.keys(HELP_EXAMPLES).filter((name) => /^[a-z][a-z0-9-]*(?: [a-z][a-z0-9-]*)*$/u.test(name)),
     ...rows.map((row) => commandWords(row.usage)[0]).filter(Boolean),
-    // Every printed subcommand phrase (milestone items, relay devices) is a name too, so its help exists [N2].
+    // Every printed subcommand phrase (milestone items, runner keys) is a name too, so its help exists [N2].
     ...lines.filter((line) => line.startsWith('  pullboard ')).flatMap((line) => usagePhrases(line.trim())).filter((phrase) => phrase.includes(' ')),
   ])];
   const entries = Object.fromEntries(names.map((name) => {
@@ -207,7 +207,9 @@ function commandHelpRows(fullHelp, commandNames) {
       if (!flagMap.has(key) || flagMap.get(key).length < flag.length) flagMap.set(key, flag);
     }
     const flags = [...flagMap.values()].map((flag) => {
-      const explanation = HELP_FLAG_EXPLANATIONS[flag.split(/\s/u, 1)[0]];
+      // A meaning declared for this command wins over the shared one: edit --after replaces, add --after sets (#64).
+      const key = flag.split(/\s/u, 1)[0];
+      const explanation = FLAG_MEANINGS[`${name} ${key}`] === undefined ? HELP_FLAG_EXPLANATIONS[key] : undefined;
       return explanation ? `${cleanFlag(flag)} — ${explanation}` : describeFlag(name, flag);
     });
     const example = exampleFor(name, usages[0]);
@@ -230,11 +232,11 @@ function overviewHelp(groups, firstRun = false) {
 }
 
 /** The settings forms settingsCommand dispatches with a value; each gets its own help, from this list (N2). */
-export const SETTING_FORMS = Object.freeze(['gateSlots', 'browserSlots', 'gate.shortSlots', 'gate.runnersFirst', 'gate.measuredSlots', 'gate.loadAwareDispatch', 'gate.runnerBusyCeiling', 'gate.runnersOnly', 'gate.runnerWaitMs', 'workers.budget', 'landing.pool', 'inspection.clauses', 'runnerRates', 'budget.dailyUsd', 'budget.totalUsd', 'scratch', 'gate.diskFloorMB', 'gate.memoryFloorMB', 'gate.queue.agingMinutes', 'gate.queue.reviewsFirst', 'gate.queue.currentReleaseFirst', 'gate.browserFreeChecks', 'gate.browserByLaunch', 'health.sentinel', 'view.background', 'relay.offerAtInit']);
+export const SETTING_FORMS = Object.freeze(['gateSlots', 'browserSlots', 'gate.shortSlots', 'gate.runnersFirst', 'gate.measuredSlots', 'gate.loadAwareDispatch', 'gate.runnerBusyCeiling', 'gate.runnersOnly', 'gate.runnerWaitMs', 'workers.budget', 'landing.pool', 'inspection.clauses', 'runnerRates', 'budget.dailyUsd', 'budget.totalUsd', 'scratch', 'gate.diskFloorMB', 'gate.memoryFloorMB', 'gate.queue.agingMinutes', 'gate.queue.reviewsFirst', 'gate.queue.currentReleaseFirst', 'gate.browserFreeChecks', 'gate.browserByLaunch', 'health.sentinel', 'view.background']);
 
 /** How each plain-valued settings form takes its value, and an example of it; the values are checked by the config cell (PERSON_SET). */
 const PERSON_SET_USAGE = Object.freeze({ usd: ['<dollars>|off', '25'], folder: ['<folder>|off', '/Volumes/scratch'], mb: ['<n>|off', '4096'], minutes: ['<n>|off', '30'], switch: ['on|off', 'on'] });
-const PERSON_SET_KIND = Object.freeze({ 'budget.dailyUsd': 'usd', 'budget.totalUsd': 'usd', scratch: 'folder', 'gate.diskFloorMB': 'mb', 'gate.memoryFloorMB': 'mb', 'gate.queue.agingMinutes': 'minutes', 'gate.queue.reviewsFirst': 'switch', 'gate.queue.currentReleaseFirst': 'switch', 'gate.browserFreeChecks': 'switch', 'gate.browserByLaunch': 'switch', 'health.sentinel': 'switch', 'view.background': 'switch', 'relay.offerAtInit': 'switch' });
+const PERSON_SET_KIND = Object.freeze({ 'budget.dailyUsd': 'usd', 'budget.totalUsd': 'usd', scratch: 'folder', 'gate.diskFloorMB': 'mb', 'gate.memoryFloorMB': 'mb', 'gate.queue.agingMinutes': 'minutes', 'gate.queue.reviewsFirst': 'switch', 'gate.queue.currentReleaseFirst': 'switch', 'gate.browserFreeChecks': 'switch', 'gate.browserByLaunch': 'switch', 'health.sentinel': 'switch', 'view.background': 'switch' });
 
 /** Help for each settings form the printed usage did not already name, so each form is covered (N2). */
 function settingFormHelp(commands) {

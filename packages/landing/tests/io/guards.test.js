@@ -184,6 +184,27 @@ test('landing.io-guards.parse-broken-at-base-not-refused: a changed .js file tha
   await requireLandingModuleResolution(root, base, edited);
 });
 
+test('landing.io-guards.parse-new-jsx-only-not-refused: clause 1: a changed .js or .mjs file new at the base that fails to parse only because of JSX is not refused LAND_MODULE_PARSE (#53) [C7]', async t => {
+  const { root, base, candidate } = secretRepo(t, { 'a.js': 'export const a = 1;\n' });
+  const page = "'use client';\nimport { a } from './a.js';\n"
+    + 'export default function Page({ rows, ...rest }) {\n'
+    + '  return (<>\n    {/* rows */}\n    <ul className="x" data-n={a < 2 ? 1 : 0} {...rest}>\n'
+    + "      {rows.map(row => <li key={row.id} onClick={() => row.go()}>Don't {row.name} <b>{`t ${<i />}`}</b></li>)}\n"
+    + '    </ul>\n    <Dialog.Root trigger={<span />} open />\n  </>);\n}\n';
+  const added = candidate({ 'page.js': page, 'dialog.mjs': 'export const X = () => <div/>;\n' });
+  await requireLandingModuleResolution(root, base, added);
+});
+
+test('landing.io-guards.parse-new-other-error-refused: clause 2: a changed .js file new at the base with a parse error besides JSX is still refused LAND_MODULE_PARSE, naming it (#53) [C7]', async t => {
+  const { root, base, candidate } = secretRepo(t, { 'a.js': 'export const a = 1;\n' });
+  const duplicate = candidate({ 'view.js': 'export const V = () => <div />;\nexport const V2 = 1;\nexport const V2 = 2;\n' });
+  await assert.rejects(requireLandingModuleResolution(root, base, duplicate), error => error.code === 'LAND_MODULE_PARSE' && error.broken.includes('view.js'));
+  const plain = candidate({ 'b.mjs': 'export const b = 1;\nexport const b = 2;\n' });
+  await assert.rejects(requireLandingModuleResolution(root, base, plain), error => error.code === 'LAND_MODULE_PARSE' && error.broken.includes('b.mjs'));
+  const unclosed = candidate({ 'c.js': 'export const C = () => <div><span></div>;\n' });
+  await assert.rejects(requireLandingModuleResolution(root, base, unclosed), error => error.code === 'LAND_MODULE_PARSE' && error.broken.includes('c.js'));
+});
+
 test('landing.io-guards.parse-broken-by-composition-refused: a module that parses at the base but not at the composed tip is still refused, naming it [C7]', async t => {
   const { root, base, candidate } = secretRepo(t, { 'a.js': 'export const a = 1;\n' });
   const broken = candidate({ 'a.js': 'export const a = 1;\nexport const a = 2;\n' });

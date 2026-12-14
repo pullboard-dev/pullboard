@@ -17,22 +17,13 @@ import { MOVE_REGISTRY } from '../../../../../packages/moves/index.js';
 import { MOVE_OPERATIONS } from '../../../../../packages/moves/index.js';
 import { minimumMoveEngine } from '../../../../../packages/moves/index.js';
 import { declaredMoveActor } from '../../../../../packages/moves/index.js';
-import {
-  relayPresentation,
-  relaySnapshot,
-  relayPresentationShout,
-} from '../../../../../packages/pages/index.js';
-import { verifiedPasskeyRowDecision as presentation_verifiedPasskeyRowDecision } from '../../../../../packages/person/index.js';
 import { pendingFit as presentation_pendingFit } from '../../../../../packages/blueprints/index.js';
 import { projectFit as presentation_projectFit } from '../../../../../packages/blueprints/index.js';
 import { projectState as presentation_projectState } from '../../../../view/index.js';
-import { personRequestStatuses as presentation_personRequestStatuses } from '../../../../../packages/link/index.js';
-import { personSigningPresentation as presentation_personSigningPresentation } from '../../../../../packages/person/index.js';
 import { activeViewAgents as presentation_activeViewAgents } from '../../../../view/index.js';
 import { viewProofSummary as presentation_viewProofSummary } from '../../../../view/index.js';
 import { fitFile as presentation_fitFile } from '../../../../../packages/blueprints/index.js';
 import { boardEnginePorts } from '../../../../../packages/store/index.js';
-import { validPresence } from '../../../../../packages/person/index.js';
 import { recordTrainLanding } from '../../../../../packages/landing/index.js';
 /** Native construction binds all capabilities before guards and preserves the public board API [C7,B1,B2]. */
 import assert from 'node:assert/strict';
@@ -48,7 +39,6 @@ import { board as library } from '../../../index.js';
 import { fixtureBoard } from '../../../../cli/tests/fixtures/board.js';
 import { openBoardStore } from '../../../../../packages/store/index.js';
 import { recordRowDraft } from '../../../../../packages/spec/index.js';
-import { setPersonSigning } from '../../../../../packages/person/index.js';
 import { recordGateRun } from '../../../../../packages/flakes/index.js';
 import { advanceItemSource } from '../../../../../packages/sandbox/index.js';
 
@@ -363,7 +353,7 @@ function delegates(port, provider) { return typeof port === 'function' && port.n
 
 test('lib.logic-native-root.the-native-operation-bag-and-counted: the native operation bag and counted public bridge retain actual authority [C7,H16,B2]', t => {
   const board = fixtureBoard(t);
-  for (const [name, operation] of Object.entries({ setPersonSigning, recordGateRun, advanceItemSource, recordTrainLanding })) {
+  for (const [name, operation] of Object.entries({ recordGateRun, advanceItemSource, recordTrainLanding })) {
     assert.ok(delegates(board.enginePorts.store[name], operation), name);
     assert.equal(door[name], undefined, 'the store no longer bridges the native operation');
     assert.equal(typeof library[name], 'function', 'the unchanged library namespace retains its public operation');
@@ -371,12 +361,11 @@ test('lib.logic-native-root.the-native-operation-bag-and-counted: the native ope
   }
   assert.equal(Object.isFrozen(board.enginePorts.store), true);
   assert.equal(Object.isFrozen(board.nativePorts.quarantine), true, 'each connection retains immutable native quarantine authority');
-  board.enginePorts.store.setPersonSigning(board, { agentId: 'person', signed: true });
-  assert.equal(legacy.events(board).at(-1).event_kind, 'person_signing');
+  // Passkey signing went with the relay in 0.9.6: both operation paths refuse and write nothing.
   const before = legacy.events(board);
-  assert.throws(() => board.enginePorts.store.setPersonSigning(board, { agentId: 'person', signed: false }), { code: 'PERSON_SIGNED' });
-  assert.throws(() => library.setPersonSigning(board, { agentId: 'person', signed: false }), { code: 'PERSON_SIGNED' });
-  assert.deepEqual(legacy.events(board), before, 'neither operation path bypasses the actual passkey guard');
+  assert.throws(() => board.enginePorts.store.setPersonSigning(board, { agentId: 'person', signed: true }), { code: 'RELAY_REMOVED' });
+  assert.throws(() => library.setPersonSigning(board, { agentId: 'person', signed: false }), { code: 'RELAY_REMOVED' });
+  assert.deepEqual(legacy.events(board), before, 'neither operation path records a signing event');
 });
 
 test('lib.logic-native-root.native-engine-composition-keeps-supplied-upper: native engine composition keeps supplied upper operations and refuses missing providers before storage [C7,B1,H16]', t => {
@@ -403,7 +392,7 @@ test('lib.logic-native-root.native-engine-composition-keeps-supplied-upper: nati
     calls++;
     throw refusal;
   }
-  const providers = { ...original.store, ...original, validPresence, recordTrainLanding: trainProvider, MOVE_REGISTRY, MOVE_OPERATIONS, minimumMoveEngine, declaredMoveActor, conditionalHoldFloor };
+  const providers = { ...original.store, ...original, validPresence: () => false, recordTrainLanding: trainProvider, MOVE_REGISTRY, MOVE_OPERATIONS, minimumMoveEngine, declaredMoveActor, conditionalHoldFloor };
   const composed = boardEnginePorts(providers);
   const floor = () => 42;
   let floorDispatch = 0;
@@ -440,29 +429,15 @@ test('lib.logic-native-root.native-engine-composition-keeps-supplied-upper: nati
   }
 });
 
-/** All native presentation entrypoints refuse before reading any repository, option clock or board. */
-test('lib.logic-native-root.presentation-providers-retain-exact-identities-and: presentation providers retain exact identities and all missing ports refuse before effects [C7,A4]', t => {
+/** The native presentation ports are the exact providers of their owning cells. */
+test('lib.logic-native-root.presentation-providers-retain-exact-identities-and: presentation providers retain exact identities [C7,A4]', t => {
   const ports = native.nativeBoardPorts().presentation;
-  const expected = { verifiedPasskeyRowDecision: presentation_verifiedPasskeyRowDecision, pendingFit: presentation_pendingFit, projectFit: presentation_projectFit, projectState: presentation_projectState, personRequestStatuses: presentation_personRequestStatuses, personSigningPresentation: presentation_personSigningPresentation, activeViewAgents: presentation_activeViewAgents, viewProofSummary: presentation_viewProofSummary, fitFile: presentation_fitFile };
+  const expected = { pendingFit: presentation_pendingFit, projectFit: presentation_projectFit, projectState: presentation_projectState, activeViewAgents: presentation_activeViewAgents, viewProofSummary: presentation_viewProofSummary, fitFile: presentation_fitFile };
   for (const [name, provider] of Object.entries(expected)) {
     if (['projectState', 'activeViewAgents', 'viewProofSummary'].includes(name)) assert.equal(typeof ports[name], 'function', 'the view entrypoints lazy-load the view app (#5487)');
     else assert.ok(delegates(ports[name], provider), name);
   }
   assert.equal(Object.isFrozen(ports), true);
-  let effects = 0;
-  const root = { toString() { effects++; throw new Error('repository discovery reached'); } };
-  const options = { get board() { effects++; throw new Error('board getter reached'); } };
-  for (const name of Object.keys(expected)) {
-    const missing = { ...ports, [name]: undefined };
-    for (const invoke of [() => relayPresentation(root, options, missing), () => relaySnapshot(root, options, missing), () => relayPresentationShout(root, 1, missing)]) {
-      assert.throws(invoke, error => error.code === 'RELAY_PRESENTATION_PORTS');
-      assert.equal(effects, 0);
-    }
-  }
-  for (const invoke of [() => relayPresentation(root, options), () => relaySnapshot(root, options), () => relayPresentationShout(root, 1)]) {
-    assert.throws(invoke, error => error.code === 'RELAY_PRESENTATION_PORTS');
-    assert.equal(effects, 0);
-  }
 });
 
 /** Supplied custom runtime ports must not bypass the composition factory's missing-provider guard. */

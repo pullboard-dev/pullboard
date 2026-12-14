@@ -1,0 +1,64 @@
+{
+  "cli.io-beater.resident-binds-to-the-caller": {
+    "proves": {
+      "specs": [
+        "B3",
+        "C7"
+      ],
+      "claim": "A claim the resident board process serves binds its beater to the calling agent session the client sent, never to the resident's parent, and the caller's PULLBOARD_AGENT_PID still names the session."
+    },
+    "why": "Without it a resident under systemd --user bound every beater to systemd, so dead agents' claims were kept alive (#49).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/beater.test.js",
+      "apps/cli/src/io/beater.js"
+    ]
+  },
+  "cli.io-beater.resident-without-caller-starts-none": {
+    "proves": {
+      "specs": [
+        "B3",
+        "C7"
+      ],
+      "claim": "With no agent session behind a served request (no caller, a dead caller, a caller under no agent) no beater starts."
+    },
+    "why": "Without it a served claim with no agent behind it started a beater that never stopped (#49).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/beater.test.js",
+      "apps/cli/src/io/beater.js"
+    ]
+  },
+  "cli.io-beater.never-binds-init-or-resident-ancestor": {
+    "proves": {
+      "specs": [
+        "B3",
+        "C7"
+      ],
+      "claim": "A beater never binds to pid 1, systemd --user or another init or subreaper, or to the resident's own ancestors, even when PULLBOARD_AGENT_PID names one."
+    },
+    "why": "Without it an init process or the resident's parent read as a live agent forever (#49).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/beater.test.js",
+      "apps/cli/src/io/beater.js"
+    ]
+  },
+  "cli.io-beater.client-sends-its-caller": {
+    "proves": {
+      "specs": [
+        "B3",
+        "C7"
+      ],
+      "claim": "The resident client's request names the calling process and its parent, and the resident serves each command's own caller."
+    },
+    "why": "Without it the resident could not tell which agent a served claim belongs to (#49).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/beater.test.js",
+      "apps/cli/src/io/beater.js",
+      "apps/cli/src/io/resident/client.js",
+      "apps/cli/src/io/resident/board.js"
+    ]
+  }
+}

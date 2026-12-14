@@ -344,7 +344,7 @@ export function lifecycleMarkdown(machine = MACHINE, { compact = false } = {}) {
   return [
     '# The item lifecycle',
     '',
-    'Generated from src/machine.js by `pullboard lifecycle`. Do not edit it by hand: change the declaration, then run `node docs/tools/update-docs.js` to refresh all generated documents.',
+    'Generated from src/machine.js by `pullboard lifecycle`. Do not edit it by hand: change the declaration, then run `node apps/cli/src/io/generated/update-docs.js` to refresh all generated documents.',
     '',
     `An item starts ${machine.initial}. Its final states, ${finals.map((state) => state.id).join(' and ')}, cannot be left. Every move into a guarded state passes the same guards, whatever command gets there. The board file refuses any move not declared here.`,
     '',

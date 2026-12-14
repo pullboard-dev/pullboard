@@ -11,9 +11,11 @@ import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { hostCapabilities } from '../../../../../../packages/drive/index.js';
 import { localLoadAdmits } from '../../../../../../packages/drive/index.js';
+import { pausedAdmit } from '../../../../../../packages/drive/index.js';
 import { localLoadShare } from '../../../../../../packages/config/index.js';
 import { gateRunnerAdmission } from '../../../../../../packages/config/index.js';
 import { asyncFetchEnabled } from '../../../../../../packages/config/index.js';
+import { gateShortSlots } from '../../../../../../packages/config/index.js';
 import { localBoards } from '../../../../../../packages/drive/index.js';
 import { localRunnerState } from '../../../../../../packages/drive/index.js';
 import { processAlive } from '../../../../../../packages/drive/index.js';
@@ -50,6 +52,20 @@ function withheldUnderRunnersOnly(admitted) {
   return { except };
 }
 
+/**
+ * The local runner's admission, asked before each claim: none while the runner is paused (`pullboard runner pause`, or
+ * publish's hold), so its running jobs finish and nothing new starts; otherwise the machine's load share and gate.runnersOnly.
+ * Why read at every claim: the pause is a file, so a runner started again after --off or a crash is paused too (#58).
+ *
+ * @param {string} folder - The local runner folder.
+ * @param {string | null} home - The PULLBOARD_HOME the runner serves.
+ * @param {(line: string) => void} say - The runner log; each pause and resume is written once.
+ */
+export function localAdmission(folder, home, say) {
+  return pausedAdmit(folder, home, ({ running, held }) => withheldUnderRunnersOnly(localLoadAdmits({ load: loadavg()[0], cores: availableParallelism(), share: localLoadShare(), running, held })),
+    { onChange: paused => say(paused ? 'paused: taking no new job; running jobs finish' : 'resumed: taking jobs again') });
+}
+
 /** Run the local runner until SIGINT or SIGTERM; refuses LOCAL_RUNNER_RUNNING, a non-zero exit, when a runner of this home already runs. */
 async function serveLocal(io) {
   const folder = localRunnerFolder();
@@ -66,8 +82,8 @@ async function serveLocal(io) {
   try {
     const projects = () => localBoards(folder).map(root => ({ root, name: basename(root), project: basename(root), added: '' }));
     const served = await serveLocalRunner({ folder, open: () => loopbackBoardApi(io, { projects, secret: randomBytes(18).toString('base64url') }),
-      wakeOnOffer: runnerSettingOn(machineSettingsFile(), 'runners.localWake'), wakeMark: mark, wakeIdle: idle, home: localRunnerHome(), capabilities: [...hostCapabilities(), BOARD_HOST], handlers: { land }, git: pullGit, signal: stop.signal, say,
-      admit: ({ running, held }) => withheldUnderRunnersOnly(localLoadAdmits({ load: loadavg()[0], cores: availableParallelism(), share: localLoadShare(), running, held })) });
+      wakeOnOffer: runnerSettingOn(machineSettingsFile(), 'runners.localWake'), wakeMark: mark, wakeIdle: idle, home: localRunnerHome(), shortSlots: gateShortSlots(), capabilities: [...hostCapabilities(), BOARD_HOST], handlers: { land }, git: pullGit, signal: stop.signal, say,
+      admit: localAdmission(folder, localRunnerHome(), say) });
     if (!served.served) throw new Refused(served.code, `a local runner of this home already runs${served.pid === null ? '' : ` (pid ${served.pid})`}`, served.next);
     return 0;
   } finally {

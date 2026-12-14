@@ -1,4 +1,4 @@
-/** @pullboard-test-input packages/kernel/src/logic/seal.js */
+/** @pullboard-test-input packages/spec/src/io/signature.js */
 /** Outside-source intake/guards use real Git/SQLite and declared transport stand-ins [V1,V2,V3,B26]. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -36,7 +36,7 @@ test('cli.journeys-intake-main.an-intaken-pull-request-is-verified: an intaken p
   assert.equal(item.outside.author, 'outside-contributor');
   assert.equal(item.outside.state, 'open');
   assert.equal(item.outside.maintainerReplied, true);
-  assert.equal(item.outside.sensitive, true, 'relay code requires owner approval');
+  assert.equal(item.outside.sensitive, true, 'static CLI code requires owner approval');
   assert.equal(box.git(box.repo, 'rev-parse', 'HEAD'), box.base, 'intake never checks out or executes the PR');
   refusal(await runCliInProcess(['verify', id, 'accept', '--note', 'unsafe host path', '--json'], { cwd: box.web, env: box.env }), 'OUTSIDE_SANDBOX_REQUIRED');
   refusal(await runCliInProcess(['verify', id, 'accept', '--sandbox', '--note', 'missing provider', '--json'], { cwd: box.web, env: box.env }), 'SANDBOX_PROVIDER_REQUIRED');
@@ -101,8 +101,8 @@ test('cli.journeys-intake-main.outside-issue-intake-retains-source-state: outsid
 
 test('cli.journeys-intake-main.the-lower-sealing-definition-still-requires: the lower sealing definition still requires outside owner approval [B26,V3]', async t => {
   const box = intakeFixture(t);
-  const path = 'packages/kernel/src/logic/seal.js';
-  advanceOutsideFixture(box, path, 'export const sealFixture = true;\n', ['apps/relay/src/io/deploy/outside.js']);
+  const path = 'packages/spec/src/io/signature.js';
+  advanceOutsideFixture(box, path, 'export const signatureFixture = true;\n', ['apps/cli/src/io/static/outside.js']);
   const filed = await fixtureJSONIn(box, box.repo, 'intake', box.pull.html_url, '--criterion', 'the fixture behavior works', '--check', 'node --test test/contribution.test.js');
   const source = (await fixtureJSONIn(box, box.repo, 'show', String(filed.item.item_id))).outside;
   assert.equal(source.sensitive, true);
@@ -111,11 +111,11 @@ test('cli.journeys-intake-main.the-lower-sealing-definition-still-requires: the 
 
 test('cli.journeys-intake-main.outside-sealing-and-command-bearing-changes: outside sealing and command-bearing changes require owner approval [B26,V3]', async t => {
   const box = intakeFixture(t);
-  // Remove the original relay path so it cannot conceal an omitted sealing classification.
-  advanceOutsideFixture(box, 'packages/kernel/src/logic/seal.js', 'export const sealFixture = true;\n', ['apps/relay/src/io/deploy/outside.js']);
+  // Remove the original sensitive path so it cannot conceal an omitted sealing classification.
+  advanceOutsideFixture(box, 'packages/spec/src/io/signature.js', 'export const signatureFixture = true;\n', ['apps/cli/src/io/static/outside.js']);
   const filed = await fixtureJSONIn(box, box.repo, 'intake', box.pull.html_url, '--criterion', 'the fixture behavior works', '--check', 'node --test test/contribution.test.js');
   const id = String(filed.item.item_id);
   const source = (await fixtureJSONIn(box, box.repo, 'show', id)).outside;
-  assert.equal(source.sensitive, true, 'the existing sealing boundary needs owner approval even without a relay change');
-  assert.ok(source.sensitivity.some(reason => reason.path === 'packages/kernel/src/logic/seal.js' && reason.rule === 'declared-sensitive-path'));
+  assert.equal(source.sensitive, true, 'the existing sealing boundary needs owner approval even without another sensitive change');
+  assert.ok(source.sensitivity.some(reason => reason.path === 'packages/spec/src/io/signature.js' && reason.rule === 'declared-sensitive-path'));
 });

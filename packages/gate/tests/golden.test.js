@@ -11,7 +11,7 @@ const golden = read('packages/gate/data/tests/golden.json');
 const manifest = read('packages/gate/data/tests/test-manifest.json');
 const USER_PATHS = [
   'init', 'add', 'next', 'claim-release', 'submit', 'verify', 'land', 'land-runners',
-  'release', 'upgrade', 'relay-pair', 'view-open', 'doctor-first-run',
+  'release', 'upgrade', 'view-open', 'doctor-first-run',
 ];
 
 test('gate.golden.user-path-names-exactly-one: clause 1: every user path names exactly one existing journey file, or is recorded as a gap [C7]', () => {

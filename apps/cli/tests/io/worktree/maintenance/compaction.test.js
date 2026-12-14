@@ -1,4 +1,4 @@
-/** The daily board compaction also archives the events of long-verified items, only with board.archiveEvents on [C7,#9339]. */
+/** The daily board compaction also archives the events of long-verified items, only with board.archiveEvents on, and drops old health scans [C7,#9339,#13136]. */
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,6 +8,7 @@ import { openKitBoard } from '../../../fixtures/board.js';
 import { privateFixtureFiles } from '../../../../../../packages/gate/tests/fixtures/child.js';
 import { fixtureMachineSettings } from '../../../../../../packages/gate/tests/fixtures/testkit.js';
 import { ARCHIVE_AFTER_DAYS } from '../../../../../../packages/store/index.js';
+import { HEALTH_SCANS_KEPT } from '../../../../../../packages/store/index.js';
 import { closeBoard } from '../../../../../../packages/store/index.js';
 
 const NOW = new Date('2026-11-16T12:00:00.000Z');
@@ -64,4 +65,32 @@ test('cli.io-worktree-maintenance-compaction.daily-archives-events-when-on: clau
     assert.equal(result.events, 0);
     assert.deepEqual(off.counts(), { hot: 2, archived: 0 });
   }
+});
+
+test('cli.worktree-maintenance-compaction.daily-prunes-health-scans: clause 1: one daily compaction removes the health-scan events past HEALTH_SCANS_KEPT and keeps the newest, leaving every other event [C7,#13136]', t => {
+  const { ctx, counts } = world(t, undefined);
+  const grown = HEALTH_SCANS_KEPT * 3;
+  // A board that never ran pullboard compact by hand: every scan it ever recorded is still there (GitHub #65).
+  const seed = openKitBoard(ctx.file);
+  const guards = seed.db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'machine%'").all();
+  for (const { name } of guards) seed.db.exec(`DROP TRIGGER "${name}"`);
+  const scan = seed.db.prepare("INSERT INTO event (event_at, event_by, event_kind, item_id, event_detail) VALUES (?, 'coordinator', 'health-scan', NULL, ?)");
+  for (let n = 1; n <= grown; n += 1) scan.run(new Date(NOW.getTime() - (grown - n) * 3_600_000).toISOString(), JSON.stringify({ active: [], scan: n }));
+  for (const { sql } of guards) seed.db.exec(sql);
+  closeBoard(seed);
+  /** The scan numbers still on the board, oldest first. */
+  const scans = () => {
+    const board = openKitBoard(ctx.file);
+    try { return board.db.prepare("SELECT event_detail FROM event WHERE event_kind = 'health-scan' ORDER BY event_id").all().map(row => JSON.parse(row.event_detail).scan); }
+    finally { closeBoard(board); }
+  };
+  const all = scans();
+  assert.equal(all.length, grown);
+
+  const report = dailyBoardCompaction(ctx, { now: NOW.getTime() });
+  assert.equal(report.error, undefined);
+  assert.equal(report.ran, true);
+  assert.equal(report.healthScans, grown - HEALTH_SCANS_KEPT, 'the record says how many scans went');
+  assert.deepEqual(scans(), all.slice(-HEALTH_SCANS_KEPT), 'only the newest scans are left');
+  assert.deepEqual(counts(), { hot: 2, archived: 0 }, 'the other events are untouched');
 });

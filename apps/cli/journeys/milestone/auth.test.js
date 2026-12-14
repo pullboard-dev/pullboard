@@ -144,12 +144,11 @@ test('[N39,N26] the view key becomes a cookie', async (t) => {
   assert.equal((await get(port, '/', foreignOrigin)).status, 403, 'the page refuses another Origin, cookie or not');
   assert.equal((await get(port, '/api/v1/boards', foreignOrigin)).status, 403, 'the API refuses another Origin, cookie or not');
 
-  for (const path of ['/', '/api/v1/boards', '/api/v1/view-link']) {
+  for (const path of ['/', '/api/v1/boards']) {
     assert.equal((await get(port, path, { cookie: pair, 'sec-fetch-site': 'same-site' })).status >= 400, true, 'a same-site foreign-port request cannot borrow the cookie');
-    assert.equal((await get(port, path, { cookie: pair, origin: 'https://app.pullboard.dev' })).status >= 400, true, 'the hosted origin still needs its explicit key header');
+    assert.equal((await get(port, path, { cookie: pair, origin: 'https://app.pullboard.dev' })).status >= 400, true, 'another origin still needs its explicit key header');
   }
   assert.equal((await get(port, '/', { cookie: pair, 'sec-fetch-site': 'none' })).status, 403, 'a typed-site marker without a top-level document destination cannot use the cookie');
-  assert.equal((await get(port, '/api/v1/view-link', { cookie: pair })).status, 200, 'the local invitation uses the cookie too');
 
   // The key is not single-use: the printed link opens again, and scripts still send it as a header.
   const again = await exchange(port, link.pathname + link.search, key);

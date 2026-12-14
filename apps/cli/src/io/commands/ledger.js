@@ -3,7 +3,6 @@
  * Bare, it lists built items [R1]; with --since or --item it prints the pipeline ledger: where every millisecond,
  * runner second and agent token of the loop went, per hop [C7].
  */
-import { verifiedPasskeyRowDecision } from '../../../../../packages/person/index.js';
 import * as store from '../../../../../packages/store/index.js';
 import { ledgerLines } from '../../../../../packages/stats/index.js';
 import { readPipelineLedger } from '../../../../../packages/stats/index.js';
@@ -37,7 +36,7 @@ export function run(io, { first, second, rest = [], values = {} } = {}) {
     })),
     stats: store.stats(board),
     agents: store.listAgents(board),
-    approval: specApprovalState(ctx.info.root, { board, config: ctx.config }, { store, verifiedPasskeyRowDecision }),
+    approval: specApprovalState(ctx.info.root, { board, config: ctx.config }, { store }),
   }));
   const built = items.filter((item) => item.item_built_by && item.item_status !== 'withdrawn').reverse()
     .map(item => ({ ...item, agentApproved: itemAgentApprovals(item, approval), approvalQualification: agentApprovalLine(itemAgentApprovals(item, approval)) }));

@@ -1,0 +1,20 @@
+{
+  "cli.io-submit-seat-folder.refused-in-seat": {
+    "proves": { "specs": ["B5", "C7"], "claim": "pullboard submit run in the seat folder while the item folder holds other work is refused NOT_YOURS, names the item folder in its next step, and leaves the item claimed." },
+    "why": "Without it, the seat's old HEAD is offered to the gate instead of the item branch (#63).",
+    "kind": "journey",
+    "inputs": ["apps/cli/src/io/submit/seat-folder.js", "apps/cli/src/io/commands/submit.js", "apps/cli/tests/io/submit/seat-folder.test.js"]
+  },
+  "cli.io-submit-seat-folder.helper-cases": {
+    "proves": { "specs": ["B5", "C7"], "claim": "The seat-folder refusal applies only in the seat checkout, with an item folder holding commits the seat's HEAD lacks; a seat that built on top of its item folder's head still submits." },
+    "why": "Without it, a seat that builds in its own checkout, or one whose heads match, could be refused for nothing.",
+    "kind": "cell unit",
+    "inputs": ["apps/cli/src/io/submit/seat-folder.js", "apps/cli/tests/io/submit/seat-folder.test.js"]
+  },
+  "cli.io-submit-seat-folder.trunk-moved-folder-submits": {
+    "proves": { "specs": ["B5", "C7"], "claim": "An item folder cut at a trunk commit the seat has not merged holds no work, so submit from the seat is not refused; once the folder holds a commit of its own, it is." },
+    "why": "Without it, every seat whose trunk moved after it last merged was refused NOT_YOURS on a folder that held only trunk commits.",
+    "kind": "cell unit",
+    "inputs": ["apps/cli/src/io/submit/seat-folder.js", "apps/cli/tests/io/submit/seat-folder.test.js"]
+  }
+}

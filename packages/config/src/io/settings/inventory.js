@@ -1,5 +1,4 @@
 /** Read-only, allowlisted settings projection for the local API [O5,O6]. */
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -31,8 +30,8 @@ const environment = environmentAdapter();
 const OPTIONAL_REPO_DEFAULTS = {
   'submit.handoff': false, 'withdraw.review': false, 'withdraw.refuseLanded': false, 'release.liftTwiceHold': false,
   project: null, name: null, generated: null, tiers: null, laneMode: 'on', 'checks.provesNothing': 'warn', 'verify.unrelatedTrunkMoves': false, 'verify.landedReviews': false, 'verify.queueAccept': false, 'verify.reviewFolder': true, 'verify.requireRowRewrite': false, 'resume.adoptOrphans': false, 'verify.composeAtAdmission': false, 'verify.familyRelaxAt': null,
-  'flakes.rerun': false, 'flakes.quarantine': false, 'rigor.budget': 400, 'rigor.autoDraft': true, 'cells.cache': false, 'cells.shimMaxAgeDays': 7, 'cells.plan': null, 'relay.outbox': true, 'relay.board': null,
-  submitGate: null, submitDeferAbove: null, confinedImportSelection: null, landingShards: 1, 'landing.publish': null, 'landing.pauseOnRed': false, 'landing.manualOverride': false, 'landing.perItem': true, 'landing.shardProof': false, 'landing.pipeline': false, 'landing.landedFromMain': false, 'landing.exactTreeCheck': false, 'landing.sprintBarTests': false, 'landing.ledgerMainReds': false, 'landing.priorityOrder': false, 'landing.adaptiveBatch': false, 'landing.first': null, 'landing.auditOnly': null, 'landing.environment': null, 'landing.trunkRemote': null, positiveControl: null, affectedTests: null, affectedSuites: null,
+  'flakes.rerun': false, 'flakes.quarantine': false, 'rigor.budget': 400, 'rigor.autoDraft': true, 'cells.cache': false, 'cells.shimMaxAgeDays': 7, 'cells.plan': null,
+  submitGate: null, submitDeferAbove: null, confinedImportSelection: null, landingShards: 1, 'landing.publish': null, 'landing.pauseOnRed': false, 'landing.manualOverride': false, 'landing.perItem': true, 'landing.shardProof': false, 'landing.pipeline': false, 'landing.landedFromMain': false, 'landing.exactTreeCheck': false, 'landing.sprintBarTests': false, 'landing.ledgerMainReds': false, 'landing.priorityOrder': false, 'landing.adaptiveBatch': false, 'landing.badges': false, 'landing.first': null, 'landing.auditOnly': null, 'landing.environment': null, 'landing.trunkRemote': null, positiveControl: null, affectedTests: null, affectedSuites: null,
   'inbox.keepUntilActed': false, 'inbox.escalateAfterMinutes': null, 'queue.contention': false, 'queue.contentionThreshold': 1,
   'health.sentinel': true, 'testConcurrency.browser': 2, approvers: null, 'claims.perSeat': null, 'claims.itemsInGate': false, 'claims.itemsInGateMax': 3, 'jobs.expediteMax': 3, 'claims.fileLease': false, 'claims.fileLeaseHubs': [], 'seat.checkpoints': false,
 };
@@ -89,13 +88,10 @@ function checkedValue(key, value, fallback) {
   if (value !== null && (expected === 'array' ? !Array.isArray(value) : expected !== 'object' && typeof value !== expected)) {
     throw new Refused('BAD_SETTINGS', `setting ${key} has an unsupported type; restore its documented value`);
   }
-  if (key === 'relay.excluded' && (!Array.isArray(value) || !value.every(entry => typeof entry === 'string'))) {
-    throw new Refused('BAD_SETTINGS', 'relay.excluded must be a list of repository paths');
-  }
   if (key.endsWith('.url') && value !== null) {
     let url;
-    try { url = new URL(value); } catch { throw new Refused('BAD_SETTINGS', 'restore the relay origin URL'); }
-    if (url.username || url.password || url.search || url.hash) throw new Refused('BAD_SETTINGS', 'relay origins cannot carry credentials or query parameters');
+    try { url = new URL(value); } catch { throw new Refused('BAD_SETTINGS', `restore ${key} to a URL`); }
+    if (url.username || url.password || url.search || url.hash) throw new Refused('BAD_SETTINGS', `${key} cannot carry credentials or query parameters`);
   }
   return safeValue(key, value);
 }
@@ -172,7 +168,7 @@ function settingError(key) {
     : `Restore ${key} to its documented value in pullboard.json.` };
 }
 
-/** Read machine configuration and credential presence without migrating legacy relay sessions. */
+/** Read machine configuration and credential presence. */
 function machineSettings(rows, { defaultViewPort, DEFAULT_VIEW_PORT }) {
   const file = machineSettingsFile();
   const raw = readObject(file);
@@ -181,17 +177,9 @@ function machineSettings(rows, { defaultViewPort, DEFAULT_VIEW_PORT }) {
   const context = { scope: 'machine', file, raw };
   for (const [key, fallback] of Object.entries(MACHINE_DEFAULTS)) add(rows, context, key, fallback);
   add(rows, context, 'view.port', DEFAULT_VIEW_PORT, { value: defaultViewPort(), source: environment.get('PULLBOARD_VIEW_PORT') === undefined ? 'built-in' : 'environment:PULLBOARD_VIEW_PORT', origin: environment.get('PULLBOARD_VIEW_PORT') === undefined ? 'default' : 'configured' });
-  const relayFile = join(environment.get('PULLBOARD_HOME') || join(homedir(), '.pullboard'), 'relay-machine', 'state.json');
-  const relay = readObject(relayFile);
-  const relayContext = { scope: 'machine', file: relayFile, raw: { relay } };
-  add(rows, relayContext, 'relay.autoLink', false);
-  add(rows, relayContext, 'relay.excluded', []);
-  add(rows, relayContext, 'relay.owner.account', null, { value: relay.owner?.account ?? relay.session?.account, origin: relay.owner?.account !== undefined || relay.session?.account !== undefined ? 'configured' : 'default' });
-  add(rows, relayContext, 'relay.owner.url', null, { value: relay.owner?.url ?? relay.session?.url, origin: relay.owner?.url !== undefined || relay.session?.url !== undefined ? 'configured' : 'default' });
-  add(rows, relayContext, 'relay.session.token', 'not set', { secret: true });
 }
 
-/** Project every supported repository setting plus its board's relay connection configuration. */
+/** Project every supported repository setting. */
 function repositorySettings(rows, board, { performanceCores }) {
   const info = repoInfo(board.root);
   const file = join(info.root, 'pullboard.json');
@@ -206,22 +194,6 @@ function repositorySettings(rows, board, { performanceCores }) {
     add(rows, context, key, fallback, { value, origin: key === invalidKey ? 'configured' : origin,
       ...(key === invalidKey ? { error: settingError(key) } : {}) });
   }
-  const relayFile = join(info.commonDir, 'pullboard', 'relay.json');
-  const relay = readObject(relayFile);
-  const deletedFile = join(info.commonDir, 'pullboard', 'relay-deleted.json');
-  const relayContext = { scope: 'board', board: board.id, root: info.root, file: relayFile, raw: { relay } };
-  add(rows, { ...relayContext, file: deletedFile }, 'relay.deleted', false, { value: fileSystem.exists(deletedFile), origin: fileSystem.exists(deletedFile) ? 'configured' : 'default' });
-  for (const [key, fallback] of Object.entries({ 'relay.url': null, 'relay.board': null, 'relay.agent': null, 'relay.personReauth': false, 'relay.keyStorage': null })) add(rows, relayContext, key, fallback);
-  const environmentToken = environment.get('PULLBOARD_RELAY_TOKEN');
-  add(rows, relayContext, 'relay.token', 'not set', { secret: true, value: environmentToken ?? relay.token,
-    source: environmentToken === undefined ? relayFile : 'environment:PULLBOARD_RELAY_TOKEN', origin: environmentToken === undefined && !relay.token ? 'default' : 'configured' });
-  add(rows, relayContext, 'relay.agentTokens', 'not set', { secret: true, value: Object.values(relay.agentTokens ?? {}).some(value => typeof value?.token === 'string' && value.token.length > 0) });
-  const keyFile = join(environment.get('PULLBOARD_HOME') || join(homedir(), '.pullboard'), 'relay-keys', board.id + '.key');
-  const keyEnvironment = environment.get('PULLBOARD_RELAY_KEY');
-  add(rows, { ...relayContext, file: keyFile }, 'relay.key', 'not set', { secret: true,
-    value: fileSystem.exists(keyFile) || keyEnvironment !== undefined || relay.keyStorage === 'keychain',
-    origin: fileSystem.exists(keyFile) || keyEnvironment !== undefined || relay.keyStorage === 'keychain' ? 'configured' : 'default',
-    source: fileSystem.exists(keyFile) ? keyFile : keyEnvironment !== undefined ? 'environment:PULLBOARD_RELAY_KEY' : relay.keyStorage === 'keychain' ? 'system keychain' : keyFile });
 }
 
 /** Include board-owned line inputs in the existing read-only inventory, without exposing reasons or window evidence. */

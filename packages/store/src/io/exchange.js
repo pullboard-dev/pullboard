@@ -325,7 +325,7 @@ function hasOnlyInitCoordinator(db, names) {
     .every((table) => !db.prepare(`SELECT 1 FROM ${identifier(table)} LIMIT 1`).get());
 }
 
-/** Share the exact disposable init shape with pairing before it consumes a one-use code. */
+/** Whether the board still has only the disposable init shape: no items, moves or seats beyond its coordinator. */
 export function isInitialBoard(board) {
   return hasOnlyInitCoordinator(board.db, tableNames(board.db));
 }
@@ -353,10 +353,10 @@ export function restoreRelaySnapshot(board, document, sequence, expectedNativeDi
   const current = board.db.prepare('SELECT meta_value FROM board_meta WHERE meta_key=?').get('board_id')?.meta_value;
   const cursor = Number(board.db.prepare('SELECT meta_value FROM board_meta WHERE meta_key=?').get('relay_applied_sequence')?.meta_value ?? 0);
   if (meta.get('board_id') !== current || !Number.isSafeInteger(sequence) || sequence < cursor || String(sequence) !== meta.get('relay_applied_sequence')) {
-    throw new Refused('RELAY_SNAPSHOT', 'this checkpoint does not cover the current board and prefix; fetch a consistent relay snapshot or join by pairing');
+    throw new Refused('RELAY_SNAPSHOT', 'this checkpoint does not cover the current board and prefix; start from a full board export');
   }
   const engine = Number(meta.get('relay_engine_version'));
-  if (!Number.isSafeInteger(engine) || engine < 1) throw new Refused('RELAY_SNAPSHOT', 'this checkpoint has no supported engine version; upgrade pullboard or join by pairing');
+  if (!Number.isSafeInteger(engine) || engine < 1) throw new Refused('RELAY_SNAPSHOT', 'this checkpoint has no supported engine version; upgrade pullboard');
   if (engine > ENGINE_VERSION) throw new Refused('ENGINE_VERSION', `snapshot engine version ${engine} is newer than this pullboard engine version ${ENGINE_VERSION}; upgrade pullboard before applying the relay order`);
   const result = restoreDocument(board, document, true, expectedNativeDigest);
   importSeatObservations(board, document?.presentation?.state?.agents);

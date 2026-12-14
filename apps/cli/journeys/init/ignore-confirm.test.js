@@ -15,7 +15,6 @@ import {
 import { test } from 'node:test';
 import { fixture } from '../../tests/fixtures/init/ignore-box.js';
 import { SETUP_COMMIT_QUESTION } from '../../index.js';
-import { RELAY_OFFER_QUESTION } from '../../index.js';
 import {
   AGENT_SHELL_MARKERS,
   SSH_SHELL_MARKERS,
@@ -85,7 +84,7 @@ async function confirmSetupAfter(t, box, beforeEnter) {
     if (!entered && output.includes(SETUP_COMMIT_QUESTION.trim())) {
       entered = true; beforeEnter(); child.stdin.write('\r');
     }
-    if (!closed && (output.includes(RELAY_OFFER_QUESTION.trim()) || /pty-exit:\d+/u.test(output))) {
+    if (!closed && /pty-exit:\d+/u.test(output)) {
       closed = true; child.stdin.end();
     }
   });

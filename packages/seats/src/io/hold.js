@@ -101,7 +101,7 @@ export function takeCoordinator(board, { agentId, machine, name }, { atomic, log
   if (agentId !== COORDINATOR) throw new Refused('COORDINATOR_ONLY', 'only the coordinator takes over the coordinator; run pullboard takeover in the main checkout');
   const lineage = board.verifierStanding?.lineage;
   if (!lineage) {
-    throw new Refused('COORDINATOR_TAKEOVER', 'a linked board passes its coordinator between main checkouts; run pullboard takeover in the main checkout of a board linked with pullboard relay on');
+    throw new Refused('COORDINATOR_TAKEOVER', 'this board has no coordinator lineage to pass between main checkouts; run pullboard takeover in the main checkout');
   }
   return atomic(board, () => {
     const previous = coordinatorHolder(board);

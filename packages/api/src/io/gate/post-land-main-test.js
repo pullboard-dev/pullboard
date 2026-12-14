@@ -2,7 +2,7 @@
 
 import { itemPace } from '../../../../store/index.js';
 import { offerJob } from '../jobs.js';
-import { store } from './moves.js';
+import * as store from '../../../../store/index.js';
 
 /** The id prefix of a post-land test job; the landed tip follows it, so one tip holds one job. */
 export const POST_LAND_JOB_PREFIX = 'post-land:';

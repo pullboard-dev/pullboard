@@ -34,10 +34,9 @@ import {
   askedLaneNotes,
   proposeLanes,
   refreshInitPermissions,
-  relayOfferAtInit,
+  initQuestionMode,
 } from '../init.js';
 import { Refused } from '../../../../../packages/kernel/index.js';
-import { HOSTED_ORIGIN } from '../../../../view/index.js';
 import { gitSpawnSync } from '../../../../../packages/git/index.js';
 import { fileSystemAdapter } from '../../../../../packages/fs/index.js';
 
@@ -57,10 +56,13 @@ export function initNextLine(agentSession, { verbose = false } = {}) {
 
 /**
  * Describe the view without suggesting process termination, including when its port belongs to another program.
- * A running view is named by app.pullboard.dev, never its bare address, which opens only to a refusal without the key.
+ * The one exception is a view another Pullboard version left running that could not be stopped safely: only the
+ * person can stop it, so its line names the stop action.
+ * A running view is opened by pullboard view, which prints its private link; its bare address opens only to a refusal.
  */
 export function initViewLine(view, { verbose = false } = {}) {
-  if (['started', 'running'].includes(view.state)) return `Pullboard view is running; open ${HOSTED_ORIGIN} to see your board.${verbose && view.log ? ` Log: ${view.log}` : ''}`;
+  if (view.state === 'old') return view.message;
+  if (['started', 'running'].includes(view.state)) return `Pullboard view is running; run pullboard view to open your board.${verbose && view.log ? ` Log: ${view.log}` : ''}`;
   if (view.state === 'busy') return `Port ${view.port} is in use; the background view did not start.`;
   if (view.state === 'failed') return verbose
     ? `The background view did not start: ${view.message}${view.log ? ` (log: ${view.log})` : ''}`
@@ -214,7 +216,7 @@ export async function finishInitCommit(plan, { io, yes, landed, permissions }) {
   if (!changed.length) return { state: 'unchanged', files: [], skipped };
   const paths = changed.map(([name]) => name);
   let accepted = Boolean(yes);
-  if (!accepted && !io.json && relayOfferAtInit({ enabled: true, shared: false, stdin: io.stdin, stdout: io.stdout }) === 'ask') {
+  if (!accepted && !io.json && initQuestionMode({ stdin: io.stdin, stdout: io.stdout }) === 'ask') {
     io.say('Pullboard setup files: ' + paths.join(', '));
     const answer = await askCommit(io);
     accepted = answer !== null && ['', 'y', 'yes'].includes(answer.trim().toLowerCase());

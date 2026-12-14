@@ -232,7 +232,7 @@ test('stats.ledger.a-coordinator-subagent-driving-a-seat: a coordinator subagent
   const rows = [
     { type: 'user', timestamp: iso(T0), cwd: main, message: { role: 'user', content: 'loop as sonnet-15' } },
     { type: 'assistant', timestamp: iso(T0 + 1_000), cwd: main, message: { id: 'a1', model: BUILDER_MODEL, usage,
-      content: [{ type: 'tool_use', id: 'u1', name: 'Bash', input: { command: '~/pbseat/coord/seat-sonnet-15.sh pullboard claim 7' } }] } },
+      content: [{ type: 'tool_use', id: 'u1', name: 'Bash', input: { command: '~/bin/seat-sonnet-15.sh pullboard claim 7' } }] } },
     { type: 'user', timestamp: iso(T0 + 2_000), cwd: main, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'u1', content: 'ok' }] } },
     { type: 'assistant', timestamp: iso(T0 + 3_000), cwd: main, message: { id: 'a2', model: BUILDER_MODEL, usage,
       content: [{ type: 'tool_use', id: 'u2', name: 'Bash', input: { command: `cd "${main}-opus-4-item-8" && pullboard submit 8` } }] } },

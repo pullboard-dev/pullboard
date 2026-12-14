@@ -6,7 +6,6 @@ import { listProjects } from "../../../seats/index.js";
 import { loadConfig } from "../../../config/index.js";
 import { healthSentinelEnabled } from "../../../config/index.js";
 import { lapsedSweepEnabled } from "../../../config/index.js";
-import { startRelayCanaryWatch } from "../../../link/index.js";
 import { environmentAdapter } from "../../../env/index.js";
 
 /** Ten minutes is the declared background cadence, not a test performance budget. */
@@ -57,17 +56,11 @@ function refreshBoard(cli, root, signal, words = ['sentinel', 'run', '--health-o
   });
 }
 
-/** Run the configured ordinary canary command; a failed round trip is a recorded observation. */
-function refreshCanary(cli, root, signal) {
-  return refreshBoard(cli, root, signal, ['relay', 'canary', 'run', '--json'], true);
-}
-
 /** Start after the view listens; `cli` is the CLI entry each scan child runs, named by the caller so this package reaches no app; `recover` replaces a landing worker whose pid died mid-batch (#2912, passed in by the view so this cell imports no landing code); scans use the ordinary sentinel command so each board's off switch and ordering apply. */
 export function startServeSentinel({ projectRoot, cli, run = (root, signal, words, degradedIsExpected) => refreshBoard(cli, root, signal, words, degradedIsExpected), projects = listProjects,
-  every = setInterval, cancel = clearInterval, enabled = sentinelRunsFor, onError = () => {}, runCanary = (root, signal) => refreshCanary(cli, root, signal), canary = startRelayCanaryWatch, recover = async () => false, liveEvery = setInterval, liveCancel = clearInterval,
+  every = setInterval, cancel = clearInterval, enabled = sentinelRunsFor, onError = () => {}, recover = async () => false, liveEvery = setInterval, liveCancel = clearInterval,
   audit = (root, signal) => run(root, signal, ['waits', 'record', '--json'], true),
   lapsedOn = lapsedSweepEnabled, lapse = (root, signal) => run(root, signal, ['sentinel', 'run', '--lapsed-only', '--json']) } = {}) {
-  const canaryWatch = canary({ run: (config, { io }) => runCanary(config.root, io.relaySignal), onError });
   const lifetime = new AbortController();
   let pending = null;
   /** Never start a second scan while the prior one or shutdown is still in flight. */
@@ -137,7 +130,7 @@ export function startServeSentinel({ projectRoot, cli, run = (root, signal, word
     /** Stop the interval and wait for the exact active child to finish shutting down. */
     async close() {
       cancel(timer); liveCancel(liveness); liveCancel(waits); liveCancel(lapses); lifetime.abort();
-      await Promise.all([pending, recovering, auditing, lapsing, canaryWatch.close()]);
+      await Promise.all([pending, recovering, auditing, lapsing]);
     },
   };
 }

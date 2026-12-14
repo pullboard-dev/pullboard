@@ -5,6 +5,8 @@ import { gateJobRequest } from '../../../src/io/submit/pull.js';
 import { proofRunnerNote } from '../../../src/io/submit/pull.js';
 import { submitAckLines } from '../../../src/io/submit/pull.js';
 import { proofShardPlan } from '../../../src/io/submit/pull.js';
+import { timedProofParts } from '../../../src/io/submit/pull.js';
+import { mergeProofPhases } from '../../../src/io/submit/pull.js';
 
 const START = 'receipt.analysis = {';
 const END = 'admission: analysis.admission ?? null };';
@@ -160,4 +162,70 @@ test('cli.io-submit-pull.shard-plan-env: clause 2: a shard run with input.shard.
   assert.equal('PULLBOARD_SHARD_PLAN' in build({}), false);
   assert.equal('PULLBOARD_SHARD_PLAN' in build(null), false);
   assert.equal('PULLBOARD_SHARD_PLAN' in build({}, '{"browser":true,"gui":true}'), false);
+});
+
+test('cli.io-submit-pull.timing-split-composed: clause 1: a composed gate runs the proof files that declare no timing in one part beside the check, then each declared timing file in a proof part of its own, one at a time with nothing else running, and pushes one proof phase [C7,#13168]', async () => {
+  const parts = timedProofParts(PLAN, ['b.test.js', 'other.test.js'], ['a.test.js', 'b.test.js']);
+  assert.deepEqual(parts, [
+    { files: ['a.test.js', 'c.test.js'], command: "node --test './a.test.js' './c.test.js'", selected: ['a.test.js'], timing: false },
+    { files: ['b.test.js'], command: "node --test './b.test.js'", selected: ['b.test.js'], timing: true },
+  ]);
+  assert.equal(timedProofParts(PLAN, [], null), null);
+  assert.equal(timedProofParts({ ...PLAN, selection: { full: true } }, ['b.test.js'], null), null);
+  assert.equal(timedProofParts({ proofFiles: PLAN.proofFiles }, ['b.test.js'], null), null);
+  assert.deepEqual(timedProofParts({ ...PLAN, proofFiles: ['b.test.js'] }, ['b.test.js'], null).map(part => part.timing), [true]);
+  const { input } = gateJobRequest(ENTRY_REQUEST);
+  assert.ok(input.entry.includes('function timedProofParts(') && input.entry.includes('function mergeProofPhases('), 'the entry carries both parts helpers');
+  const from = input.entry.indexOf('const parts = receipt.composed'), to = input.entry.indexOf('} else receipt.phases.push(...await Promise.all', from);
+  assert.ok(from > 0 && to > from, 'the entry splits a composed proof before its ordinary phases');
+  const branch = new Function('receipt', 'plan', 'timing', 'selected', 'input', 'PATH', 'runPhase', 'timedProofParts', 'mergeProofPhases',
+    `return (async () => { ${input.entry.slice(from, to)} } return receipt; })();`);
+  const plan = { ...PLAN, proofCommand: 'node --test a b c' };
+  const events = [];
+  let active = 0, release;
+  // The check and the rest end only once both have started, so a part that starts after them saw both end.
+  const bothStarted = new Promise(resolve => { release = resolve; });
+  const runPhase = async (role, command, PATH, selected, label = role) => {
+    events.push({ label, command, alone: active === 0 });
+    active += 1;
+    if (label === 'check' || label === 'proof') { if (active === 2) release(); await bothStarted; }
+    active -= 1;
+    return { role, command, status: 0, bytes: 1, counts: { passed: 1, failed: 0, skipped: 0 } };
+  };
+  const composed = await branch({ composed: { main: 'm' }, phases: [] }, plan, ['b.test.js'], null, { check: 'node --test check.test.js' }, '/p', runPhase, timedProofParts, mergeProofPhases);
+  assert.deepEqual(events.map(event => event.label), ['check', 'proof', 'proof-timing-1']);
+  assert.equal(events[2].alone, true, 'the timing part starts when the check and the rest have ended');
+  assert.equal(events[2].command, "node --test './b.test.js'");
+  assert.deepEqual(composed.phases.map(phase => phase.role), ['check', 'proof']);
+  assert.deepEqual(composed.phases[1].counts, { passed: 2, failed: 0, skipped: 0 });
+  events.length = 0;
+  const plain = await branch({ phases: [] }, plan, ['b.test.js'], null, { check: 'true' }, '/p', runPhase, timedProofParts, mergeProofPhases);
+  assert.deepEqual(events, [], 'an uncomposed gate leaves the split to its shards');
+  assert.deepEqual(plain.phases, []);
+});
+
+test('cli.io-submit-pull.timing-merge-proof: clause 1: the merged proof phase is red when any part is, sums the counts, and keeps every part\'s failures, errors, outcomes, runtimes and ledger rows [C7,#13168]', () => {
+  const green = { role: 'proof', command: 'rest', status: 0, signal: null, bytes: 10, tail: 'green tail', counts: { passed: 5, failed: 0, skipped: 1 },
+    testOutcomes: [{ file: 'a.test.js', name: 'a', passed: true }], testRuntimes: [{ file: 'a.test.js' }], ledger: { contexts: ['x', 'y'], files: [['a.test.js', 'k1', 1, 'pass']], omitted: 1 } };
+  const red = { role: 'proof', command: 'timed', status: 1, signal: null, bytes: 4, tail: 'red tail', counts: { passed: 0, failed: 1, skipped: 0 },
+    failures: [{ file: 'b.test.js', name: 'b' }], failureSignatures: ['s'], errors: [{ file: 'b.test.js', name: 'b', error: 'over the bar' }], errorCount: 1, kept: 'proof-timing-1.log',
+    testOutcomes: [{ file: 'b.test.js', name: 'b', passed: false }], ledger: { contexts: ['y'], files: [['b.test.js', 'k2', 0, 'fail']], omitted: 0 } };
+  const merged = mergeProofPhases([green, red]);
+  assert.equal(merged.status, 1);
+  assert.equal(merged.tail, 'red tail');
+  assert.equal(merged.kept, 'proof-timing-1.log');
+  assert.equal(merged.command, 'rest ; timed');
+  assert.equal(merged.bytes, 14);
+  assert.deepEqual(merged.counts, { passed: 5, failed: 1, skipped: 1 });
+  assert.deepEqual(merged.failures, [{ file: 'b.test.js', name: 'b' }]);
+  assert.deepEqual(merged.failureSignatures, ['s']);
+  assert.equal(merged.errorCount, 1);
+  assert.deepEqual(merged.testOutcomes.map(row => row.file), ['a.test.js', 'b.test.js']);
+  assert.deepEqual(merged.testRuntimes, [{ file: 'a.test.js' }]);
+  assert.deepEqual(merged.ledger, { contexts: ['y'], files: [['a.test.js', 'k1', 0, 'pass'], ['b.test.js', 'k2', 0, 'fail']], omitted: 1 });
+  const both = mergeProofPhases([green, { ...green, command: 'timed', testOutcomes: null, counts: null }]);
+  assert.equal(both.status, 0);
+  assert.equal('counts' in both, false, 'a part with no counts leaves the total unknown');
+  assert.equal('testOutcomes' in both, false, 'outcomes ride whole or not at all');
+  assert.equal(mergeProofPhases([red]), red);
 });

@@ -18,6 +18,14 @@ import { tellAnswerImplications } from "../../../../../state/index.js";
 import { insertShout } from "../shout.js";
 import { persistShout } from "../shout.js";
 import { TYPED_REQUEST_CAUSES } from "../../requests.js";
+import { DECISION_HOLD_ENGINE } from "../../../../../state/light.js";
+import { forgetHoldMaintenance } from "../../../logic/board/holds.js";
+import { readBoardMeta } from "../meta.js";
+import { deleteBoardMeta } from "../meta.js";
+import { setItem } from "../../board.js";
+import { DECISION_HOLD_KEY } from "../shout.js";
+import { DECISION_HELD_ITEMS_KEY } from "../shout.js";
+import { decisionHoldReason } from "../shout.js";
 
 /**
  * Answer an open decision addressed to the caller, delivering passed-up answers to the asker (B27).
@@ -54,12 +62,42 @@ export function answerDecision(board, id, { agentId, text, lanes, asPerson = fal
     const provenance = answerProvenance(board, { agentId, asPerson: personAnswer, text, origin, rationale });
     if (!personAnswer && leadOwnsDecision(board, ask, agentId)) insertShout(board, { from, to: COORDINATOR, text: `Lane decision #${id}: ${String(text).trim()}`, lanes, detail: { messageKind: 'decision' } });
     const answerId = tellAnswerImplications(board, (by, itemId, fact) => logEvent(board, by, 'fact', itemId, fact), insertShout(board, { from, to: ask.shout_from, text, lanes, answers: id, channel, ...(addressedItem === null ? {} : { item: addressedItem }), detail: { ...(implies?.length ? { implies } : {}), ...(supersedes !== null ? { supersedes } : {}), ...(provenance ? { provenance } : {}), ...(cause === undefined ? {} : { cause }) } }), { seed: impliesId, implies, supersedes, from, person: PERSON });
+    liftDecisionHolds(board, id, from);
     if ((personAnswer || agentId === COORDINATOR && isLaneEscalation(board, ask)) && ask.shout_answers !== null) {
       const original = getShout(board, ask.shout_answers);
       insertShout(board, { from, to: original.shout_from, text: `${personAnswer ? 'Person' : 'Coordinator'} answered #${id}: ${String(text).trim()}`, lanes, answers: original.shout_id, channel, ...(shoutItemId(original.shout_to) === null ? {} : { item: shoutItemId(original.shout_to) }) });
     }
     return answerId;
   });
+}
+
+/**
+ * Lift the holds one answered decision placed, in the caller's transaction, and no other hold: an item whose hold was
+ * lifted or replaced since the decision keeps the hold it has now. Below the engine that introduced decision holds it
+ * does nothing, so older logs replay as they were written (GitHub #44) [B21,B27,C7,H16].
+ *
+ * @param {any} board
+ * @param {number} id the answered decision's shout id
+ * @param {string} by who answered
+ * @returns {number[]} the items whose hold was lifted
+ */
+function liftDecisionHolds(board, id, by) {
+  if ((board.executionEngineVersion ?? ENGINE_VERSION) < DECISION_HOLD_ENGINE) return [];
+  const listed = readBoardMeta(board.db, `${DECISION_HELD_ITEMS_KEY}${id}`);
+  if (listed === undefined) return [];
+  const reason = decisionHoldReason(id);
+  const lifted = [];
+  for (const item of JSON.parse(listed)) {
+    if (readBoardMeta(board.db, `${DECISION_HOLD_KEY}${item}`) !== String(id)) continue;
+    deleteBoardMeta(board.db, `${DECISION_HOLD_KEY}${item}`);
+    if (board.db.prepare('SELECT item_hold_reason FROM item WHERE item_id=?').get(item)?.item_hold_reason !== reason) continue;
+    setItem(board, item, { item_hold_reason: null, item_hold_by: null, item_hold_at: null });
+    forgetHoldMaintenance(board, item);
+    logEvent(board, by, 'unhold_item', item, { reason, decision: id });
+    lifted.push(item);
+  }
+  deleteBoardMeta(board.db, `${DECISION_HELD_ITEMS_KEY}${id}`);
+  return lifted;
 }
 
 /**

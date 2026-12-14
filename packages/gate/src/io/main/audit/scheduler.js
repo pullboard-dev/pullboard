@@ -20,7 +20,7 @@ import {
 } from '../../../../../git/index.js';
 import {
   withFileLock,
-} from '../../../../../outbox/index.js';
+} from '../../../../../fs/index.js';
 import {
   spawnReachable,
 } from '../../../../../jobs/index.js';

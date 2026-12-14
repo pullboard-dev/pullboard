@@ -426,7 +426,7 @@ test('cli.journeys-test-resources.every-test-file-that-launches-chrome: clause 4
   const undeclared = launching.filter(file => !declared.has(file));
   assert.deepEqual(undeclared, [], `make the first line of each ${BROWSER_MARKER}`);
   // The freeze deleted shout/journeys/auth, relay/relay-pairing and relay/hosted/shapes (#8151, #8154); the named files left are checked.
-  for (const file of ['packages/gate/tests/stable.test.js', 'packages/gate/tests/fixtures/cockpit/probe.mjs', 'packages/kernel/tests/logic/seal.test.js', 'docs/shots/shots.test.js']) {
+  for (const file of ['packages/gate/tests/stable.test.js', 'packages/gate/tests/fixtures/cockpit/probe.mjs', 'packages/docs/tests/shots/shots.test.js']) {
     assert.equal(declaresBrowser(readFileSync(join(repository, file), 'utf8')), true, `${file} launches Chrome and declares it`);
   }
 });

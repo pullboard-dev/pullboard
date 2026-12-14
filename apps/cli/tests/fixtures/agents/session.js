@@ -77,7 +77,7 @@ export async function project() {
   assert.equal(added.status, 0, `${added.stdout}${added.stderr}`);
   const web = join(box.dir, 'web-agent');
   box.git(repo, 'worktree', 'add', '-q', web, '-b', 'web/session');
-  const joined = (await box.inProcess(web, ['join', 'web', '--family', 'Fixture-Builder', '--route', 'strong'], { agent: false }));
+  const joined = (await box.inProcess(web, ['join', 'web', '--family', 'Fixture-Builder', '--level', 'strong'], { agent: false }));
   assert.equal(joined.status, 0, `${joined.stdout}${joined.stderr}`);
   return { ...box, repo, web, boardFile: resolve(repo, box.git(repo, 'rev-parse', '--git-common-dir'), 'pullboard', 'board.sqlite') };
 }

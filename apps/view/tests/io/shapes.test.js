@@ -53,9 +53,9 @@ test('view.x-io-shapes.clause-2-chips-and-buttons-have-4: clause 2: chips and bu
 });
 
 test('view.x-io-shapes.clause-2-floating-panels-menus-palette-dialogs: clause 2: floating panels (menus, palette, dialogs, find results) keep the shadow and 8 px corners [N26]', () => {
-  for (const selector of [':root[data-nav] .acct-menu', ':root[data-nav="top"] .tab-menu', '.projpop', '.pal-box', '.pal-help', '.find-results', '.spec-reason-dialog']) {
+  for (const selector of [':root[data-nav="top"] .tab-menu', '.projpop', '.pal-box', '.pal-help', '.find-results', '.spec-reason-dialog']) {
     const body = rule(selector);
     assert.equal(decl(body, 'box-shadow'), 'var(--shadow-float)', `${selector} floats`);
   }
-  for (const selector of [':root[data-nav] .acct-menu', ':root[data-nav="top"] .tab-menu', '.projpop', '.pal-box', '.pal-help', '.spec-reason-dialog']) assert.equal(decl(rule(selector), 'border-radius'), 'var(--radius-float)', `${selector} has 8 px corners`);
+  for (const selector of [':root[data-nav="top"] .tab-menu', '.projpop', '.pal-box', '.pal-help', '.spec-reason-dialog']) assert.equal(decl(rule(selector), 'border-radius'), 'var(--radius-float)', `${selector} has 8 px corners`);
 });

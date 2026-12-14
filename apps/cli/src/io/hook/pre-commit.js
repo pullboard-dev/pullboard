@@ -64,10 +64,8 @@ export async function preCommitHook(io, ctx, info, first, hookRead, rowDecisions
   // A composed run's fixers already ran against the real index, so the checked bytes are the committed bytes (#2593).
   if (process.env.PULLBOARD_HOOK_COMPOSED !== '1') [...applyFixers(info.root, ctx.config.fix), ...fixStagedImportBindings(info.root)].forEach((note) => io.err(`pullboard pre-commit: ${note}`));
   if (process.env.PULLBOARD_HOOK_COMPOSED === 'fix') return 0;
-  // A boardless clone with board.url set is a seat whose lane the served board names, never the coordinator [P7].
-  const remoteSeat = existsSync(ctx.file) ? null : await (await import('../remote/board.js')).remoteHookSeat(info.root);
-  const isMain = info.isMain && !remoteSeat;
-  const agent = remoteSeat ?? (isMain ? null : hookRead(ctx, (board) => (store.agentAt(board, info.root) ?? itemFolderIdentity(board, info.root)?.agent)
+  const isMain = info.isMain;
+  const agent = (isMain ? null : hookRead(ctx, (board) => (store.agentAt(board, info.root) ?? itemFolderIdentity(board, info.root)?.agent)
     ?? (first === 'pre-merge-commit' ? submitHandoffHookActor?.(ctx, board) : null)));
   // The landing door loads only when a landing batch names this checkout, so an ordinary commit never pays for its graph [C7,#8841].
   const batches = hookRead(ctx, (board) => landingBatchesAt(board, info.root)) ?? [];

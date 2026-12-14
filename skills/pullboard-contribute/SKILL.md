@@ -5,7 +5,7 @@ description: Write a contribution record for an outside issue or pull request, r
 
 # Write a contribution record
 
-A record is 2-3 short sentences for people, then strict YAML for machines (RFC 0009).
+A record is 2-3 short sentences for people, then strict YAML for machines, in the format CONTRIBUTING.md sets out.
 
 - Never put a secret in a record. Redact before you write.
 - Never submit a record that `pullboard contribute check` refuses.

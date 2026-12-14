@@ -9,6 +9,7 @@ export { recordCapacityWeek, capacityWeeks } from './src/io/board/capacity-week.
 export { writeBoardMeta, readBoardMeta, deleteBoardMeta, deleteBoardMetaWithPrefix, listBoardMetaWithPrefix } from './src/io/board/meta.js';
 export { migrateEventLogVersion } from './src/io/board/event/log/migrate.js';
 export { afterBoardWrite, atomic, logEvent, writeOrigin } from './src/io/board/event/log.js';
+export { HEALTH_SCANS_KEPT, pruneHealthScans } from './src/io/board/event/log.js';
 export { appendMark } from './src/io/board/mark.js';
 export { agentAbilities } from './src/io/needs.js';
 export { reviewFamilyRelaxation } from './src/io/board/review/family.js';
@@ -33,12 +34,6 @@ export { setAfterGate } from './src/io/board/item/after-gate.js';
 export { afterGateReport } from './src/io/board/item/after-gate-report.js';
 export { recordAfterGateClaim, recordAfterGateRebuild } from './src/io/board/item/after-gate-report.js';
 export * from "./light.js";
-export { boardLinkEnvelope, boardLinkEnvelopeDigest, boardLinkDeliveryReceipt, createBoardLinkCapability } from './src/io/board/link/envelope.js';
-export { createBoardLinkFileTransport, createBoardLinkRelayTransport, deliverBoardState, resendPendingBoardStates, receiveBoardState, readReceivedBoardState } from './src/io/board/link/relay.js';
-export { announceItemState } from './src/io/board/link/announce.js';
-export { regressedIds } from './src/io/board/link/regress.js';
-export { createSshBoardLinkAuthority, boardHasSigner } from './src/io/board/link/ssh.js';
-export { approveBoardLink, verifyBoardLink, revokeBoardLink, readBoardLinks, applyBoardLink, commitVerifiedBoardLink, authorizeBoardLink, boardStateAnnouncement, discloseBoardState, resolveBoardReference, boardItemReference } from './src/io/board/link.js';
 export { boardMembersDocument, boardMembersBytes, readBoardMembers, setBoardMembers } from './src/io/board/members.js';
 export { migrate, schemaDigest, boardStanding, boardIsCurrent, reportDrift, recordSchemaStamp, schemaMissing, writeRefused, guardsMatchStoredStamp, priorShapeMatchesStoredStamp } from './src/io/board/migrate.js';
 export { PERSON, now, isHeld, current, reviewReleasesSinceSubmit, boardId, getItem, itemHold, listItems, itemsInStatus, reviewHolder, reviewQueueBreakdown, reviewQueue, openDecisions, unreadCount, events, itemThread, itemThreads, laneHold, laneHolds, rowDrafts, UNREAD_SQL, agentAt, agentById, agentModel, agentLaneLocked, withModel, listAgents, KEY, validBaseline, canonicalBaseline, specApprovalBaselineExists, specApprovalBaseline, sentinelDraftNeeds, sentinels, ReadNeedsWrite, ensureCoordinator, relatedItems, proofReceipts, agentActivity, agentParent, closeBoard, holdReadConnections, openBoardForRead, openBoardReadOnly, readEventLogVersion, systemClock, stats, acceptedVerdict, verdictReviewProblem, verdictReads, verdictsFor, rowDecisions } from './src/io/board/query.js';
@@ -63,16 +58,17 @@ export { exportBoard, semanticBoardDigest, isInitialBoard, importBoard, restoreR
 export { gitOut, fileVersions, committedIds } from './src/io/history.js';
 export { normalizeCheckBaseline, saveCheckBaseline, knownGreenBaseline, guardGreenCheck } from './src/io/baseline/check.js';
 export { remeasureCandidates } from './src/logic/board/item/baseline.js';
+export { readReceivedBoardState } from './src/logic/board/link.js';
 export { ownersOf, linkKnownMainReworks, requireKnownMainReworks, unownedMainReds, ambiguousMainReds, splitAmbiguousMainReds, mainRedBaselinesToRetake, mainRedItemCases } from './src/logic/known/main/reworks.js';
 export { recordKnownMainStatic } from './src/io/board/fact.js';
-export { BASELINE_RECEIPT, pullboardHome, relayMachineDirectory, relayMachineStateFile, relayKeyDirectory, relayLinkFile, gitSyncLinked, relayDeletedFile, relayFiles, relayStateExists, baselineReceiptDirectory, syncMayAct } from './src/io/home.js';
+export { BASELINE_RECEIPT, pullboardHome, relayLinkFile, gitSyncLinked, baselineReceiptDirectory, syncMayAct } from './src/io/home.js';
 export { mainRedBuildRouting } from './src/io/routing.js';
 export { memoryHeldRuns } from './src/io/memory.js';
 export { buildLocalBoardState, stateProofStats, dependencyIds, stateFileInputs, fileRevision } from './src/io/board/state.js';
 export { nativeStateClockWindow, nativeStateClockMatches, idleEntry } from './src/logic/clock.js';
 export { applyOutsideIntake, approveOutside as outside_store_approveOutside } from './src/io/outside.js';
 export { boundProofReceipt, proofRunReceipt, refuseLongShout } from './src/io/receipts.js';
-export { SEAT_LIVE_WINDOW_MS, heartbeatSeat, importSeatObservations, withSeatPresence, withLocalSeatPresence, seatGone } from './src/io/presence.js';
+export { SEAT_LIVE_WINDOW_MS, heartbeatSeat, importSeatObservations, withSeatPresence, withLocalSeatPresence, seatGone, readPresenceSidecar } from './src/io/presence.js';
 export { sourceAdvanceReturnProblem } from './src/logic/advance.js';
 export { startDiffers, completeDiffers } from './src/io/submit/handoff/retry.js';
 export { commitDiffers } from './src/io/submission.js';
@@ -97,7 +93,7 @@ export { stepAsideKey, stepAsideCount, countLeaseLapse, clearStepAside } from '.
 export { COORDINATION_SHOUT, itemShoutTarget, itemShoutReader, shoutMatchesAudience, UNREAD_SHOUT_SQL, unreadShoutBindings, checkEvidence } from './src/logic/board/audience.js';
 export { workerInboxSeats, workerInboxQuery } from './src/logic/board/worker.js';
 export { holdUntilKind, rememberHoldCondition, rememberHoldOwner, itemHoldOwner, forgetHoldMaintenance, liftConditionalHold } from './src/logic/board/holds.js';
-export { HEALTH_SHOUT_CAP, hasPendingCpuNotices, hasPendingDispatchNotices, normalizedHealthFindings, healthFindingIdentity, healthFindingNotice, healthTargets, deliverHealthNotices } from './src/logic/board/receipts.js';
+export { HEALTH_SHOUT_CAP, HEALTH_FINDINGS_CAP, hasPendingCpuNotices, hasPendingDispatchNotices, normalizedHealthFindings, cappedHealthFindings, healthNoticeAwaitsAnswer, healthFindingIdentity, healthFindingNotice, healthTargets, deliverHealthNotices } from './src/logic/board/receipts.js';
 export { MISSED_AFTER, cadenceMs, recurringJobs, recurringRoundDue, missedJobFindings } from './src/logic/board/jobs.js';
 export { releaseClaim } from './src/logic/board/claim.js';
 export { staleClaimRelease } from './src/logic/board/stale/claim.js';
@@ -110,8 +106,6 @@ export { CAUSE_FORMS, causeProblem, requireNeverAgain, testCause, isMergeConflic
 export { prepareClaim as board_claim_prepareClaim, claim as board_claim_claim, claimsPerSeat, claimAdmission, runnerSlotsSnapshot, claimRows } from './src/io/board/claim.js';
 /** The verdict reads a verify prepares before the write lock, loaded at the call so the front door does not load verify.js for every importer [C7,#10868]. */
 export async function prepareVerdictFacts(...call) { return (await import('./src/io/board/verify.js')).prepareVerdictFacts(...call); }
-/** Tell the parent boards that wait on a verified item its new state, loaded at the call so the front door does not load verify.js for every importer [E32,B24]. */
-export async function announceVerdict(...call) { return (await import('./src/io/board/verify.js')).announceVerdict(...call); }
 export { writeBoardCommand } from './src/io/board/write.js';
 export { boardWriteSnapshot, requireBoardWriteSnapshot, acknowledgeOwnWrites } from './src/io/board/write/preparation.js';
 export { insertItem } from './src/io/board/add.js';
@@ -143,7 +137,7 @@ export { createItemSlice } from "./src/io/board/item/slice.js";
 
 export { nextIdleChanged } from './src/io/board/record/idle.js';
 
-export { prepareSubmit, sealStrictRenames, clauseInspectionNotes, fileEdgeFollowUp, recordedBaseRows } from './src/io/board/submit.js';
+export { prepareSubmit, sealStrictRenames, clauseInspectionNotes, gateTickNotes, fileEdgeFollowUp, recordedBaseRows } from './src/io/board/submit.js';
 export { checkpointBoard, BOARD_WAL_LIMIT_BYTES } from './src/io/board/checkpoint.js';
 
 export { endedSubmitHandoff, handoffRecord, handoffRecords } from './src/io/submit/handoff/records.js';

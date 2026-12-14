@@ -186,9 +186,32 @@ function commitsByTree(root) {
   return trees;
 }
 
+/** The leading-comment tag a test file declares an exclusive timing runner with; spelled here so the board API adds no edge to the gate cell. */
+const TIMING_TAG = /^[ \t]*\*?[ \t]*@pullboard-test-timing[ \t]*\r?$/mu;
+
+/**
+ * Whether a file at a commit declares @pullboard-test-timing in its leading comments, read as the gate's timing reader
+ * reads them: comments before the first code line only, so a tag in code or a string never counts. A file git cannot
+ * read never counts.
+ */
+function declaresTiming(root, commit, file) {
+  const read = root ? tryGit(root, ['--no-replace-objects', 'cat-file', 'blob', `${commit}:${file}`]) : { status: 1, stdout: '' };
+  if (read.status !== 0) return false;
+  let remaining = read.stdout.replace(/^#![^\n]*(?:\n|$)/u, '').trimStart();
+  while (remaining.startsWith('/*') || remaining.startsWith('//')) {
+    const block = remaining.startsWith('/*');
+    const end = block ? remaining.indexOf('*/', 2) : remaining.indexOf('\n');
+    if (block && end < 0) return false;
+    if (TIMING_TAG.test(remaining.slice(2, end < 0 ? remaining.length : end))) return true;
+    remaining = end < 0 ? '' : remaining.slice(end + (block ? 2 : 1)).trimStart();
+  }
+  return false;
+}
+
 /**
  * Offer every queued main-test job to the runner queue: name the main commit holding its tree as its candidate and
- * base, and write its offered step with the argv a runner runs there. A job whose tree is not on trunk's recent first
+ * base, and write its offered step with the argv a runner runs there; a file that declares @pullboard-test-timing also
+ * carries checkTiming in its request data. A job whose tree is not on trunk's recent first
  * parents, or whose queued step keys nothing, is marked unoffered with why, so no claim reads it again.
  *
  * @param {any} board - The open board, gitRoot set to the board host's repository.
@@ -209,8 +232,10 @@ export function offerMainTests(board, { now = Date.now() } = {}) {
       writeStep(db, id, 'unoffered', { reason: at ? `main tree ${at.tree.slice(0, 12)} is not among trunk's last ${SCAN_COMMITS} commits` : 'the queued step names no tree, file and command' }, { now });
       continue;
     }
+    // A timing file's request data carries checkTiming, as a gate's timing shard does, so its runner holds it alone [C7].
+    const timing = declaresTiming(board.gitRoot, commit, at.file) ? { request: { input: { data: { checkTiming: true } } } } : {};
     const pinned = atomically(db, () => pinQueuedJob(db, id, commit, { now })
-      && writeStep(db, id, 'offered', { priority: 'background', needs: NEEDS, run: ['node', '--input-type=module', '-e', MAIN_TEST_ENTRY, at.command, at.file] }, { now }).written);
+      && writeStep(db, id, 'offered', { priority: 'background', needs: NEEDS, run: ['node', '--input-type=module', '-e', MAIN_TEST_ENTRY, at.command, at.file], ...timing }, { now }).written);
     if (pinned) offered.push(id);
   }
   return offered;

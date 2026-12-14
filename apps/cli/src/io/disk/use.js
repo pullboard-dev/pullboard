@@ -2,6 +2,8 @@
 /** What Pullboard keeps under .git/pullboard: its size per store, a warning threshold, and a retention policy for bulky raw material [C7]. */
 import { startDetachedCheck } from '../../../../../packages/drive/light.js';
 import { fileSystemAdapter } from '../../../../../packages/fs/index.js';
+import { basename } from 'node:path';
+import { dirname } from 'node:path';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -91,11 +93,22 @@ export function diskPolicy(dir) {
   return policy;
 }
 
+/** The store name review folders are counted under; they live beside .git/pullboard, not in it [C7,#48]. */
+export const REVIEW_FOLDERS_STORE = 'review folders';
+
+/** Where a board directory's review folders live: .git/pullboard-review-folders beside .git/pullboard, or null for any other layout. */
+function reviewFoldersBeside(dir) {
+  return basename(dir) === 'pullboard' ? join(dirname(dir), 'pullboard-review-folders') : null;
+}
+
 /**
  * Measure each store and the total, and name the largest stores when the total crosses the warning threshold.
  * A fresh enough cached measurement is reused so a command on a 40 GB tree stays quick.
+ * Review folders are full checkouts beside the board directory, so they are measured too, as their own store,
+ * or the largest use of the disk stays invisible from inside Pullboard [C7,#48]. `reviewFolders` names their
+ * parent; by default it is the one beside a board directory named pullboard.
  */
-export function diskUse(dir, { now = Date.now(), maxAgeMs = 0 } = {}) {
+export function diskUse(dir, { now = Date.now(), maxAgeMs = 0, reviewFolders = reviewFoldersBeside(dir) } = {}) {
   const policy = diskPolicy(dir);
   let measured = null;
   if (maxAgeMs > 0) {
@@ -109,6 +122,7 @@ export function diskUse(dir, { now = Date.now(), maxAgeMs = 0 } = {}) {
     let names = [];
     try { names = fs.list(dir); } catch { /* no store yet */ }
     for (const name of names) sums.set(storeOf(name), (sums.get(storeOf(name)) ?? 0) + bytesUnder(join(dir, name)));
+    if (reviewFolders) sums.set(REVIEW_FOLDERS_STORE, bytesUnder(reviewFolders));
     measured = [...sums].map(([name, bytes]) => ({ name, bytes }));
     try { fs.writeFile(join(dir, CACHE_FILE), JSON.stringify({ at: now, stores: measured })); } catch { /* read-only: skip the cache */ }
   }
@@ -117,7 +131,7 @@ export function diskUse(dir, { now = Date.now(), maxAgeMs = 0 } = {}) {
 
 /** The per-store report for measured sizes: stores largest first, the total, and the warning when it applies. */
 function summarized(dir, measured, policy) {
-  const stores = measured.filter(row => row.name !== 'other' || row.bytes > 0).sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name));
+  const stores = measured.filter(row => (row.name !== 'other' && row.name !== REVIEW_FOLDERS_STORE) || row.bytes > 0).sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name));
   const total = stores.reduce((sum, row) => sum + row.bytes, 0);
   const warning = total > policy.warnBytes
     ? { totalBytes: total, thresholdBytes: policy.warnBytes, largest: stores.slice(0, 3).map(row => row.name) } : null;
@@ -176,7 +190,7 @@ export function sizeText(bytes) {
 export function diskLines(use) {
   if (use.total === null) return ['disk use under .git/pullboard: being measured in the background; status shows it once measured'];
   const lines = [`disk use under .git/pullboard: ${sizeText(use.total)} total (${use.stores.map(row => `${row.name} ${sizeText(row.bytes)}`).join(', ') || 'empty'})`];
-  if (use.warning) lines.push(`disk warning: .git/pullboard is ${sizeText(use.warning.totalBytes)}, over the ${sizeText(use.warning.thresholdBytes)} threshold; largest: ${use.warning.largest.join(', ')}; pullboard stats disk --prune ages out old raw logs and archives`);
+  if (use.warning) lines.push(`disk warning: .git/pullboard is ${sizeText(use.warning.totalBytes)}, over the ${sizeText(use.warning.thresholdBytes)} threshold; largest: ${use.warning.largest.join(', ')}; pullboard stats disk --prune ages out old raw logs and archives and removes review folders no one needs`);
   return lines;
 }
 

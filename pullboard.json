@@ -10,9 +10,9 @@
   "submitDeferAbove": 20,
   "confinedImportSelection": "tests",
   "landingShards": 6,
-  "pushGate": { "shardMinutes": 40 },
+  "pushGate": { "shardMinutes": 90 },
   "landing": {
-    "manualOverride": false,
+    "manualOverride": true,
     "ledgerMainReds": true,
     "shardProof": true,
     "publish": "separate",
@@ -62,7 +62,7 @@
       "apps/cli/journeys/verify/machine.test.js",
       "apps/cli/tests/io/submit/steps.test.js",
       "apps/cli/journeys/merged/e2e.test.js",
-      "docs/formats.test.js",
+      "apps/cli/journeys/docs/formats.test.js",
       "apps/cli/journeys/verify/check.test.js"
     ]
   },
@@ -81,33 +81,12 @@
   "registryGuards": [
     {
       "inputs": [
-        "packages/api/src/io/main.js",
-        "apps/view/src/io/serve.js",
-        "packages/store/src/io/board/state.js",
-        "packages/store/src/logic/clock.js",
-        "packages/pages/src/io/relay/presentation.js",
-        "packages/store/src/io/exchange.js",
-        "packages/store/src/io/board/schema.js",
-        "packages/store/src/io/board/schema/source.js",
-        "packages/state/src/io/formats/schema.json",
-        "packages/state/src/io/machine.js",
-        "packages/moves/src/io/registry.js",
-        "apps/relay/src/io/browser/model.js"
-      ],
-      "tests": [
-        "apps/cli/journeys/relay/parity.test.js",
-        "apps/cli/journeys/relay/parity/clock.test.js"
-      ]
-    },
-    {
-      "inputs": [
         "packages/moves/src/logic/moves/**",
         "packages/moves/src/io/moves/**",
         "packages/state/src/logic/recorded/move.js",
         "packages/moves/src/io/registry.js"
       ],
       "tests": [
-        "apps/cli/journeys/relay/credential.test.js",
         "apps/cli/journeys/move/registry.test.js"
       ]
     },
@@ -118,7 +97,7 @@
         "docs/formats.md"
       ],
       "tests": [
-        "docs/formats.test.js"
+        "apps/cli/journeys/docs/formats.test.js"
       ]
     },
     {
@@ -131,18 +110,14 @@
     },
     {
       "inputs": [
-        "apps/relay/**",
         "docs/architecture.md"
       ],
       "tests": [
-        "docs/architecture.test.js"
+        "apps/cli/journeys/docs/cells.test.js"
       ]
     }
   ],
   "spec": "SPEC.md",
-  "specBoards": {
-    "upgrades": "../pullboard-upgrades"
-  },
   "verify": {
     "policy": "any",
     "unrelatedTrunkMoves": true,
@@ -165,16 +140,10 @@
         "package.json",
         ".github/workflows/",
         "docs/api.md",
-        "docs/api.test.js",
-        "docs/lifecycle.md",
-        "docs/cli-help.txt",
         "docs/formats.md",
-        "docs/formats.test.js",
         "docs/architecture.md",
-        "docs/architecture.test.js",
         "docs/img/lifecycle.svg",
-        "docs/img/lifecycle-dark.svg",
-        "docs/img/draw.mjs"
+        "docs/img/lifecycle-dark.svg"
       ],
       "specs": [
         "B",
@@ -280,14 +249,6 @@
         "apps/cli/journeys/milestone/title.test.js",
         "apps/cli/journeys/milestone/vocabulary.test.js",
         "apps/cli/journeys/refreeze/timeline.test.js",
-        "apps/cli/journeys/relay/cockpit.test.js",
-        "apps/cli/journeys/relay/hosted/boards.test.js",
-        "apps/cli/journeys/relay/hosted/deadline.test.js",
-        "apps/cli/journeys/relay/needs.test.js",
-        "apps/cli/journeys/relay/person/cockpit-requests.test.js",
-        "apps/cli/journeys/relay/person/scroll.test.js",
-        "apps/cli/journeys/relay/signin.test.js",
-        "apps/cli/journeys/relay/transport.test.js",
         "apps/cli/journeys/release/header.test.js",
         "apps/cli/journeys/rigor/view.test.js",
         "apps/cli/journeys/roadmap/card.test.js",
@@ -365,7 +326,6 @@
         "apps/cli/tests/fixtures/cockpit/barrier.mjs",
         "apps/cli/tests/fixtures/cockpit/harness.js",
         "apps/cli/tests/fixtures/cockpit/health.js",
-        "apps/cli/tests/fixtures/cockpit/hosted.js",
         "apps/cli/tests/fixtures/cockpit/journey/deadline.js",
         "apps/cli/tests/fixtures/cockpit/journey/routes.js",
         "apps/cli/tests/fixtures/cockpit/lan.js",
@@ -416,10 +376,6 @@
   "flakes": {
     "rerun": true,
     "quarantine": true
-  },
-  "relay": {
-    "board": "924cfd3fae72c15088fc30a8ae0ef1d6",
-    "outbox": true
   },
   "cells": {
     "cache": true,

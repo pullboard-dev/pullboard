@@ -31,12 +31,15 @@ import {
 } from '../../../../view/index.js';
 import {
   defaultViewPort,
+  VERSION,
 } from '../../../../../packages/config/index.js';
 import {
   busyViewPortRefusal,
   forgetView,
+  otherVersionViewLine,
   rememberView,
   runningView,
+  stopOtherVersionView,
 } from '../../../../view/index.js';
 import {
   spawn,
@@ -128,7 +131,7 @@ export async function viewHere(io, values) {
   const internalForeground = environmentAdapter().get('PULLBOARD_VIEW_BACKGROUND_CHILD') === '1'
     || environmentAdapter().get('PULLBOARD_VIEW_FOREGROUND') === '1';
   if (!internalForeground) {
-    const existing = !lan && port ? await runningView(port, scopeCommonDir) : null;
+    const existing = !lan && port ? await runningView(port, scopeCommonDir, VERSION) : null;
     if (existing) {
       if (info && fs.exists(join(info.root, CONFIG_FILE))) {
         const ctx = context(io);
@@ -137,6 +140,10 @@ export async function viewHere(io, values) {
       reportView(io, { ...existing, reused: true });
       return 0;
     }
+    // A view another Pullboard version left on this port serves that version's pages: stop it once it is confirmed, then start fresh.
+    const old = !lan && port ? await stopOtherVersionView(port, VERSION) : { state: 'none' };
+    if (old.state === 'unconfirmed' || old.state === 'stuck') throw new Refused('PORT_BUSY', otherVersionViewLine(port, old, 'pullboard view again'));
+    if (old.state === 'stopped') io.say(`Stopped the view ${old.version ? `Pullboard ${old.version}` : 'an older Pullboard'} left running (pid ${old.pid}).`);
     if (environmentAdapter().get('AI_AGENT') !== undefined || !io.physicalStdoutIsTTY) return await launchBackgroundView(io, port, projectRoot, { lan });
   }
   let view;
@@ -154,7 +161,7 @@ export async function viewHere(io, values) {
       close: async () => { await sentinel.close(); if (!lan) forgetView(view.port); await closeServer(); },
     };
     try {
-      if (!lan) rememberView({ port: view.port, secret: new URL(view.url).searchParams.get('k'), pid: process.pid, boundAt,
+      if (!lan) rememberView({ port: view.port, secret: new URL(view.url).searchParams.get('k'), pid: process.pid, boundAt, version: VERSION,
         ...(scopeCommonDir ? { scopeCommonDir } : {}) }, { rememberPort: port === 0 && !scopeCommonDir });
     } catch (error) {
       throw new Refused('VIEW_STATE', `could not save the private view session: ${error.message}`);
@@ -170,7 +177,7 @@ export async function viewHere(io, values) {
   } catch (error) {
     if (view) await view.close();
     if (error instanceof Refused && error.code === 'PORT_BUSY') {
-      // pullboard.dev only looks on the default port, so a busy default names the holder to stop.
+      // Init and resume keep the view on the default port, so a busy default names the holder to stop.
       // The background child is handed --port explicitly, so the default is matched by number.
       let hosted = false;
       try { hosted = port !== 0 && port === defaultViewPort(); } catch { /* A malformed override names no default port. */ }

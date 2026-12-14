@@ -29,9 +29,6 @@ import {
   requirePersonChannel,
 } from '../../../../../packages/person/index.js';
 import {
-  requireSignedPerson,
-} from '../../../../../packages/person/index.js';
-import {
   Refused,
 } from '../../../../../packages/kernel/index.js';
 import {
@@ -74,8 +71,6 @@ export async function run(io, { first, second, rest, values }) {
   if (values.forced !== undefined) return offerForcedLanding(ctx, io, board, [first, second, ...rest], values);
   if (values.waive !== undefined) {
     if (first || second || rest.length || values.due || values.adopt || values.max !== undefined) throw new Refused('USAGE', 'pullboard land --waive <test> --until <date> --reason <why>');
-    const confirmed = await requireSignedPerson(ctx, board, me, { verb: 'land-waive', args: { waive: String(values.waive), until: String(values.until ?? ''), reason: String(values.reason ?? '') } });
-    if (confirmed !== null) return confirmed;
     requirePersonChannel(io.personChannel);
     const waiver = await ordered(ctx, board, 'recordLandingWaiver', [{ agentId: store.PERSON, channel: io.personChannel ?? 'terminal',
       id: randomUUID(), test: values.waive, until: values.until, reason: values.reason }]);

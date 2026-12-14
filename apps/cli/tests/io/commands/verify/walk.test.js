@@ -51,8 +51,9 @@ const ENTRY_POINTS = [
 const RUNNER_ENTRY_FILES = ['../packages/runners/index.js', '../packages/gate/src/io/slot.js', '../packages/runners/src/io/result.js',
   '../apps/runner/src/io/worker/entry.js'];
 // The pulled gate runs the doctrine hold through injected runner services (apps/cli/src/io/runner/handoff/services.js), which a static walk cannot follow [#6807].
-// The same services hand the gate its cell checks (requireSubmitCells), which read the cell plan and raise its refusals.
-const INJECTED_GATE_FILES = ['../packages/doctrine/src/io/checks.js', '../apps/cli/src/io/cells-submit-checks.js'];
+// The same services hand the gate its cell checks (requireSubmitCells), which read the cell plan and raise its refusals,
+// and its composition check (requireSubmitComposition), which raises MAIN_NOT_COMPOSED now that the relay's recovered submit is gone.
+const INJECTED_GATE_FILES = ['../packages/doctrine/src/io/checks.js', '../apps/cli/src/io/cells-submit-checks.js', '../packages/items/src/logic/submit/composition.js'];
 // next and status load the drive cell with await import only when a gate job lapsed (#11941), which the walk does not follow; its reclaim pass still raises the drive refusals.
 const LAZY_RAISER_FILES = ['../packages/drive/src/io/reclaim.js'];
 // The move tables raise the lease refusals from data the walk does not follow; these files raise them as code, and the audit worker raises STALE_MAIN_RED on withdraw.
@@ -60,10 +61,8 @@ const TABLE_RAISER_FILES = ['../packages/store/src/logic/board/landing/lease.js'
 const NON_MOVE_ENTRY_POINTS = [
   '../apps/lib/src/logic/native.js#openBoard', // Physical storage is composed before any item move.
   '../packages/store/index.js#recordSpecApprovalBaseline', // A distinct bootstrap operation precedes the requested move.
-  '../apps/cli/src/io/join.js#refuseRemoteCoordinatorModel',
   // Child-process commands may be serialized into scripts, so audit this exported setup guard directly.
   '../packages/resources/src/io/main.js#gateSlotEnvironment',
-  '../packages/person/src/io/signing/cli.js#pinRelayAuthority', // Reads the relay's authority before a person command (#408).
 ];
 
 /**
@@ -83,10 +82,10 @@ const CAUGHT = {
   // An unknown code map keeps the file collision; every read inside it is caught.
   '../packages/items/src/io/planning.js#schedulingMap': ['../packages/git/index.js#mainCheckout', '../packages/git/index.js#repoInfo', '../packages/git/index.js#git', '../packages/codemap/index.js#readCodeMap'],
   '../packages/verify/src/logic/review/reachability.js#unreviewableStrict': ['../packages/verify/src/logic/review/eligibility.js#reviewEligibility'], // Eligibility is read as data; only its own refusal escapes.
-  // Invalid authenticated-link metadata remains an unavailable dependency inside these exact catches.
-  '../packages/items/src/logic/cross/repo.js#stateFor': ['../packages/kernel/index.js#boardLinkRecord', '../packages/kernel/src/logic/registry.js#boardLinkRecord', '../packages/store/src/logic/board/link.js#readReceivedBoardState'],
+  // Invalid authenticated-link metadata remains an unavailable dependency inside these exact catches; repo.js takes boardLinkRecord from the kernel light door (#13103).
+  '../packages/items/src/logic/cross/repo.js#stateFor': ['../packages/kernel/light.js#boardLinkRecord', '../packages/kernel/src/logic/registry.js#boardLinkRecord', '../packages/store/src/logic/board/link.js#readReceivedBoardState'],
   // linkFor reads each link record inside its own catch and skips an invalid one.
-  '../packages/items/src/logic/cross/repo.js#linkFor': ['../packages/kernel/index.js#boardLinkRecord', '../packages/kernel/src/logic/registry.js#boardLinkRecord'],
+  '../packages/items/src/logic/cross/repo.js#linkFor': ['../packages/kernel/light.js#boardLinkRecord', '../packages/kernel/src/logic/registry.js#boardLinkRecord'],
   // Review eligibility returns Refused values as data, and this helper also catches thrown eligibility refusals.
   '../packages/seats/src/logic/line/capacity/board.js#oldestCapacityReview': ['../packages/store/src/io/board.js#reviewerChecks'],
   '../apps/cli/src/io/commands/submit.js#submitHere': ['../apps/cli/src/io/commands/land.js#landAfterAcceptance', '../packages/flakes/src/io/native.js#observeFailure', '../apps/cli/src/io/entry.js#freezer', '../apps/cli/src/io/claim.js#freezer', '../packages/landing/src/io/main/red.js#compareMainFailures', '../packages/landing/src/io/main/red.js#matchingReworks', '../packages/doctrine/src/io/checks.js#checkRulesAt'],
@@ -576,9 +575,8 @@ test('cli.journeys-verify-machine-walk.a-broken-copy-of-the-declaration: clause 
 });
 
 test('cli.journeys-verify-machine-walk.a-broken-copy-of-the-code: a broken copy of the code fails the check: a refusal added wherever a move reaches [M1, M4]', () => {
-  // The strict accept path records its proven-break fact through the board link record reader (8836e3032a), so a refusal planted in boardLinkRecord reaches accept and reject uncaught.
+  // The received-state reader is the exact foreign evidence reader the walk treats as unavailable. (The board-link record path that strict accept reached went with board links in 0.9.6.)
   for (const [file, pattern, expected] of [
-    ['../packages/kernel/src/logic/registry.js', /^export function boardLinkRecord\(value\) \{$/m, ['MOON_PHASE is raised by accept and reject but not declared there']],
     ['../packages/store/src/logic/board/link.js', /^export function readReceivedBoardState\(board, .*$/m, []],
   ]) {
     const inForeignReader = editedSource(file, pattern,

@@ -77,7 +77,9 @@ writeFileSync(file,JSON.stringify({pid:process.pid,environment:{platform:process
 // loads child_process cannot prove it is the final executor, even if no async child was seen.
 process.once('exit',()=>{
   if (!process.execArgv.includes('--test') && process.moduleLoadList.includes('NativeModule child_process'))
-    writeFileSync(directory+'/custom-launcher-'+process.pid+'.json',JSON.stringify({pid:process.pid}),{flag:'wx',mode:0o400});
+    // A reused pid finds this pid's identical marker already there; only that is not an error.
+    try { writeFileSync(directory+'/custom-launcher-'+process.pid+'.json',JSON.stringify({pid:process.pid}),{flag:'wx',mode:0o400}); }
+    catch (error) { if (error.code!=='EEXIST') throw error; }
 });
 }
 // Node's --test parent only starts workers; retain capture until the actual test process boots.
@@ -100,12 +102,30 @@ if (!process.execArgv.includes('--test')) {
 `;
 }
 
+/** The recorder's custom-launcher exit write before #13138, and the one that replaced it [C7]. */
+const EXIT_WRITE_BEFORE_13138 = `    writeFileSync(directory+'/custom-launcher-'+process.pid+'.json',JSON.stringify({pid:process.pid}),{flag:'wx',mode:0o400});
+`;
+const EXIT_WRITE_SINCE_13138 = `    // A reused pid finds this pid's identical marker already there; only that is not an error.
+    try { writeFileSync(directory+'/custom-launcher-'+process.pid+'.json',JSON.stringify({pid:process.pid}),{flag:'wx',mode:0o400}); }
+    catch (error) { if (error.code!=='EEXIST') throw error; }
+`;
+
+/**
+ * Every exact recorder text this engine admits for a directory: its own, and the text before #13138 changed the exit hook.
+ * A gate writes the recorder with main's tools but runs the item's code, so while #13138 lands one side holds the other's
+ * text; admitting only its own would fail every test file it runs with no self-reported runtime [C7].
+ */
+export function runtimeCaptureSources(directory) {
+  const current = runtimeCaptureSource(directory);
+  return [current, current.replace(EXIT_WRITE_SINCE_13138, EXIT_WRITE_BEFORE_13138)];
+}
+
 /** Reuse only the exact native recorder for an admitted worker after its parent restores caller options. */
 export function testRuntimeImport(directory = process.env.PULLBOARD_RUNTIME_CAPTURE_DIR) {
   if (!directory) return null;
   const file = join(directory, 'test-runtime-preload.cjs');
   try {
-    return fs.readFile(file, 'utf8') === runtimeCaptureSource(directory) ? pathToFileURL(file).href : null;
+    return runtimeCaptureSources(directory).includes(fs.readFile(file, 'utf8')) ? pathToFileURL(file).href : null;
   } catch { return null; /* An absent or foreign recorder never becomes an import. */ }
 }
 
@@ -115,12 +135,17 @@ export function testRuntimeOption(directory = process.env.PULLBOARD_RUNTIME_CAPT
   return imported ? '--require=' + JSON.stringify(fileURLToPath(imported)) : null;
 }
 
-/** Bind a closed admitted worker's self-report to the file selected by its parent, never by test stdout. */
-export function bindTestRuntime(pid, file) {
+/**
+ * Bind a closed admitted worker's self-report to the file selected by its parent, never by test stdout.
+ * The operating system reuses process ids within a long run, so an earlier process's report can share the worker's pid:
+ * only a report written after the parent saw the worker start (seenAt) is the worker's own, and its binding is named by that report.
+ */
+export function bindTestRuntime(pid, file, seenAt = 0) {
   const directory = process.env.PULLBOARD_RUNTIME_CAPTURE_DIR;
   if (!directory) return null;
   try {
-    const names = fs.list(directory).filter(name => name.startsWith('runtime-' + pid + '-') && name.endsWith('.json'));
+    const names = fs.list(directory).filter(name => name.startsWith('runtime-' + pid + '-') && name.endsWith('.json'))
+      .filter(name => !seenAt || fs.lstat(join(directory, name)).mtimeMs >= seenAt - 1000);
     if (names.length !== 1) return false;
     const path = join(directory, names[0]);
     const stat = fs.lstat(path);
@@ -131,7 +156,7 @@ export function bindTestRuntime(pid, file) {
     // Accepted callers may select a real test outside the checkout; never invent an in-repo path for it.
     const bound = { pid, environment: own.environment, file: selected.split('/').includes('..') ? null : selected };
     if (!testRuntimeRows([bound])) return false;
-    fs.writeFile(join(directory, 'binding-' + pid + '.json'), JSON.stringify({ pid, file: bound.file }), { flag: 'wx', mode: 0o600 });
+    fs.writeFile(join(directory, 'binding-' + names[0].slice('runtime-'.length)), JSON.stringify({ pid, file: bound.file }), { flag: 'wx', mode: 0o600 });
     return true;
   } catch { return false; /* A missing child report cannot be replaced by the parent's identity. */ }
 }
@@ -164,7 +189,10 @@ export function captureTestRuntimes(env) {
           if (!stat.isFile() || stat.mode & 0o222 || stat.size > 8192 || bytes > 8 * 1024 * 1024) return null;
           const row = JSON.parse(fs.readFile(file, 'utf8'));
           if (row.file !== null) return null;
-          const binding = join(directory, 'binding-' + row.pid + '.json');
+          // A report's binding shares its name; the pid-only name is the native recorder's, valid while one report holds the pid.
+          const sharesPid = names.filter(other => other.startsWith('runtime-' + row.pid + '-')).length > 1;
+          const own = join(directory, 'binding-' + name.slice('runtime-'.length));
+          const binding = !sharesPid && !fs.exists(own) ? join(directory, 'binding-' + row.pid + '.json') : own;
           try {
             const boundStat = fs.lstat(binding);
             if (!boundStat.isFile() || boundStat.size > 8192) return null;

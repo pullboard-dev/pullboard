@@ -35,7 +35,6 @@
   {"cell":"merge","imports":3,"before":true},
   {"cell":"verify","imports":5,"before":true},
   {"cell":"store","imports":7,"before":true},
-  {"cell":"outbox","imports":1,"before":false},
   {"cell":"gate","imports":11,"before":false},
   {"cell":"runners","imports":1,"before":false},
   {"cell":"landing","imports":3,"before":false},

@@ -1,6 +1,6 @@
 /** Shared local/relay item-list fields, derived once from the declared lifecycle [A2,N26,H17]. */
 import { MACHINE } from "../../../state/light.js";
-import { Refused } from "../../../kernel/light.js";
+import { Refused } from "../../../kernel/browser.js";
 import { lifecycleSteps } from "./lifecycle.js";
 import { recordedWithdrawalFrom } from "./lifecycle.js";
 export { lifecycleEvent } from "./lifecycle.js";

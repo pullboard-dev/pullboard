@@ -40,10 +40,14 @@ export function itemHoldOwner(board, id) {
   try { return JSON.parse(value); } catch { return null; }
 }
 
-/** Clear bounded per-hold maintenance metadata whenever its native hold is lifted. */
+/**
+ * Clear bounded per-hold maintenance metadata whenever its native hold is lifted or replaced. The decision_hold:<id> marker
+ * goes too, so a decision's answer never lifts a hold placed after its own, whatever that hold's reason says (GitHub #44).
+ */
 export function forgetHoldMaintenance(board, id) {
   rememberHoldCondition(board, id, null);
   deleteBoardMeta(board.db, `hold_owner:${id}`);
+  deleteBoardMeta(board.db, `decision_hold:${id}`);
   board.db.prepare('DELETE FROM board_meta WHERE meta_key=?').run(`stale_hold_warning:${id}`);
 }
 

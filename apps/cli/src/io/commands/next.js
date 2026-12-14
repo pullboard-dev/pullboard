@@ -1,4 +1,4 @@
-/** @pullboard-module-loads packages/moves/src/logic/reasons.js packages/health/index.js packages/moves/src/io/tier-routing.js packages/git/src/io/review-folder.js */
+/** @pullboard-module-loads packages/moves/src/logic/reasons.js packages/health/index.js packages/moves/src/io/tier-routing.js packages/git/src/io/review-folder.js apps/cli/src/io/disk/review-folders.js */
 import { holdsRequireOwner } from '../../../../../packages/config/index.js';
 import { nextIdleMinutes } from '../../../../../packages/config/index.js';
 import { nextIdleBlockers } from '../../../../../packages/config/index.js';
@@ -87,8 +87,13 @@ const fs = fileSystemAdapter();
 
 /** Next's wait reasons, loaded at the first answer that words them [C7,#7081]. */
 const requireModule = createRequire(import.meta.url);
-/** The detached review folder for a submitted commit, or the reason this clone could not make one: the commit then reads by the ordinary switch line [C7,#8969]. */
+/**
+ * The detached review folder for a submitted commit, or the reason this clone could not make one: the commit then reads by the ordinary switch line [C7,#8969].
+ * First the folders of landed, withdrawn and superseded submissions are removed, so review folders never pile up [C7,#48].
+ */
 function reviewFolderAt(ctx, commit) {
+  const sweep = requireModule('../disk/review-folders.js');
+  try { sweep.trySweepReviewFolders({ clone: ctx.info.root, commonDir: ctx.info.commonDir, items: withBoardRead(ctx, sweep.reviewFolderItems), now: ctx.clock.now().toISOString() }); } catch { /* the next sweep removes them */ }
   try { return requireModule('../../../../../packages/git/src/io/review-folder.js').reviewFolder(ctx.info.root, commit, join(ctx.info.commonDir, 'pullboard-review-folders')); } catch (error) { return { failed: String(error.message ?? error).split('\n')[0] }; }
 }
 const reasons = () => requireModule('../../../../../packages/moves/src/logic/reasons.js');
@@ -561,7 +566,7 @@ async function nextWithProgress(io, values, progress) {
           recordedIdle = true;
         }
       } catch (error) {
-        if (!(error instanceof Refused) || !['RELAY_RECOVERY_PENDING', 'RELAY_KEY_MISSING', 'AUTH_REQUIRED', 'ENGINE_VERSION'].includes(error.code)) throw error;
+        if (!(error instanceof Refused) || !['AUTH_REQUIRED', 'ENGINE_VERSION'].includes(error.code)) throw error;
         // Reading eligibility stays available while canonical writes are fenced; this interval remains unknown.
         io.err(`next idle observation was not recorded (${error.code}); the idle reason remains unmeasured`);
       }

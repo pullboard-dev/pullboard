@@ -18,6 +18,8 @@ import {
 } from '../../gate/tests/fixtures/child.js';
 import { deriveJobPatch } from './fixtures/derive-job.js';
 import { commitDerived } from '../src/io/step/derive.js';
+import { badgeDocuments } from '../src/io/step/derive.js';
+import { writeLandingBadges } from '../src/io/step/derive.js';
 import { composeOnRunner } from '../src/io/step/compose.js';
 import { stageLandingDerived } from '../src/io/derive.js';
 
@@ -99,6 +101,22 @@ test('landing.derive.commitderived-hands-the-runner-counted-doctrine: commitDeri
     board: {}, landingPorts: { badgeCounts: () => ({ items: 0 }), badgeDocuments: () => [], writeBadges: () => [] } };
   await commitDerived(state, [{ id: 1, merge: sh('rev-parse', 'HEAD') }], []);
   assert.deepEqual(state.measuredRules, [{ id: 'D1', count: 3, found: 2, broken: null }]);
+});
+
+test('landing.derive.badges-only-when-opted-in: a landing hands out and writes badge documents only when pullboard.json sets landing.badges to true [B3,V1]', () => {
+  const docs = [{ path: 'docs/badges/items.json', text: '{"items":1}\n' }];
+  const writes = [];
+  const ports = { badgeCounts: () => ({ items: 1 }), badgeDocuments: () => docs, writeBadges: (root) => { writes.push(root); return ['docs/badges/items.json']; } };
+  for (const config of [{}, { landing: {} }, { landing: { badges: false } }]) {
+    const state = { config, board: {}, landingPorts: ports };
+    assert.deepEqual(badgeDocuments(state), [], `no badge documents with ${JSON.stringify(config)}`);
+    assert.deepEqual(writeLandingBadges(state, '/repo'), [], `no badge files written with ${JSON.stringify(config)}`);
+  }
+  assert.deepEqual(writes, [], 'the badge writer is never called while the setting is off');
+  const on = { config: { landing: { badges: true } }, board: {}, landingPorts: ports };
+  assert.deepEqual(badgeDocuments(on), docs);
+  assert.deepEqual(writeLandingBadges(on, '/repo'), ['docs/badges/items.json']);
+  assert.deepEqual(writes, ['/repo']);
 });
 
 /** A base with a numbered engine and two item commits off it (the second adds an unnumbered engine), as a coordinator checkout at the base. */

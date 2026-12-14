@@ -141,7 +141,7 @@ function loadBearingCheck({ root, files, staged, text, previous }) {
  * so a class added here runs everywhere and appears once (#3233).
  */
 export const STATIC_CHECKS = Object.freeze([
-  { name: 'relay-boundary', run: ({ files, sources, read }) => relayBoundaryProblems([...sources, ...files.filter(file => /^apps\/relay\/src\/io\/deploy\/.*\.[cm]?js$/u.test(file)).map(read)])
+  { name: 'relay-boundary', run: ({ files, sources, read }) => relayBoundaryProblems(sources)
     .map(row => `${row.file}:${row.line}: ${row.text}`) },
   // A new cross-cell import or deep import past a cell's index needs a plan declaration (packages/gate/src/io/edges.js).
   { name: 'cells-edges', run: ({ root, sources, text }) => cellsEdgeProblems(root, { files: sources.map(row => row.file), read: text, ...stagedCeilings(text) })

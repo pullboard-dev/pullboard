@@ -16,14 +16,11 @@ import { loadMachineSettings } from '../logic/settings.js';
 import { MACHINE_DEFAULTS } from './settings/machine-defaults.js';
 import { parseRunnerRate } from '../logic/runner-rates.js';
 import { validateServe } from '../logic/settings.js';
-import { validateBoardRemote } from '../logic/settings.js';
 export { routeReservations, nextReturnedFirst } from '../logic/settings.js';
 export { loadMachineSettings };
 export { browserFreeChecksEnabled } from '../logic/settings.js';
 export { reofferInfraEndEnabled } from '../logic/settings.js';
-export { boardRemote } from '../logic/settings.js';
 import { Refused } from '../../../kernel/index.js';
-import { relayCanaryConfig } from '../logic/settings.js';
 import {
   DEFAULT_RUNNER_WAIT_MS,
   validateRunnerWaitMs,
@@ -196,11 +193,6 @@ export { typedFieldsEnabled } from '../logic/settings.js';
 /** Whether the static check refuses a change that adds an unregistered test: off by default; only an exact `true` turns it on [C7,#9402]. */
 export function requireRegisteredEnabled() {
   return loadMachineSettings().tests?.requireRegistered === true;
-}
-
-/** Whether canary.directPush is on (#9746): off by default; only an exact `true` turns it on. */
-export function canaryDirectPushEnabled() {
-  return loadMachineSettings().canary?.directPush === true;
 }
 
 /** Whether the test-input rule reports tests that read repo files outside src without an input header: off by default; only an exact `true` turns it on [C7,#9799]. */
@@ -426,22 +418,6 @@ export function setWorkerBudget(budget) {
   return next;
 }
 
-
-/**
- * Set board.url, board.token or board.commits; the value off removes it, so seats use the local board again [P7].
- * @param {'url' | 'token' | 'commits'} key
- * @param {string} value
- */
-export function setBoardRemote(key, value) {
-  const current = loadMachineSettings();
-  const { [key]: _old, ...rest } = current.board ?? {};
-  const board = value === 'off' ? rest : { ...rest, [key]: value };
-  validateBoardRemote(board, 'the command line');
-  const { board: _board, ...others } = current;
-  const next = Object.keys(board).length ? { ...others, board } : others;
-  writeMachineSettings(next);
-  return next;
-}
 
 /** Set the runner deadline for new work without changing any admitted or queued run. */
 export function setGateRunnerWaitMs(milliseconds) {
@@ -909,15 +885,6 @@ export function memoryFloorMB() {
   return loadMachineSettings().gate?.memoryFloorMB ?? null;
 }
 
-/**
- * Whether init asks the person once to share this computer's boards with their phone [H5,H17].
- * On unless the machine settings set relay.offerAtInit to false: the person asked for sharing to
- * be one Enter for new people, and a person who never wants the question turns it off here.
- */
-export function relayOfferEnabled() {
-  return loadMachineSettings().relay?.offerAtInit !== false;
-}
-
 /** Atomically replace machine settings without exposing a partial JSON file. */
 function writeMachineSettings(settings) {
   const file = machineSettingsFile();
@@ -963,15 +930,6 @@ export function recordUpdateCheckAnswer(yes) {
 /** Whether the person has already answered the release-check question: true only once an answer wrote update.check [O1,C7,#12108]. */
 export function updateCheckAsked() {
   return typeof loadMachineSettings().update?.check === 'boolean';
-}
-
-/** Persist an explicitly configured canary without changing any board's credentials or project policy. */
-export function setRelayCanary(value) {
-  const canary = relayCanaryConfig(value);
-  const settings = loadMachineSettings();
-  const next = { ...settings, relay: { ...settings.relay, canary } };
-  writeMachineSettings(next);
-  return canary;
 }
 
 /** Opt this machine into one board's landing pool without cancelling any admitted work. */
@@ -1274,16 +1232,6 @@ export function asyncFetchEnabled() {
 /** Whether gate.pulledProfilePaths is on (#9614): off by default; only an exact `true` turns it on. */
 export function pulledProfilePathsEnabled() {
   return loadMachineSettings().gate?.pulledProfilePaths === true;
-}
-
-/** Whether relay.queueOnFailure is on (#9410): off by default; only an exact `true` turns it on. */
-export function relayQueueOnFailureEnabled() {
-  return loadMachineSettings().relay?.queueOnFailure === true;
-}
-
-/** Whether relay.renewAfterSync is on (#9330): off by default; only an exact `true` turns it on. */
-export function renewAfterSyncEnabled() {
-  return loadMachineSettings().relay?.renewAfterSync === true;
 }
 
 /** Whether landing.reuseGateReceipts is on (#9243): off by default; only an exact `true` turns it on. */

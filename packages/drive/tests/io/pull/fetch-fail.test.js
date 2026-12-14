@@ -12,7 +12,7 @@ import { privateFixtureFiles } from '../../../../gate/tests/fixtures/child.js';
 
 const BOARD = 'http://board.invalid/api/v1/boards/b?k=x';
 const SHA = 'a'.repeat(40);
-const SSH_DOWN = 'ssh: connect to host 100.109.124.33 port 22: Operation timed out';
+const SSH_DOWN = 'ssh: connect to host 100.64.0.10 port 22: Operation timed out';
 
 /** A queue stand-in: `jobs` are claimed in order, each release and claim is kept, and the runner stops when `done` says so. */
 function stubBoard(jobs, { done, stop }) {

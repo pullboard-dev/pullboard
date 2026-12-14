@@ -23,6 +23,7 @@ import { takeResource } from '../../../../../resources/index.js';
 import { withEnvironment } from '../../../../../resources/index.js';
 import { runFixtureGit } from '../../../../../gate/tests/fixtures/child.js';
 import { executionServices } from '../../../../../gate/tests/fixtures/execution.js';
+import { fixtureMachineSettings } from '../../../../../gate/tests/fixtures/testkit.js';
 import { HOST } from '../../../../../gate/tests/fixtures/runner/ssh.js';
 import { installSshStandIn } from '../../../../../gate/tests/fixtures/runner/ssh.js';
 
@@ -240,6 +241,8 @@ function fixture(t, tag) {
   const requests = join(directory, 'ssh-requests.jsonl');
   installSshStandIn({ bin: paths.bin, worker: paths.worker, home: paths['remote-home'], machineHome: remoteMachine,
     requests, nodeCommand: process.execPath, hosts: Object.values(hosts) });
+  // The stand-in runners run on the real host, so their disk floor is zero: no case may pass or fail with the host's free disk [C7].
+  fixtureMachineSettings(remoteMachine, { gate: { diskFloorMB: 0 } });
   return { ...paths, hosts, root: paths.repo, machine: paths.machine, home: paths.home, runners, requests,
     main: runFixtureGit(['rev-parse', 'HEAD'], { cwd: paths.repo, env }).trim(), env };
 }

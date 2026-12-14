@@ -12,6 +12,9 @@ export function rejectedWorkReturns(board, findings, { withSeatPresence, withDer
     const observation = finding.detail;
     const item = board.db.prepare('SELECT * FROM item WHERE item_id=?').get(finding.item);
     const event = board.db.prepare("SELECT * FROM event WHERE item_id=? AND event_kind IN ('add','claim','release','submit','accept','reject','reopen','refreeze','escalate','withdraw') ORDER BY event_id DESC LIMIT 1").get(finding.item);
+    // Health still dates a rerouted reject from the reject, so a later move (an escalate) leaves this finding on every rescan:
+    // skip the item rather than refuse the whole scan, and return it only once the reject is its last move again (#47).
+    if (event && (event.event_kind !== 'reject' || observation.rejection !== event.event_id)) continue;
     if (!item || item.item_status !== 'open' || item.item_hold_reason || event?.event_kind !== 'reject'
       || observation.rejection !== event.event_id || observation.builder !== item.item_built_by
       || observation.commit !== item.item_commit || finding.since !== event.event_at) {

@@ -2,7 +2,7 @@
 /** @pullboard-test-input apps/cli/src/io/documentation/*.json */
 /** @pullboard-test-input apps/cli/src/io/documentation/events/*.json */
 /** @pullboard-test-input apps/cli/src/io/command-docs/*.json */
-/** @pullboard-test-input docs/tools/update-docs.js */
+/** @pullboard-test-input apps/cli/src/io/generated/update-docs.js */
 /** Generated copies drift visibly and independent additions merge without builder resolutions [C7,V4,A1,A5,M1,H16]. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -38,19 +38,19 @@ test('cli.journeys-init-docs.one-command-detects-and-repairs-each: clause 2: one
       : before + (file.endsWith('.js') ? '\n// stale generated output\n' : '\nstale generated output\n');
     assert.notEqual(changed, before, `${file} was actually changed`);
     writeFileSync(path, changed);
-    const failed = box.node('docs/tools/update-docs.js', '--check');
+    const failed = box.node('apps/cli/src/io/generated/update-docs.js', '--check');
     assert.equal(failed.status, 1, failed.context);
     assert.ok(failed.stderr.includes(file), `${file} is named`);
     assert.equal(readFileSync(path, 'utf8'), changed, '--check never writes');
-    assert.equal(box.node('docs/tools/update-docs.js').status, 0);
+    assert.equal(box.node('apps/cli/src/io/generated/update-docs.js').status, 0);
     assert.equal(readFileSync(path, 'utf8'), before, `${file} restored exactly`);
   }
   const api = join(box.root, 'docs/api.md');
   const whole = readFileSync(api, 'utf8');
   writeFileSync(api, whole.replace('#', 'Authored introduction.\n\n#'));
-  assert.equal(box.node('docs/tools/update-docs.js').status, 0);
+  assert.equal(box.node('apps/cli/src/io/generated/update-docs.js').status, 0);
   assert.equal(readFileSync(api, 'utf8'), whole, 'the API guide is rendered whole, so text added outside its generated parts is dropped');
-  assert.deepEqual(JSON.parse(box.node('docs/tools/update-docs.js', '--json').stdout).changed, [], 'second refresh is idempotent');
+  assert.deepEqual(JSON.parse(box.node('apps/cli/src/io/generated/update-docs.js', '--json').stdout).changed, [], 'second refresh is idempotent');
 });
 
 test('cli.journeys-init-docs.two-command-items-from-one-main: clause 2: two command items from one main regenerate real Git conflicts without a builder edit [C7,V4,A1,A5]', t => {
@@ -78,7 +78,7 @@ test('cli.journeys-init-docs.two-command-items-from-one-main: clause 2: two comm
   refreshLandingDocs(box.root);
   box.git('add', '.'); box.git('commit', '-qm', 'normal generated landing merge');
   assert.equal(box.git('rev-list', '--parents', '-n', '1', 'HEAD').split(' ').length, 3, 'actual two-parent merge retained');
-  assert.equal(box.node('docs/tools/update-docs.js', '--check').status, 0);
+  assert.equal(box.node('apps/cli/src/io/generated/update-docs.js', '--check').status, 0);
   for (const name of ['fixture-alpha', 'fixture-beta']) {
     const result = box.node('apps/cli/pullboard.js', name, '--json');
     assert.equal(result.status, 0, result.context);
@@ -118,10 +118,10 @@ test('cli.journeys-init-docs.duplicate-or-symlinked-command-declarations-refuse:
   const file = join(box.root, 'apps/cli/src/io/command-docs/duplicate.json');
   copyPackageSubset(resolve(import.meta.dirname, '../../../..'), box.root,
     [{ path: 'apps/cli/src/io/command-docs/heartbeat.json', as: 'apps/cli/src/io/command-docs/duplicate.json' }]);
-  assert.notEqual(box.node('docs/tools/update-docs.js').status, 0);
+  assert.notEqual(box.node('apps/cli/src/io/generated/update-docs.js').status, 0);
   for (const [name, bytes] of copies) assert.deepEqual(readFileSync(join(box.root, name)), bytes);
   unlinkSync(file);
   symlinkSync(join(box.root, 'apps/cli/src/io/command-docs/heartbeat.json'), file);
-  assert.notEqual(box.node('docs/tools/update-docs.js').status, 0);
+  assert.notEqual(box.node('apps/cli/src/io/generated/update-docs.js').status, 0);
   for (const [name, bytes] of copies) assert.deepEqual(readFileSync(join(box.root, name)), bytes);
 });

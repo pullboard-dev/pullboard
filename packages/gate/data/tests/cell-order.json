@@ -50,10 +50,10 @@
     "flakes",
     "search",
     "board",
+    "docs",
     "apps/view",
     "apps/runner",
     "apps/cli",
-    "apps/lib",
-    "apps/relay"
+    "apps/lib"
   ]
 }

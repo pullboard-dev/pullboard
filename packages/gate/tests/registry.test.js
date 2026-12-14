@@ -94,10 +94,10 @@ test('gate.registry.complete: clause 1: [C7,U148] every registered test has a st
   }
 });
 
-test('gate.registry.first-28: clause 2: the first 28 test files through journey-parity-export-team-board.test.js each carry an ID in every test title and one record per ID [C7,U148]', () => {
+test('gate.registry.first-28: clause 2: the first 28 test files through journey-parity-engine-exchange.test.js each carry an ID in every test title and one record per ID [C7,U148]', () => {
   const { records } = loadRecords(DIR);
   const names = readdirSync(DIR).filter((name) => name.endsWith('.test.js')).sort();
-  const first = names.slice(0, names.indexOf('journey-parity-export-team-board.test.js') + 1).filter((name) => name !== 'registry.test.js');
+  const first = names.slice(0, names.indexOf('journey-parity-engine-exchange.test.js') + 1).filter((name) => name !== 'registry.test.js');
   assert.ok(first.length >= 27, 'the first files are present');
   const files = first.map((name) => ({ file: join(DIR, name), source: readFileSync(join(DIR, name), 'utf8') }));
   const { ids, findings } = registryFindings(files, records);

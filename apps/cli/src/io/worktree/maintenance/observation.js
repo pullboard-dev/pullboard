@@ -9,7 +9,7 @@ import { holdsLease } from '../../../../../../packages/resources/index.js';
 import { takeResource } from '../../../../../../packages/resources/index.js';
 import { maintenanceGit } from './archive.js';
 import { workingDirectories } from '../../../../../../packages/landing/index.js';
-import { withFileLock } from '../../../../../../packages/outbox/index.js';
+import { withFileLock } from '../../../../../../packages/fs/index.js';
 import { environmentAdapter } from '../../../../../../packages/env/index.js';
 import { fileSystemAdapter } from '../../../../../../packages/fs/index.js';
 

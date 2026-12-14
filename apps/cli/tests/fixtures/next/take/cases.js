@@ -1,10 +1,6 @@
 import { cli } from '../take.js';
 import { fixture } from '../take.js';
 import {
-  bindRefs,
-  resolveMove,
-} from '../../../../../../packages/outbox/index.js';
-import {
   compareMainFailures,
   mainRedReviewItems,
 } from '../../../../../../packages/landing/index.js';
@@ -105,19 +101,6 @@ test('a repair of evidenced current-main failure jumps the review queue and rati
   assert.equal(reserved.document.item.item_id, repair);
   assert.equal(store.getItem(box.board, older).item_review_by, null);
   assert.equal(store.getItem(box.board, repair).item_review_by, box.seats.actor.id);
-});
-
-
-test('captured main-red review priority follows offline item renumbering [C7,B26,H16]', () => {
-  const outbox = { moves: [{ move: { id: 'offline-add', operation: 'addItem', args: [{}] }, visible: 7 }],
-    results: { 'offline-add': 12 } };
-  const move = { id: 'review', operation: 'reserveNextReview', args: [{ agentId: 'core-1', priority: [7, 9], skipIds: [7] }] };
-  const entry = { move, refs: bindRefs(outbox, move) };
-  const sent = resolveMove(entry, outbox);
-  assert.deepEqual(sent.lost, []);
-  assert.deepEqual(sent.move.args[0].priority, [12, 9]);
-  assert.deepEqual(sent.move.args[0].skipIds, [12]);
-  assert.deepEqual(move.args[0].priority, [7, 9], 'the sealed original remains unchanged');
 });
 
 

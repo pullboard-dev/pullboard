@@ -133,10 +133,18 @@ function cellViolations(cell, { name, apps, rels }, add) {
       if (parts.length < 3) add('journey-folder', `${cell}/${rel}`, `${cell}/${rel}`);
     } else add('cell-entry', `${cell}/${first}`, `${cell}/${first}/`);
   }
+  // Each folder's files, grouped once: a per-file scan of the whole cell for siblings was quadratic in the cell's size,
+  // and the staged checker runs this on every commit within its one-second refusal budget (#2571, #13154).
+  const folders = new Map();
+  for (const rel of effective) {
+    const folder = rel.slice(0, rel.lastIndexOf('/'));
+    if (!folders.has(folder)) folders.set(folder, []);
+    folders.get(folder).push(rel);
+  }
   for (const rel of effective) {
     const parts = rel.split('/');
     if (parts[0] === 'tests') testViolations(cell, rel, parts, effective, add);
-    nameViolations(cell, name, rel, parts, effective, add);
+    nameViolations(cell, name, rel, parts, folders.get(rel.slice(0, rel.lastIndexOf('/'))), add);
   }
 }
 
@@ -155,7 +163,7 @@ function testViolations(cell, rel, parts, effective, add) {
 }
 
 /** The naming rules for one file under src/ or tests/. */
-function nameViolations(cell, cellName, rel, parts, effective, add) {
+function nameViolations(cell, cellName, rel, parts, folderFiles, add) {
   const full = `${cell}/${rel}`;
   const file = parts.at(-1);
   const folder = parts.at(-2);
@@ -164,7 +172,7 @@ function nameViolations(cell, cellName, rel, parts, effective, add) {
   if (folder === 'engines' && own.length > 1 && own.at(-1) === 'engine') own.pop();
   const repeats = [cellName, folder].some(other => containsRun(own, other.split('-')));
   if (repeats) add('name-repeat', full, full);
-  const siblings = [...effective].filter(other => other !== rel && other.startsWith(parts.slice(0, -1).join('/') + '/') && other.split('/').length === parts.length);
+  const siblings = folderFiles.filter(other => other !== rel);
   const mates = siblings.map(other => words(other.split('/').at(-1)));
   if (folder !== 'engines' && own.length > 2) add('name-length', full, full);
   else if (folder !== 'engines' && own.length === 2 && !mates.some(other => other.at(-1) === own[1] || other[0] === own[0])) add('name-length', full, full);

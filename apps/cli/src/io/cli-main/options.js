@@ -203,6 +203,7 @@ const OPTIONS = {
   kind: { type: 'string' },
   options: { type: 'string' },
   effects: { type: 'string' },
+  holds: { type: 'string' },
   news: { type: 'boolean' },
   evidence: { type: 'string' },
   outcome: { type: 'string' },

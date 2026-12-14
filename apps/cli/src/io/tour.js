@@ -352,7 +352,7 @@ export async function tour(io) {
     return 1;
   }
   // One demo stays in the list: each run replaces the last tour demo, and listProjects drops any whose folder is gone.
-  // The demo is registered locally only, never linked to the relay, even when relay on --all is set (#951).
+  // The demo is registered locally only (#951).
   for (const entry of listProjects()) if (entry.project === CONFIG.project && entry.root !== repo) forgetProject(entry.root);
   registerProject(repo, new Date(), loadConfig(repo));
   io.say('\nNothing shipped until a second agent verified it.');

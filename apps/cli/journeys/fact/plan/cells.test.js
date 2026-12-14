@@ -1,5 +1,5 @@
 /** @pullboard-test-input source-cell codemap */
-/** @pullboard-test-input packages/codemap/data/plan/cells.json packages/codemap/data/plan/** */
+/** @pullboard-test-input packages/codemap/data/plan/cells.json packages/codemap/data/plan/** apps/cli/tests/fixtures/cells/plan-history.json */
 /** The committed cells move plan places each path once and orders cells leaf-first by real imports [D3,CD60,CD64]. */
 import { sourceAdvancePlan } from '../../../../../packages/codemap/index.js';
 import { withSourceComposition } from '../../../../../packages/merge/index.js';
@@ -40,6 +40,7 @@ import {
 } from '../../../../../packages/merge/index.js';
 import { formatJson } from '../../../../../packages/codemap/index.js';
 import { git } from '../../../../../packages/landing/tests/fixtures/plan.js';
+import PLAN_HISTORY from '../../../tests/fixtures/cells/plan-history.json' with { type: 'json' };
 
 const ROOT = fileURLToPath(new URL('../../../../../', import.meta.url));
 const BIN = fileURLToPath(new URL('../../../../../packages/codemap/src/io/cells/scripts/plan.js', import.meta.url));
@@ -109,12 +110,14 @@ test('cli.journeys-fact-plan-cells.no-cut-edge-names-a-file: no cut edge names a
 
 test('cli.journeys-fact-plan-cells.the-plan-places-every-tracked-module: the plan places every tracked module and asset under src/, bin/ and relay/ at its base commit [D3,CD60]', () => {
   assert.match(PLAN.base, /^[0-9a-f]{40}$/u, 'the plan records the commit it was computed at');
-  const listed = new Set(git(ROOT, 'ls-tree', '-r', '--name-only', PLAN.base).split('\n'));
+  // The base commit and the commits after it are history a clone with no history lacks, so the rows whose target no
+  // tracked file holds are checked against a record of that history, taken from a full-history clone for this base.
+  assert.equal(PLAN_HISTORY.base, PLAN.base, 'the history record was taken for this plan base; retake it when the plan is recomputed');
+  const held = new Set(PLAN_HISTORY.paths);
   const rows = PLAN.cells.flatMap(cell => cell.paths);
   // A module added after the base is placed by name as it lands, and one born at its final path never held its old one.
-  const added = new Set(git(ROOT, 'log', '--no-renames', '--diff-filter=A', '--name-only', '--format=', `${PLAN.base}..HEAD`).split('\n'));
   const tracked = new Set(git(ROOT, 'ls-files').split('\n'));
-  assert.deepEqual(rows.filter(([from, to]) => !listed.has(from) && !added.has(from) && !tracked.has(to)).map(([from]) => from), [],
+  assert.deepEqual(rows.filter(([from, to]) => !held.has(from) && !tracked.has(to)).map(([from]) => from), [],
     'a moved row names a file that neither the base commit, a later commit nor its target holds');
   const stays = new Set(PLAN.stays.map(row => row.path));
   const left = git(ROOT, 'ls-files').split('\n').filter(file => inPlanScope(file) && !stays.has(file));

@@ -1,0 +1,4 @@
+{
+  "landing.failures-colour.coloured-spec-names-file-line": {"proves":{"specs":["C7"],"claim":"A coloured Node spec report with a file:// location names each red by its repo file, line and title."},"why":"Without it a coloured red publish reads as 0 failing tests with an empty failure list (GitHub #59).","kind":"cell unit","inputs":["packages/landing/tests/io/step/failures/colour.test.js","packages/landing/src/io/step/failures.js"]},
+  "landing.failures-colour.lines-only-on-request": {"proves":{"specs":["C7"],"claim":"A TAP location gives its line only when lines are asked for; default failure rows keep their shape."},"why":"Without it every landing caller that compares failure rows whole would see a new field.","kind":"cell unit","inputs":["packages/landing/tests/io/step/failures/colour.test.js","packages/landing/src/io/step/failures.js"]}
+}

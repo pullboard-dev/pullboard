@@ -22,3 +22,14 @@ test('config.settings-descriptions.route-reservations-row: clause 3: the descrip
   assert.ok(row, 'route.reservations has a description row');
   assert.equal(row.label, 'Route reservations');
 });
+
+test('config.settings-descriptions.pace-says-what-sprint-does: clause 1: pace description says what sprint does: it lands screened work before review and a reject removes it from main; steady stays the default and nothing says the setting is unread [V37,#40]', () => {
+  const row = describeSetting('pace');
+  assert.ok(row, 'pace has a description row');
+  assert.match(row.description, /steady \(default\)/u);
+  assert.match(row.description, /sprint: screened work lands before review/u);
+  assert.match(row.description, /reject removes it from main/u);
+  assert.match(row.description, /strict: .*proven break/u);
+  assert.doesNotMatch(row.description, /strict[^.]*landing screen/u);
+  assert.doesNotMatch(row.description, /nothing reads/u);
+});

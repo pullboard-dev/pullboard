@@ -1,9 +1,9 @@
 /** @pullboard-test-input packages/state/tests/fixtures/machines.json packages/store/src/io/submit/handoff/retry.js */
 /** @pullboard-test-input docs-tree */
-/** @pullboard-world-pin: every clause reads the committed source tree, packages/state/tests/fixtures/machines.json and docs/architecture.md, because the map must match this repository's own code. */
+/** @pullboard-world-pin: every clause reads the committed source tree, packages/state/tests/fixtures/machines.json and docs/lifecycles.md, because the map must match this repository's own code. */
 /**
- * Keep the loop's state machines in step with the code [C7]: packages/state/tests/fixtures/machines.json and the "State machines"
- * section of docs/architecture.md must name every item status, declared move, job kind and job step the code has,
+ * Keep the loop's state machines in step with the code [C7]: packages/state/tests/fixtures/machines.json and docs/lifecycles.md
+ * must name every item status, declared move, job kind and job step the code has,
  * and nothing the code lacks, so a state can't exist that the map doesn't write down.
  */
 import assert from 'node:assert/strict';
@@ -21,18 +21,13 @@ import { FINISH_STEPS } from '../../land/index.js';
 
 const ROOT = join(import.meta.dirname, '../../..');
 const MAP = JSON.parse(readFileSync(join(ROOT, 'packages/state/tests/fixtures/machines.json'), 'utf8'));
-const HEADING = '## State machines';
 
 /**
- * The text of the architecture page's State machines section, up to the next level-two heading.
+ * The text of the lifecycles page, which holds the state machines.
  * @returns {string}
  */
 function section() {
-  const lines = readFileSync(join(ROOT, 'docs', 'architecture.md'), 'utf8').split('\n');
-  const start = lines.indexOf(HEADING);
-  assert.ok(start >= 0, `the architecture page has a "${HEADING.slice(3)}" section`);
-  const end = lines.findIndex((line, index) => index > start && line.startsWith('## '));
-  return lines.slice(start + 1, end < 0 ? lines.length : end).join('\n');
+  return readFileSync(join(ROOT, 'docs', 'lifecycles.md'), 'utf8');
 }
 
 /**

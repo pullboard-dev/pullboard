@@ -1,6 +1,5 @@
 /** The pullboard hold command, in its own module so an item adding another command never edits these lines. */
 import * as store from '../../../../../packages/store/index.js';
-import { requireSignedPerson } from '../../../../../packages/person/index.js';
 import { requirePersonChannel } from '../../../../../packages/person/index.js';
 import { holdsRequireOwner } from '../../../../../packages/config/index.js';
 import {
@@ -61,12 +60,7 @@ export async function run(io, { first, second, rest, values }) {
   if (values.until !== undefined || values.owner !== undefined || values.deadline !== undefined) throw new Refused('USAGE', '--until, --owner and --deadline apply to an item hold, not a lane hold');
   if (!first || !isLane(ctx.config, first)) throw new Refused('NO_LANE', `no lane "${first ?? ''}"; see: pullboard lanes`);
   const asPerson = io.personChannel === 'view' || values.as === 'person' && personMode(ctx, me, values);
-  if (asPerson) {
-    const confirmed = await requireSignedPerson(ctx, board, me, { verb: 'hold', args: { lane: first,
-      ...(values.off ? { off: true } : { reason: String(values.reason ?? '') }) } });
-    if (confirmed !== null) return confirmed;
-    requirePersonChannel(io.personChannel);
-  }
+  if (asPerson) requirePersonChannel(io.personChannel);
   if (values.off) {
     await ordered(ctx, board, 'releaseLane', [first, { agentId: me.id, asPerson, channel: io.personChannel ?? 'terminal' }]);
     io.say(`released the ${first} lane`);

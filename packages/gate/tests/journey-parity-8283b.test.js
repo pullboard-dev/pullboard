@@ -2,7 +2,7 @@
 /**
  * The parity check for the verify/team/verdict journey moved in-process (#8283, U149): the gate runs
  * one case of it twice, once with every CLI call a real process and once in-process, and fails on any difference in
- * exit code, JSON result or board state [C7]. The relay/team/coordinator sample is in journey-parity-8283.test.js; each sampled case runs twice, so the two journeys cannot share one file budget.
+ * exit code, JSON result or board state [C7].
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';

@@ -106,7 +106,7 @@ test('cli.journeys-fact-process.the-in-process-adapter-serializes-environment: t
 
 test('cli.journeys-fact-process.in-process-dispatch-retains-the-production: in-process dispatch retains the production person-channel refusal [H2,B26,C7]', async t => {
   const cwd = directory(t);
-  const result = await runCliInProcess(['relay', 'members', 'set', 'alice', '--json'], {
+  const result = await runCliInProcess(['answer', '1', 'yes', '--as', 'person', '--json'], {
     cwd, env: { ...process.env, CODEX_THREAD_ID: 'adapter-contract-agent' },
   });
   assert.equal(result.status, 1);

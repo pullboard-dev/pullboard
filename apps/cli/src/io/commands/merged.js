@@ -28,10 +28,6 @@ import {
   Refused,
 } from '../../../../../packages/kernel/index.js';
 import {
-  relayCommandReceipt,
-  relayCommandReceiptReported,
-} from '../../../../../packages/link/index.js';
-import {
   actOn,
   idArg,
   ordered,
@@ -120,19 +116,6 @@ async function requireMergedOnTrunk(ctx, io, board, values, id, commit, { deferr
 export async function run(io, { first, second, values }) {
   const act = (work) => actOn(io, work);
   return act(async (ctx, board, me) => {
-  const recovered = await relayCommandReceipt(ctx.info.root, io.relayCommand, io);
-  if (recovered) {
-    io.recordedMove = true;
-    for (const event of recovered.events) io.onEvent?.(event);
-    const train = recovered.move.operation === 'recordTrainLanding' ? recovered.move.args[0] : null;
-    const commit = train ? train.batch.tip : recovered.move.args[1].commit;
-    const ids = train ? train.batch.items.map(item => item.id) : [idArg(first)];
-    io.result?.({ id: idArg(first), commit, ...(train ? { ids, batch: train.batch.id, receiptId: train.receipt.id } : {}) });
-    io.say(`${ids.map(id => `#${id}`).join(', ')} merged as ${commit.slice(0, 12)}`);
-    await refreshMap(ctx, io, board, commit);
-    await relayCommandReceiptReported(ctx.info.root, recovered.move.id, io);
-    return 0;
-  }
   const commit = resolveCommit(ctx.info.root, second ?? '');
   if (!commit) throw new Refused('NO_COMMIT', `no commit "${second ?? ''}" in this repo`);
   const id = idArg(first);

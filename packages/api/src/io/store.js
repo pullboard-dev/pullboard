@@ -28,3 +28,11 @@ export function readGateHop(...args) { return loaded().readGateHop(...args); }
 export function expeditedItems(...args) { return loaded().expeditedItems(...args); }
 /** Move one item's gate hop. */
 export function gateHopMove(...args) { return loaded().gateHopMove(...args); }
+/** Write the board-write holder marker before a job write takes the lock. */
+export function prepareBoardWriteMarker(...args) { return loaded().prepareBoardWriteMarker(...args); }
+/** Begin one recorded board write. */
+export function beginBoardWrite(...args) { return loaded().beginBoardWrite(...args); }
+/** Finish one recorded board write. */
+export function finishBoardWrite(...args) { return loaded().finishBoardWrite(...args); }
+/** Drop a holder marker whose write never began. */
+export function discardBoardWriteMarker(...args) { return loaded().discardBoardWriteMarker(...args); }

@@ -39,7 +39,6 @@
   {"cell":"store","imports":5,"before":true},
   {"cell":"sandbox","imports":2,"before":true},
   {"cell":"doctrine","imports":1,"before":true},
-  {"cell":"link","imports":1,"before":true},
   {"cell":"gate","imports":1,"before":true},
   {"cell":"landing","imports":2,"before":true},
   {"cell":"sentinels","imports":1,"before":false},
@@ -74,7 +73,6 @@
    "store",
    "sandbox",
    "doctrine",
-   "link",
    "gate",
    "landing"
   ]

@@ -31,7 +31,7 @@ export function formatsPage(blocks) {
   return [
     '# File formats',
     '',
-    'Every table on this page is generated from source declarations by `node docs/tools/update-docs.js`; change the declarations, not the page. `--check` reports a stale copy without writing.',
+    'Every table on this page is generated from source declarations by `node apps/cli/src/io/generated/update-docs.js`; change the declarations, not the page. `--check` reports a stale copy without writing.',
     '',
     ...linkSection('SPEC.md and DOCTRINE.md', 'The row grammar, statuses, tiers, signers and id namespaces are on [docs/formats/spec.md](formats/spec.md).'),
     ...linkSection('Proposed rulings and resume doctrine notes', 'Standing rulings and the resume doctrine notes are on [docs/formats/rulings.md](formats/rulings.md).'),
@@ -44,35 +44,13 @@ export function formatsPage(blocks) {
     ...table('Board triggers', 'board-triggers'),
     ...table('Temp columns', 'temp-columns'),
     ...table('Temp triggers', 'temp-triggers'),
-    ...bare('Local board identities and cross-board moves'),
     '## Event log',
     '',
     ...marked(blocks, 'events'),
-    ...bare('Flow report and captured submission size'),
-    ...bare('Submit test selection'),
-    ...linkSection('Static view export', 'The exported files, the replay page and the landing, Rigor and release-receipt engine notes are on [docs/formats/static-view.md](formats/static-view.md).'),
-    ...bare('Native proof provenance'),
-    ...bare('Approval provenance'),
-    ...bare('Offline flow replay'),
-    ...linkSection('Recorded board line settings', 'The eight line settings and their ranges, the ordering and landing engine notes, outside intake and sandbox receipts, capacity decisions, item decision options and signed board membership are on [docs/formats/settings.md](formats/settings.md).'),
-    ...bare('Seat addresses'),
+    ...linkSection('Static view export', 'The files `pullboard view --export DIR` writes are listed on [docs/formats/static-view.md](formats/static-view.md).'),
+    ...linkSection('Recorded board line settings', 'The eight line settings and their ranges, outside intake and sandbox receipts, capacity decisions and item decision options are on [docs/formats/settings.md](formats/settings.md).'),
     ...linkSection('Machine-local runner rate card', 'A runner\'s rate card (`runnerRates`, set with `pullboard settings runnerRates`) is described on [docs/formats/rate-card.md](formats/rate-card.md).'),
-    ...bare('Machine-local relay canary'),
   ].join('\n').replace(/\n+$/u, '\n');
-}
-
-/** The engine page of the formats doc: headings held here, its table rendered from the event declarations [C7]. */
-export function engineFirstPage(blocks) {
-  return [
-    '# Event log kinds',
-    '',
-    'Generated from `apps/cli/src/io/documentation/events` by `docs/formats/generate.mjs`; edit the declarations, then regenerate. The prose around this table stays in the Event log section of `docs/formats.md`.',
-    '',
-    '<!-- events:start -->',
-    blocks.events.trimEnd(),
-    '<!-- events:end -->',
-    '',
-  ].join('\n');
 }
 
 /** The static view page: headings held here, its snapshot table rendered from the declarations; its authored prose is dropped [C7]. */
@@ -178,7 +156,6 @@ export function generatedDocs(root = fileURLToPath(new URL('../../../../../', im
   };
   return new Map([
     ['docs/formats.md', formatsPage(blocks)], ['docs/formats/spec.md', specPage(blocks)], ['docs/formats/static-view.md', staticViewPage(blocks)], ['docs/api.md', apiPage({ ...blocks, ...tables })],
-    ['docs/formats/engine-first.md', engineFirstPage(blocks)],
     ['apps/cli/src/logic/help/additions.js', commandHelpModule(root)],
   ]);
 }

@@ -154,7 +154,7 @@ test('gate.io-stores.a-join-pullboard-dir-directory: clause 1: a join(..., \'pul
 
 test('gate.io-stores.stores-json-has-a-dirs: clause 2: stores.json has a dirs section seeded with the directory stores, and a missing one fails [CD2]', () => {
   const registry = JSON.parse(readFileSync(new URL(`../../../../${STORE_REGISTRY}`, import.meta.url), 'utf8'));
-  const seeded = 'check-output ledger-cache tool-builds trace worktree-archives module-graphs worktree-prune automatic-landing review-packets gate-receipts review-comparisons source-advances state-cache packs submit-handoffs main-audits test-runs gate-spans usage-due baseline-results history-scan release-receipts flake-evidence check-receipts worktree-maintenance publish publish-index landings trunk search sandbox-exports release-coordinator-actions outside-check-output tool-build-scheduler board'.split(' ');
+  const seeded = 'check-output ledger-cache tool-builds trace worktree-archives module-graphs worktree-prune automatic-landing review-packets gate-receipts review-comparisons source-advances state-cache packs submit-handoffs main-audits test-runs gate-spans usage-due baseline-results history-scan release-receipts flake-evidence check-receipts worktree-maintenance publish publish-index landings trunk search sandbox-exports release-coordinator-actions outside-check-output tool-build-scheduler'.split(' ');
   assert.deepEqual(seeded.filter(name => !registry.dirs?.[name]), [], 'every seeded directory store is registered');
   const found = new Set(storeReport(ROOT).filter(site => site.store.startsWith('dir:')).map(site => site.store.slice(4)));
   assert.deepEqual([...found].filter(name => !registry.dirs[name]), [], 'a directory store the source names is registered');
@@ -280,17 +280,15 @@ test('gate.io-stores.a-new-store-whose-owner: #6742 clause 1: a new store whose 
   assert.match(storeWriteProblems(repaired, read)[0].text, /fresh\.json now has a writing owner or is repo-data; remove it from writeOwnerDebt/u);
 });
 
-test('gate.io-stores.auth-sqlite-baseline-json-board: #8619 clause 1: auth.sqlite, baseline.json, board-hold-baseline.json, board-links.sqlite and board.json are off writeOwnerDebt, each owned by its writer or marked repo-data, with no store-homes ceiling raised [CD2]', () => {
+test('gate.io-stores.auth-sqlite-baseline-json-board: #8619 clause 1: baseline.json, board-hold-baseline.json and board.json are off writeOwnerDebt and marked repo-data, and the relay stores are gone [CD2]', () => {
   const registry = JSON.parse(readFileSync(new URL(`../../../../${STORE_REGISTRY}`, import.meta.url), 'utf8'));
   const baseline = JSON.parse(readFileSync(new URL(`../../../../${STORE_BASELINE}`, import.meta.url), 'utf8'));
   const read = file => { try { return readFileSync(new URL(`../../../../${file}`, import.meta.url), 'utf8'); } catch { return undefined; } };
-  const settled = ['auth.sqlite', 'baseline.json', 'board-hold-baseline.json', 'board-links.sqlite', 'board.json'];
+  const settled = ['baseline.json', 'board-hold-baseline.json', 'board.json'];
   assert.deepEqual(settled.filter(store => registry.writeOwnerDebt.includes(store)), []);
   assert.deepEqual(storeWriteProblems(registry, read), []);
-  assert.equal(registry.stores['auth.sqlite'].owner, 'apps/relay/src/io/auth.js', 'the module that opens the database owns it');
-  assert.equal(registry.stores['board-links.sqlite'].owner, 'apps/relay/src/io/board/links.js');
   for (const store of ['baseline.json', 'board-hold-baseline.json', 'board.json']) assert.equal(registry.stores[store].kind, 'repo-data', `${store} is only read`);
-  assert.equal(Object.values(baseline).filter(row => row['auth.sqlite'] || row['board-links.sqlite']).length, 0, 'no second home was added for the relay stores');
+  assert.equal(registry.stores['auth.sqlite'], undefined, 'the relay stores left with the relay');
 });
 
 test('gate.io-stores.code-map-json-last-green: #8620 clause 1: code-map.json, last-green.json, models.json, path-map.json and post-land-suite.json are off writeOwnerDebt, each owned by its writer or marked repo-data, with no store-homes ceiling raised [CD2]', () => {
@@ -305,15 +303,14 @@ test('gate.io-stores.code-map-json-last-green: #8620 clause 1: code-map.json, la
   for (const store of ['models.json', 'path-map.json']) assert.equal(registry.stores[store].kind, 'repo-data', `${store} is only read`);
 });
 
-test('gate.io-stores.pullboard-item-json-pullboard-runner: #8622 clause 1: pullboard-item.json, pullboard-runner-policy.json, recovery.json and relay-health.sqlite are off writeOwnerDebt, each owned by its writer, with no store-homes ceiling raised [CD2]', () => {
+test('gate.io-stores.pullboard-item-json-pullboard-runner: #8622 clause 1: pullboard-item.json, pullboard-runner-policy.json and recovery.json are off writeOwnerDebt, each owned by its writer, with no store-homes ceiling raised [CD2]', () => {
   const registry = JSON.parse(readFileSync(new URL(`../../../../${STORE_REGISTRY}`, import.meta.url), 'utf8'));
   const read = file => { try { return readFileSync(new URL(`../../../../${file}`, import.meta.url), 'utf8'); } catch { return undefined; } };
-  const settled = ['pullboard-item.json', 'pullboard-runner-policy.json', 'recovery.json', 'relay-health.sqlite'];
+  const settled = ['pullboard-item.json', 'pullboard-runner-policy.json', 'recovery.json'];
   assert.deepEqual(settled.filter(store => registry.writeOwnerDebt.includes(store)), []);
   assert.deepEqual(storeWriteProblems(registry, read), []);
   assert.equal(registry.stores['pullboard-item.json'].owner, 'packages/items/src/io/claim.js');
   assert.equal(registry.stores['recovery.json'].owner, 'packages/sync/src/io/git/repair.js');
-  assert.equal(registry.stores['relay-health.sqlite'].owner, 'packages/link/src/io/relay/canary/health.js');
 });
 
 test('gate.io-stores.publish-json-is-off-writeownerdebt: #8752 clause 1: publish.json is off writeOwnerDebt, owned by the landing pause module that writes it, and publish writes through that owner, with no store-homes ceiling raised [CD2]', () => {
@@ -358,10 +355,6 @@ test('gate.io-stores.no-store-file-site-in: #7015 clause 1: no store-file site i
   assert.match(failures[0], /CD2_UNREGISTERED_STORE: stem:\*\.json is not in/u);
 });
 
-test('gate.io-stores.no-store-file-site-under-packages-link: #7013 clause 1: no store-file site under packages/link builds its name from a stemless template [CD2]', () => {
-  assert.deepEqual(stemlessIn('packages/link/'), [], 'name each file from the link registry const storeName(key)');
-});
-
 test('gate.io-stores.stats-history-jsonl-timer-guard: #8623 clause 1: stats-history.jsonl, timer.guard.sqlite, timer.json and vendors.json are off writeOwnerDebt, each owned by its writer or marked repo-data, with no store-homes ceiling raised [CD2]', () => {
   const registry = JSON.parse(readFileSync(new URL(`../../../../${STORE_REGISTRY}`, import.meta.url), 'utf8'));
   const baseline = JSON.parse(readFileSync(new URL(`../../../../${STORE_BASELINE}`, import.meta.url), 'utf8'));
@@ -390,25 +383,6 @@ test('gate.io-stores.verdict-owned-by-verify-io: #10814 clause 1: table:verdict 
   assert.match(readFileSync(new URL(`../../../../${owner}`, import.meta.url), 'utf8'), /INSERT INTO verdict /u);
   assert.doesNotMatch(readFileSync(new URL('../../../verify/src/logic/verdict/assurance.js', import.meta.url), 'utf8'), /INSERT INTO verdict /u);
   assert.deepEqual(storeOwnerProblems(registry), []);
-});
-
-test('gate.io-stores.temp-owned-by-outbox-io: #10813 clause 1: table:temp is owned by the outbox io module that writes it, and the logic file holds no write call [CD2]', () => {
-  const registry = JSON.parse(readFileSync(new URL(`../../../../${STORE_REGISTRY}`, import.meta.url), 'utf8'));
-  const owner = registry.stores['table:temp'].owner;
-  assert.equal(owner, 'packages/outbox/src/io/relay/undo.js');
-  assert.match(readFileSync(new URL(`../../../../${owner}`, import.meta.url), 'utf8'), /INSERT INTO temp\.moving/u);
-  assert.doesNotMatch(readFileSync(new URL('../../../outbox/src/logic/undo.js', import.meta.url), 'utf8'), /temp\.moving/u);
-  assert.deepEqual(storeOwnerProblems(registry), []);
-});
-
-test('gate.io-stores.person-enrollment-owned-by-relay-io: #10810 clause 1: table:person_enrollment is owned by the relay io module that writes it, not a logic file [CD2]', () => {
-  const registry = JSON.parse(readFileSync(new URL(`../../../../${STORE_REGISTRY}`, import.meta.url), 'utf8'));
-  const owner = registry.stores['table:person_enrollment'].owner;
-  assert.equal(owner, 'apps/relay/src/io/store/enrollment.js');
-  const source = readFileSync(new URL(`../../../../${owner}`, import.meta.url), 'utf8');
-  assert.match(source, /INSERT INTO person_enrollment/u, 'the owner holds the write call');
-  const oldHome = ['apps/relay/src/logic/person/enrollment', 'store.js'].join('/');
-  assert.throws(() => readFileSync(new URL(`../../../../${oldHome}`, import.meta.url)), /ENOENT/u, 'no logic file keeps the store');
 });
 
 test('gate.io-stores.logic-owner-refused: clause 1: a stores.json row whose owner is under a logic layer is refused naming the row unless its kind is repo-data, and a repo-data row with a logic owner passes [CD2,#10817]', () => {

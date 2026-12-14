@@ -16,9 +16,6 @@ import {
   requirePersonChannel,
 } from '../../../../../packages/person/index.js';
 import {
-  requireSignedPerson,
-} from '../../../../../packages/person/index.js';
-import {
   actOn,
   context,
   agentDisplayName,
@@ -44,10 +41,6 @@ export async function run(io, { first, second, rest, values }) {
   const act = (work) => actOn(io, work);
   return act(async (ctx, board, me) => {
   const asPerson = personMode(ctx, me, values);
-  // With signed person moves on, the answer goes to the person's passkey as this exact request [E22].
-  if (asPerson) { const confirmed = await requireSignedPerson(ctx, board, me, { verb: 'answer', item: idArg(first), args: { as: 'person', text: [second, ...rest].filter(Boolean).join(' '),
-    ...(values.implies === undefined ? {} : { implies: String(values.implies) }), ...(values.supersedes === undefined ? {} : { supersedes: String(values.supersedes) }), ...(values.cause === undefined ? {} : { cause: String(values.cause) }) } });
-  if (confirmed !== null) return confirmed; }
   if (asPerson) requirePersonChannel(ctx.io.personChannel);
   const implies = parseImplies(values.implies);
   const supersedes = values.supersedes === undefined ? undefined : idArg(String(values.supersedes).replace(/^#/u, ''));

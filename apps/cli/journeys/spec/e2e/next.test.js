@@ -191,7 +191,8 @@ test('cli.journeys-spec-e2e-next.a-deleted-spec-row-is-refused: a deleted spec r
   const check = await box.runIn(box.repo, 'spec', 'check');
   assert.equal(check.code, 1);
   assert.match(check.out, /SPEC.md: G2 error: was committed in [0-9a-f]{12} and is gone/);
-  assert.match(check.out, /SPEC.md: G7 error: commit [0-9a-f]{7,} cites it, but it was never committed/);
+  // Since 0.9.6 a commit that cites an id the spec never had is a warning: history keeps the citation.
+  assert.match(check.out, /SPEC.md: G7 warning: commit [0-9a-f]{7,} cites it, but it was never in the spec/);
   assert.match(check.out, /SPEC.md: G3 error: item #1 cites it, but it was never committed/);
   writeFileSync(spec, `${SPEC.replace('- G2 [approved, must]', '- G2 [wont, must]')}- G3 [retired] Planned before the spec settled.\n- G7 [retired] Cited by mistake.\n`);
   const fixed = await box.runIn(box.repo, 'spec', 'check');

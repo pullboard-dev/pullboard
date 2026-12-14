@@ -12,7 +12,6 @@ const BEFORE = [
   'COORDINATOR',
   'DOCTRINE_FILE',
   'LEGACY_DOCTRINE_FILE',
-  'boardRemote',
   'browserFreeChecksEnabled',
   'configFromSource',
   'derivedStateEnabled',

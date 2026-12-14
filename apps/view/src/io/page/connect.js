@@ -28,14 +28,14 @@ import { lifecycleDiagramHtml } from "../../logic/lifecycle/diagram.js";
 import { timelineHtml as renderTimelineHtml } from "../../logic/timeline/render.js";
 import { timelineBodyHtml } from "../../logic/timeline/body.js";
 /**
- * Part 2 of the hosted page's script, verbatim from apps/cli/src/io/cockpit.js lines 332-1298 (#745): its
+ * Part 2 of the page's script, verbatim from apps/cli/src/io/cockpit.js lines 332-1298 (#745): its
  * text is what the page served before the split, with the values its ${} expressions read passed in as scope.
  *
  * @param {Record<string, any>} scope - The values cockpitPage passes for the names this part interpolates.
  * @returns {string} The script text of this part.
  */
 export function pageScriptPart2(scope) {
-  const { firstRunCoordinate, sharedRowHtml, activityWords, activityModel, activityHtml, activityFilters, activityFlow, activityPageHtml, activityTipHtml, activityStep, activityStart, activityRuntime, lifecycleChart, segmentedToggle, revealSegmentedChoices, dashboardModel, dashboardHtml, comparisonHtml, dashboardRuntime, STAR_KEY, closePageDialog, connection, drawHosted, homeCapacity, homeRules, hostedBrowser, hostedReleaseDistance, hostedReleaseNote, hostedState, lifecycle, lifecycleEvent, lifecycleMove, openPageDialog, personNeeds, releaseHosted, releaseInfo, roadmapBlock, roadmapHeaders, roadmapSummary, sharingPresentation, staleChip, transportModule } = scope;
+  const { firstRunCoordinate, sharedRowHtml, activityWords, activityModel, activityHtml, activityFilters, activityFlow, activityPageHtml, activityTipHtml, activityStep, activityStart, activityRuntime, lifecycleChart, segmentedToggle, revealSegmentedChoices, dashboardModel, dashboardHtml, comparisonHtml, dashboardRuntime, closePageDialog, connection, homeCapacity, homeRules, lifecycle, lifecycleEvent, lifecycleMove, openPageDialog, personNeeds, roadmapBlock, roadmapHeaders, roadmapSummary, staleChip } = scope;
 return `let detailRead = null;
 const addressedShouts = new Map();
 const $ = (id) => document.getElementById(id);
@@ -83,205 +83,12 @@ const activityView = (${activityRuntime.toString()})({ flow: activityFlow, html:
   itemHref: id => itemAddress(id),
   working: project => store.select('nav-numbers', [project, view.allAgents, Math.floor(Date.now() / 60_000)], navNumbers).agentIds,
   controls: () => pageControlsHtml({ tab: 'activity', by: view.activityBy || null, people: view.activityPeople || [], activity: view.activityFilter || 'all', counts: view.activityCounts || null, win: view.activityWin || 24 }),
-  onFilter: value => { view.activityFilter = value; address(); drawPageControls(); }, after: () => drawPageControls(), drawn: () => drawHistoryNotes(),
+  onFilter: value => { view.activityFilter = value; address(); drawPageControls(); }, after: () => drawPageControls(),
   remember: (root, value) => value === undefined ? (Number(keep('pb.activity.left.' + root)) || null) : keep('pb.activity.left.' + root, String(value)) });
 // The Insights Pipeline page (#6869): the held event history the Dashboard reads, this machine's CPU samples, and the pure model and markup.
 const pipelineView = (${pipelineRuntime.toString()})({ model: (${pipelineWatchModel.toString()}), html: (${pipelineWatchHtml.toString()}), api, boardPath, current: () => view.root,
   redraw: () => { if (view.tab === 'pipeline' && data?.project) render(); }, windowMinutes: () => ({ '15m': 15, '30m': 30, '3h': 180 })[view.pipelineWindow] ?? 60,
   itemsHref: ids => itemsIdsHref(ids), itemHref: id => itemAddress(id), openItems: ids => openPipelineItems(ids), machineHere: privateCost });
-// The update note from src/view/hosted-release.js (#632): only a confirmed read of this machine's view says how far behind it is.
-// Only the hosted page builds it; every other page draws nothing and never touches the DOM for it.
-const renderHostedReleaseNote = ${releaseHosted ? `(${hostedReleaseNote.toString()})(${releaseInfo}, { $, keep, distance: (${hostedReleaseDistance.toString()}),
-  // The selected board's own source decides (#632 review): a confirmed local board keeps its note on a mixed list that
-  // also reads relay boards, and a selected relay board never shows one; with no board selected, only an all-local page.
-  readable: () => {
-    if (!hosted.local || !localConfirmed || !localSession || connection.base !== localSession.origin) return false;
-    const board = data?.projects?.find((entry) => entry.root === view.root && entry.ok);
-    return board ? boardSources.get(board.id)?.kind === 'local' : !transportModule && !transport;
-  },
-  project: (project = data?.project) => project?.releaseNotes ? project : data?.projects?.find((entry) => entry.ok && entry.releaseNotes) })` : '() => {}'};
-
-const hostedState = (${hostedState.toString()});
-const hostedBrowser = (${hostedBrowser.toString()});
-const drawHosted = (${drawHosted.toString()});
-/**
- * Show the open-board screen the page is in (src/view/hosted.js), or none with null. A phone is the one the relay's
- * page names before first paint (#757), and it hears nothing about this computer.
- */
-function localNote(state, facts = {}) {
-  drawHosted(document, hostedState(state, { browser: hostedBrowser(navigator), phone: document.documentElement.dataset.relayDevice === 'phone', localNavigationOnly, localOriginKnown: Boolean(localSession), signedIn: hosted.relaySession, ...facts }), { view: localSession?.origin || LOCAL_VIEW, signIn: hosted.signIn, session: hosted.relaySession });
-  revealNote(state);
-}
-
-let revealTimer = null;
-/**
- * Leave the hosted page's neutral mark for the screen just drawn (#948). A screen the page settles on shows at once.
- * Finding your boards and Click Allow are on the way to another screen, so they show only once they last past the
- * page's slow threshold, and a fast look never flashes them (#932). For a signed-in person the other local screens
- * are on the way too, since the account's list decides next, and startPage leaves the mark once it has.
- */
-function revealNote(state) {
-  clearTimeout(revealTimer);
-  if (!state || !document.body.classList.contains('loading')) return;
-  const passing = state === 'looking' || state === 'asking';
-  if (!passing && hosted.relaySession && LOCAL_STATES.includes(state)) return;
-  if (!passing) { document.body.classList.remove('loading'); return; }
-  revealTimer = setTimeout(() => { if ($('local-note').dataset.state === state) document.body.classList.remove('loading'); }, 800);
-}
-
-let starLinked = { at: 0, linked: false, reading: false };
-/**
- * Show the hosted page's star line (src/view/star.js) to a signed-in person whose account lists a linked board, until
- * dismissed here; pass a board list through. Why the account's list: it is the linked-board metadata the relay serves
- * this page, whichever source then draws a board, so a linked board this machine reads locally still counts, and no
- * relay client loads to decide it. It is read until it lists one, at most every few seconds, and
- * declares the relay's engine as every relay request does.
- */
-function starLine(list) {
-  const line = $('star-line');
-  if (!line) return list;
-  const show = () => { line.hidden = !(hosted.relaySession && starLinked.linked && keep(${JSON.stringify(STAR_KEY)}) !== 'dismissed'); };
-  const learn = (reply) => {
-    const linked = Boolean(reply?.boards?.some((board) => typeof board?.id === 'string'));
-    starLinked = { at: Date.now(), linked, reading: false };
-    line.dataset.linked = linked ? 'yes' : 'no';
-    show();
-  };
-  if (hosted.relaySession && !starLinked.linked && !starLinked.reading) {
-    // The page's own read of the account, when it made one since the line last looked, answers the line, refused
-    // or not: the line reads the account itself only when the page made no such read, so a listing never brings a
-    // second one (#817).
-    if (linkedSeen && linkedSeen.at > starLinked.at) learn(linkedSeen.reply);
-    else if (Date.now() - starLinked.at > 2500) {
-      starLinked = { at: Date.now(), linked: false, reading: true };
-      linkedList().then(learn, () => learn(null));
-    }
-  }
-  show();
-  return list;
-}
-$('star-dismiss')?.addEventListener('click', () => { keep(${JSON.stringify(STAR_KEY)}, 'dismissed'); starLine(null); });
-// No first look of its own (#817): every signed-in page lists its boards, and api() hands that list here, so the
-// account is read only after a listing succeeds, never beside it. A session that its first listing revokes therefore
-// sees exactly one listing, and the line, hidden in its markup, stays hidden until a listing shows it.
-
-/** Hide the relay's own banner, which speaks for the relay, on a page the relay does not serve this time. */
-function hideRelayNotice() {
-  const banner = document.getElementById('relay-notice');
-  if (banner) banner.hidden = true;
-}
-
-/** Send this tab on the round trip to the local view, which sends it straight back here; two tries in a row at most. */
-function localTrip(base) {
-  const trips = Number(tabValue(LOCAL_TRIPS) || 0);
-  if (trips >= 2) {
-    tabValue(LOCAL_TRIPS, null);
-    localNote('problem', { detail: 'Pullboard on this computer did not give this page a session it accepts.' });
-    return false;
-  }
-  tabValue(LOCAL_TRIPS, String(trips + 1));
-  location.assign(base + '/local/connect');
-  return true;
-}
-
-/** The local view refused this tab's secret, as after a restart with a new one: go round again for it, unasked. */
-function localExpired() {
-  const base = localSession.origin;
-  localSession = null;
-  localConfirmed = false;
-  tabValue(LOCAL_TAB, null);
-  localTrip(base);
-}
-
-// The screens that wait on this computer: the page looks again by itself while one shows, with no Try again (#764).
-const LOCAL_STATES = ['looking', 'asking', 'blocked', 'not-running', 'mismatch'];
-let localChecking = false;
-let localReached = false;
-let localNavigationOnly = false;
-
-/**
- * Reach this machine's view: read the view's public protocol, which holds no secret and no board, and take the session
- * the round trip brought back. While the browser asks the person, which it does before the request goes anywhere, the
- * page draws the prompt and says it waits. It is 'local' when the page now reads the local view, 'away' when the
- * browser is on the round trip, 'unreachable' when the page cannot read it, with the screen that says why, and 'busy'
- * while another look is still on its way. A look again by itself (again) redraws only a screen that waits on this
- * computer, so a later screen, such as signing in, stays.
- */
-async function connectLocal(again = false) {
-  // A phone never runs Pullboard: it is unreachable at once, before a permission query or a fetch can wait (#900).
-  if (pageStartup(document.documentElement).phone) return 'unreachable';
-  // WebKit refuses HTTPS-to-HTTP loopback reads even after a secret handoff. A top-level link opens the view itself,
-  // where its normal session key and same-origin requests work; keep relay boards and their pairing screens independent.
-  if (location.protocol === 'https:' && hostedBrowser(navigator) === 'Safari') {
-    localNavigationOnly = true;
-    if (!again) localNote('local-open', { listed: hosted.relaySession });
-    return 'unreachable';
-  }
-  if (localChecking) return 'busy';
-  localChecking = true;
-  try { return await lookLocal(again); }
-  finally { localChecking = false; }
-}
-
-/** One look for this machine's view, for connectLocal, which keeps two from running at once. */
-async function lookLocal(again) {
-  const base = localSession?.origin || LOCAL_VIEW;
-  /** Draw this screen, unless the page has moved past the ones that wait on this computer. */
-  const show = (state) => {
-    const shown = $('local-note').dataset.state || '';
-    if (shown !== state && (!again || LOCAL_STATES.includes(shown))) localNote(state);
-  };
-  let permission = null;
-  for (const name of ['loopback-network', 'local-network-access']) {
-    try { permission = (await navigator.permissions.query({ name })).state; break; } catch { /* this browser has no such permission */ }
-  }
-  if (permission === 'denied') {
-    show('blocked');
-    return 'unreachable';
-  }
-  // A browser that says it will ask gets Click Allow on screen before the request that raises its prompt; one that
-  // says nothing gets it only once the request is slow to come back, as it is while a prompt waits.
-  let slow = null;
-  if (permission === 'prompt' && !again) {
-    show('asking');
-    await new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted)));
-  } else if (permission !== 'granted' && !again) slow = setTimeout(() => show('asking'), 800);
-  let reply;
-  try {
-    for (let attempt = 1; !reply; attempt += 1) {
-      try { reply = await fetch(base + '/local/protocol', { signal: AbortSignal.timeout(3000), credentials: 'omit', redirect: 'error' }); }
-      catch (error) {
-        // A read that ran out of time may have met a slow first answer or a browser prompt still open, so it asks once
-        // more (#786). After that, one that ran out of time while the browser may still be asking is the prompt waiting
-        // for the person, and one refused at once means nothing runs here (#764). One discovery request at a time is all
-        // this page makes of this device (P5), so a view too old to answer it reads as none.
-        if (attempt < 2 && error?.name === 'TimeoutError') continue;
-        show(error?.name === 'TimeoutError' && permission !== 'granted' ? 'asking' : 'not-running');
-        return 'unreachable';
-      }
-    }
-  } finally { clearTimeout(slow); }
-  let protocol = null;
-  try { protocol = await reply.json(); } catch { /* not this protocol */ }
-  if (!reply.ok || protocol?.version !== 1 || protocol?.apiVersion !== 1 || protocol?.hostedOrigin !== location.origin) {
-    show('mismatch');
-    return 'unreachable';
-  }
-  if (!localSession) return localTrip(base) ? 'away' : 'unreachable';
-  connection.base = localSession.origin;
-  connection.headers = { 'x-pullboard-key': localSession.key };
-  localReadBase = connection.base;
-  localReadHeaders = { ...connection.headers };
-  readOnly = false;
-  requests = false;
-  localReached = true;
-  document.body.classList.remove('read-only', 'requests');
-  hideRelayNotice();
-  // Finding your boards stays until the list arrives, so the page never shows an empty board on its way to one.
-  if (LOCAL_STATES.includes($('local-note').dataset.state || '')) localNote('looking');
-  return 'local';
-}
-
 /** Mark primary pointer targets whose click would be lost if a refresh replaces them. */
 function holdClickPointer(event) {
   if (!event.isPrimary || event.button !== 0 || !(event.target instanceof Element && event.target.closest('#pipeline .pipeline-item, #spec-detail [data-row-decision="decline"], #spec-decline-submit, #roadmap-panel [data-roadmap-jump]'))) return;
@@ -313,12 +120,6 @@ function theme(pick) {
   else delete document.documentElement.dataset.theme;
   const now = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   document.documentElement.dataset.scheme = now;
-  // The open-board screens carry the same toggle in their own header (#764), as the sidebar is hidden there.
-  for (const label of document.querySelectorAll('[data-theme-label]')) label.textContent = pick === 'light' ? 'Light' : pick === 'dark' ? 'Dark' : 'System';
-  for (const button of [$('ob-theme')]) {
-    button.title = now === 'dark' ? 'Dark theme: switch to light' : 'Light theme: switch to dark';
-    button.setAttribute('aria-label', button.title);
-  }
 }
 theme(keep('pb.theme'));
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => theme(keep('pb.theme')));
@@ -710,23 +511,14 @@ async function api(path, body) {
     if (body !== undefined && body !== null) throw new Error('This is a read-only snapshot.');
     return jsonRequest(path, undefined, '', {});
   }
-  if (path === '/api/v1/boards') return starLine(await listedBoards());
+  if (path === '/api/v1/boards') return listedBoards();
   const boardId = /^\\/api\\/v1\\/boards\\/([0-9a-f]{32})(?:\\/|$)/u.exec(path)?.[1];
-  const source = boardId ? boardSources.get(boardId) : null;
-  if (boardId && !source) throw new Error(transport
-    ? 'Pair this browser to read that board, or refresh the board list if the board is local.'
-    : 'This board is not available in the current view. Refresh the board list and retry.');
-  if (boardId && source?.kind === 'relay') {
-    if (body !== undefined && body !== null) throw new Error('This is a read-only view of relay boards.');
-    if (!transport) throw transportLoadError || new Error('The relay transport is still loading.');
-    const reply = await transport.request(path, body);
-    if (path.includes('/state') && reply.state) return { ...reply, state: { ...reply.state, root: source.board.root } };
-    return reply;
-  }
-  if (body && (hosted.local ? readOnly && source?.kind !== 'local' : pageReadOnly)) throw new Error('This is a read-only view.');
-  const base = source?.kind === 'local' ? localReadBase : connection.base;
-  const headers = source?.kind === 'local' ? localReadHeaders : connection.headers;
-  const reply = await jsonRequest(path, body, base, headers); if (boardId && source?.kind === 'local' && path.includes('/state') && reply?.state) return { ...reply, state: { ...reply.state, root: source.board.root } }; return reply;
+  const row = boardId ? boardRows.get(boardId) : null;
+  if (boardId && !row) throw new Error('This board is not available in the current view. Refresh the board list and retry.');
+  if (body && pageReadOnly) throw new Error('This is a read-only view.');
+  const reply = await jsonRequest(path, body, connection.base, connection.headers);
+  if (row && path.includes('/state') && reply?.state) return { ...reply, state: { ...reply.state, root: row.root } };
+  return reply;
 }
 
 // Transport-only report identities never become public state fields or persisted browser data.
@@ -734,14 +526,9 @@ const reportValidators = new WeakMap();
 
 /** Use one JSON request primitive, capturing its local route and session before awaiting a reply. */
 async function jsonRequest(path, body, base, headers, cache, format = 'json') {
-  const session = localSession;
   path = base + path;
   const res = await fetch(path, { method: body ? 'POST' : 'GET', headers: { ...headers, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, cache });
   const json = format === 'html' && res.ok ? await res.text() : await res.json();
-  if (session && session === localSession && base === session.origin) {
-    if (res.status === 401 || res.status === 403) localExpired();
-    else if (res.ok && !localConfirmed) { localConfirmed = true; tabValue(LOCAL_TRIPS, null); }
-  }
   if (!res.ok) {
     const refusal = json.error;
     const message = refusal && typeof refusal === 'object' ? '[' + refusal.code + '] ' + refusal.message : refusal || res.status;
@@ -763,14 +550,12 @@ document.addEventListener('click', async (event) => {
   if (!confirm(root ? 'Forget this board if it is still unreadable? A recovered board will be kept.' : 'Forget the boards that are unreadable now? Boards recovered since this list was shown will be kept.')) return;
   button.disabled = true;
   try {
-    const base = hosted.local ? localReadBase : connection.base;
-    const headers = hosted.local ? localReadHeaders : connection.headers;
     const body = { confirm: true };
     if (root) {
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(root));
       body.board = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
     }
-    const result = await jsonRequest('/api/v1/projects/forget-unreadable', body, base, headers);
+    const result = await jsonRequest('/api/v1/projects/forget-unreadable', body, connection.base, connection.headers);
     await refresh();
     $('live').textContent = result.forgotten
       ? 'Forgot ' + result.forgotten + ' unreadable ' + (result.forgotten === 1 ? 'board.' : 'boards.')
@@ -781,197 +566,20 @@ document.addEventListener('click', async (event) => {
   }
 });
 
-/** Read only this machine's authenticated view, including when its page is hosted elsewhere. */
-function sharingApi(body) {
-  return jsonRequest('/api/v1/view-link', body, hosted.local ? localReadBase : connection.base,
-    hosted.local ? localReadHeaders : connection.headers);
-}
-
-let sharingReady = null;
-let sharingTask = Promise.resolve();
-let sharing = { state: 'idle', intentId: null, popup: null, timer: null, closing: false, boards: [] };
-
-${sharingPresentation()}/** Stop the one operation and await core cleanup; a linking batch is never described as rolled back. */
-async function closeSharing() {
-  clearTimeout(sharing.timer);
-  sharing.closing = true;
-  if (!sharing.intentId) return;
-  try {
-    const status = await sharingApi({ action: 'cancel', intentId: sharing.intentId });
-    sharingProgress(status);
-    sharing.popup?.close(); sharing.popup = null;
-    $('share-start').disabled = false;
-    sharingReady = sharingInvitation();
-  } catch (error) {
-    $('share-status').textContent = error.message;
-    if (error.code === 'VIEW_SIGN_IN_LINKING') {
-      sharing.closing = false;
-      sharing.timer = setTimeout(() => { sharingTask = pollSharing(); }, 250);
-    } else { sharing.popup?.close(); sharing.popup = null; $('share-start').disabled = false; }
-  }
-}
-
-/** Poll public progress only while the person has an active sign-in or pairing step. */
-async function pollSharing() {
-  if (sharing.closing) return;
-  if (sharing.state === 'waiting' && sharing.popup?.closed) { sharingTask = closeSharing(); return sharingTask; }
-  try {
-    const status = await sharingApi({ action: 'status', intentId: sharing.intentId });
-    sharingProgress(status);
-    if (['waiting', 'linking', 'pairing'].includes(status.state)) sharing.timer = setTimeout(() => { sharingTask = pollSharing(); }, 250);
-    else { $('share-start').disabled = false; sharingReady = sharingInvitation(); }
-  } catch (error) {
-    $('share-status').textContent = error.message;
-    $('share-start').disabled = false;
-  }
-}
-
-/** Begin one existing all-board sign-in; open its browser window in the native click before awaiting the server. */
-async function beginSharing(popup) {
-  sharing = { state: 'waiting', intentId: null, popup, timer: null, closing: false, boards: [] };
-  $('share-panel').hidden = false;
-  $('share-start').disabled = true;
-  $('share-status').textContent = 'Starting GitHub sign-in…';
-  try {
-    const instructions = await sharingApi({ action: 'start' });
-    sharing.intentId = instructions.intentId;
-    if (sharing.closing || popup?.closed) return await closeSharing();
-    $('share-status').textContent = 'Enter ' + instructions.userCode + ' in the GitHub window. Closing this sign-in before linking leaves every board local.';
-    popup.location.replace(instructions.verificationURL);
-    sharing.timer = setTimeout(() => { sharingTask = pollSharing(); }, 250);
-  } catch (error) {
-    popup?.close();
-    $('share-status').textContent = error.message;
-    $('share-start').disabled = false;
-  }
-}
-
-/** Open only core's transient device navigation in a separately authenticated HTML response, never a JSON URL. */
-async function pairSharing(popup) {
-  const base = hosted.local ? localReadBase : connection.base;
-  const headers = hosted.local ? localReadHeaders : connection.headers;
-  try {
-    const html = await jsonRequest('/api/v1/view-link', { action: 'pairing', intentId: sharing.intentId }, base, headers, undefined, 'html');
-    const destination = new DOMParser().parseFromString(html, 'text/html').querySelector('a')?.getAttribute('href');
-    if (!destination) throw new Error('Phone pairing is no longer waiting. Read the sign-in status and start again if needed.');
-    popup.location.replace(destination);
-  } catch (error) { popup?.close(); $('share-status').textContent = error.message; }
-}
-
-$('share-start')?.addEventListener('click', () => {
-  const popup = window.open('about:blank', '_blank');
-  if (!popup) { $('share-panel').hidden = false; $('share-status').textContent = 'Allow this view to open the GitHub sign-in window, then try again.'; return; }
-  popup.opener = null;
-  sharingTask = beginSharing(popup);
-});
-$('share-close')?.addEventListener('click', () => { sharingTask = closeSharing(); });
-$('share-pair')?.addEventListener('click', () => {
-  const popup = window.open('about:blank', '_blank');
-  if (!popup) { $('share-status').textContent = 'Allow this view to open the device-pairing window, then try again.'; return; }
-  popup.opener = null;
-  sharingTask = pairSharing(popup);
-});
-
-let relayEngine = null;
-/** The account's linked boards: a same-origin read that declares the relay's engine, as every relay request does. */
-// The account's last read and when it ended, answered or refused, for the star line, which reuses it rather than
-// asking again (#817): a refusal is an answer too, "not linked", and is not asked again straight away.
-let linkedSeen = null;
-async function linkedList() {
-  relayEngine ??= await import('/relay/engine.js').then((engine) => String(engine.ENGINE_VERSION), () => '');
-  try {
-    const reply = await jsonRequest('/api/v1/boards', undefined, '', relayEngine ? { 'x-pullboard-engine': relayEngine } : {}, 'no-store');
-    linkedSeen = { at: Date.now(), reply };
-    return reply;
-  } catch (error) {
-    linkedSeen = { at: Date.now(), reply: null };
-    throw error;
-  }
-}
-
-/**
- * Whether the signed-in person's linked boards name one this machine's list lacks: only then does the page need the
- * decrypting relay client. The metadata is a same-origin cookie-authenticated read, with none of this machine's local
- * credential.
- */
-async function linkedBoardMissing(localIds) {
-  const linked = await linkedList();
-  return Boolean(linked.boards?.some(board => typeof board.id === 'string' && /^[0-9a-f]{32}$/.test(board.id) && typeof board.repository === 'string' && !localIds.has(board.id)));
-}
-
-/** Read this machine's API list and the signed-in relay list, preferring a local registration with the same id. */
+/** Read this machine's board list. */
 async function listedBoards() {
-  let local = { boards: [], warnings: [] };
-  let relay = { boards: [], warnings: [] };
-  const hasLocal = hosted.local ? Boolean(localReadBase) && Boolean(localSession) : transportModule === null;
-  if (hasLocal) {
-    try {
-      local = await jsonRequest('/api/v1/boards', undefined, localReadBase, localReadHeaders, 'no-store');
-    } catch (error) {
-      // A local read that fails once, as while the view restarts, is no reason to load the relay client for a
-      // person whose linked boards are all on this machine or who has none (#748).
-      if (!transport && hosted.relaySession && configuredTransportModule) {
-        try { if (await linkedBoardMissing(new Set())) await loadTransport(); } catch { /* Keep the local refusal when neither source can be read. */ }
-      }
-      if (!transport) throw error;
-      localNote('local-failed', { detail: String(error.message || error) });
-    }
-  }
-  if (hosted.local && hasLocal && hosted.relaySession && configuredTransportModule && !transport) {
-    try {
-      if (await linkedBoardMissing(new Set((local.boards || []).map(board => board.id)))) await loadTransport();
-    } catch (error) { localNote('linked-failed', { detail: String(error.message || error) }); }
-  }
-  if (!hasLocal && transportModule && !transport) throw transportLoadError || new Error('The browser transport is still loading.');
-  if (transport) {
-    try { relay = await transport.request('/api/v1/boards'); }
-    catch (error) {
-      if (!hosted.local || !hasLocal) throw error;
-      localNote('linked-failed', { detail: String(error.message || error) });
-    }
-  }
-  boardSources.clear();
+  const local = await jsonRequest('/api/v1/boards', undefined, connection.base, connection.headers, 'no-store');
+  boardRows.clear();
   localBoardIds.clear();
   const boards = [];
   for (const board of local.boards || []) {
     if (typeof board.id !== 'string') continue;
     const row = { ...board, source: 'local' };
-    boardSources.set(row.id, { kind: 'local', board: row });
+    boardRows.set(row.id, row);
     localBoardIds.add(row.id);
     boards.push(row);
   }
-  for (const board of relay.boards || []) {
-    if (typeof board.id !== 'string' || boardSources.has(board.id)) continue;
-    // A linked board reads by its own name, as it does locally, with its owner as a quiet prefix.
-    const [owner, name] = String(board.name || '').includes('/') ? board.name.split('/') : ['', board.name];
-    const row = { ...board, root: board.id, source: 'relay', name, owner };
-    boardSources.set(row.id, { kind: 'relay', board: row });
-    boards.push(row);
-  }
-  if (hosted.local) await hostedListed(boards);
-  return { version: 1, boards, warnings: [...(local.warnings || []), ...(relay.warnings || [])] };
-}
-
-/** After a hosted board list: a list clears a state it stood in for, and a signed-in empty one says why it is empty. */
-async function hostedListed(boards) {
-  let shown = $('local-note').dataset.state || '';
-  // A list that arrives after a failed read, once this computer's view answered, means the page recovered: the problem
-  // it showed is over, and this list decides what shows now.
-  if (shown === 'problem' && localReached) { localNote(null); shown = ''; }
-  if (boards.length && !hosted.relaySession && pageStartup(document.documentElement).pairedBefore()) { localNote('signed-out-paired'); return; }
-  if (boards.length) {
-    if (localNavigationOnly) localNote('local-open', { listed: true });
-    else if (['looking', 'not-running', 'no-linked', 'unpaired', 'signed-out'].includes(shown)) localNote(null);
-    return;
-  }
-  // Nobody signed in and no board on this computer yet: the page says how to make one, as the local view does.
-  if (!hosted.relaySession) { if (shown === 'looking') localNote(null); return; }
-  // An empty local view can still leave linked boards on another computer waiting for this browser to pair.
-  if (!['', 'looking', 'not-running', 'no-linked', 'unpaired', 'local-open'].includes(shown)) return;
-  let linked;
-  try { linked = await linkedList(); } catch { return; /* the relay's banner says why */ }
-  const names = (linked.boards || []).filter((board) => typeof board.repository === 'string').map((board) => board.repository);
-  localNote(names.length ? 'unpaired' : 'no-linked', { linked: names });
+  return { version: 1, boards, warnings: local.warnings || [] };
 }
 
 /** Set presentation controls for the selected board; API routing still checks the target board independently. */

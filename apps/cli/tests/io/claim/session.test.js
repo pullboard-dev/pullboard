@@ -98,8 +98,6 @@ test('cli.journeys-agents-session.no-session-shells-are-one-session: clause 1: n
   const secondSessionRead = (await box.inProcess(box.web, ['show', '1', '--json'], { session: 'read-from-another-session-273' }));
   assert.equal(secondSessionRead.status, 0, secondSessionRead.stdout + secondSessionRead.stderr);
 
-  // Existing relay-person-request coverage should be retained: this private CLI fixture does not
-  // establish a linked relay or inject io.personRequest, so an ordinary shout is not a substitute.
   // A decision addressed to its own sender must be refused rather than self-answered.
   const beforeSelf = boardSnapshot(box.boardFile);
   const self = (await box.inProcess(box.repo, ['shout', 'coordinator', 'self decision', '--decision', '--json'], { agent: false }));
@@ -132,11 +130,7 @@ test('cli.journeys-agents-session.a-remote-shell-is-recognized-by: clause 1: a r
   const local = (await box.inProcess(box.repo, ['spec', 'approve', 'G2', '--json'], { agent: false }));
   assert.equal(local.status, 0, `no SSH marker allows the person move: ${local.stdout}${local.stderr}`);
 
-  box.git(box.repo, 'remote', 'add', 'origin', 'https://github.com/example/session-fixture.git');
-  const relay = (await box.inProcess(box.repo, ['relay', 'on', '--url', 'http://127.0.0.1:9', '--json'], { agent: false, extra: { SSH_CLIENT: markers.SSH_CLIENT } }));
-  const relayError = JSON.parse(relay.stdout || '{}').error;
-  assert.notEqual(relayError?.code, 'B26_PERSON_CHANNEL', `relay on over SSH keeps its own channel: ${relay.stdout}${relay.stderr}`);
-  assert.equal(relayError?.code, 'RELAY_UNAVAILABLE', 'relay on over SSH reaches the relay');
-  assert.match(relayError.message, /\/auth\/device\/start/u, 'relay on over SSH starts its device sign-in (#615)');
+  const relay = (await box.inProcess(box.repo, ['relay', 'on', '--json'], { agent: false, extra: { SSH_CLIENT: markers.SSH_CLIENT } }));
+  assert.equal(JSON.parse(relay.stdout || '{}').error?.code, 'RELAY_REMOVED', `the removed relay refuses by name, over SSH too: ${relay.stdout}${relay.stderr}`);
 });
 

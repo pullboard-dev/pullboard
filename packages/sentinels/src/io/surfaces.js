@@ -10,6 +10,7 @@ import { execFile } from 'node:child_process';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { readPresenceSidecar } from '../../../store/index.js';
 import { runsFilePath } from '../../../store/index.js';
 import { elapsedMs } from '../logic/budgets.js';
 import { storeName } from './store-names.js';
@@ -64,6 +65,18 @@ function readOnly(file) {
     db.exec('PRAGMA busy_timeout = 200');
     return db;
   } catch { return null; }
+}
+
+/**
+ * Every seat's local heartbeat time in the presence sidecar, read read-only; a hot journal left by a killed writer is
+ * rolled back first, as every presence read does [P7,#41]. A missing, locked or unreadable sidecar reads as no heartbeats.
+ */
+function heartbeatAts(file) {
+  if (!fs.exists(file)) return new Map();
+  try {
+    return readPresenceSidecar(file, presence => (presence.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='heartbeat'").get()
+      ? new Map(presence.prepare('SELECT seat, at FROM heartbeat').all().map(row => [row.seat, row.at])) : new Map()), 200);
+  } catch { return new Map(); }
 }
 
 /** The age of a file from its modification time; null when it is gone. */
@@ -405,16 +418,15 @@ export function readHeartbeatClaims(boardFile, now, census, { cwds = localCwds, 
   }
   const rows = [], seats = new Map();
   const db = readOnly(boardFile);
-  const presence = readOnly(`${boardFile}.presence.sqlite`);
+  const presence = heartbeatAts(`${boardFile}.presence.sqlite`);
   try {
     const claims = db ? db.prepare(`SELECT item_id, item_owner, agent_path FROM item JOIN agent ON agent_id = item_owner
       WHERE item_status = 'claimed' AND item_lease_until > ? AND item_owner <> 'coordinator'`).all(new Date(now).toISOString()) : [];
     const lastEvent = db?.prepare('SELECT MAX(event_at) AS at FROM event WHERE event_by = ?');
-    const heartbeat = presence?.prepare('SELECT at FROM heartbeat WHERE seat = ?');
     for (const claim of claims) {
       const path = real(claim.agent_path);
       seats.set(path, claim.item_owner);
-      const beat = Date.parse(heartbeat?.get(claim.item_owner)?.at ?? '');
+      const beat = Date.parse(presence.get(claim.item_owner) ?? '');
       // Only a fresh heartbeat keeps a claim alive; without one the claim watchdog already releases it.
       if (!(now - beat < 300_000)) continue;
       const event = Date.parse(lastEvent.get(claim.item_owner)?.at ?? '') || 0;
@@ -428,7 +440,7 @@ export function readHeartbeatClaims(boardFile, now, census, { cwds = localCwds, 
           loops: seatLoops.map(loop => ({ pid: loop.pid, started: loop.started, orphaned: loop.orphaned })) } });
     }
   } catch { /* An unreadable board or presence file has no claim rows. */ }
-  finally { db?.close(); presence?.close(); }
+  finally { db?.close(); }
   for (const [path, group] of byPath) {
     for (const [index, loop] of group.entries()) {
       // A duplicate holds something only where a claimed seat lives. Loops in any other folder, such as an agent's own

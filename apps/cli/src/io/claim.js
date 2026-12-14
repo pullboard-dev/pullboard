@@ -54,7 +54,6 @@ import { main } from './main.js';
 import { CONFIG_FILE } from '../../../../packages/config/index.js';
 import { COORDINATOR } from '../../../../packages/config/index.js';
 import { configFromSource } from '../../../../packages/config/index.js';
-import { signedMoveProblem } from '../../../../packages/person/index.js';
 import { bindLocalSession } from '../../../../packages/seats/index.js';
 import { localSessionMatches } from '../../../../packages/seats/index.js';
 import { Refused } from '../../../../packages/kernel/index.js';
@@ -65,15 +64,11 @@ import { refuseClaimMissingPaths } from './item/bar.js';
 import { refuseClaimCrossOwnership } from './item/bar.js';
 import { firstRefusalArgs } from '../../../../packages/items/index.js';
 import { mainPolicy } from '../../../../packages/sandbox/index.js';
-import { relayLinked } from '../../../../packages/link/index.js';
-import { relayOperation } from '../../../../packages/link/index.js';
-import { relayRecovered } from '../../../../packages/link/index.js';
 import { coordinatorFile } from './coordinator-file.js';
 import { isReturnedRework } from '../../../../packages/store/index.js';
 import { sealReworkRoutingPolicy } from '../../../../packages/store/index.js';
 import { SEAT_LIVE_WINDOW_MS } from '../../../../packages/store/index.js';
 import { maintenanceDurations } from '../../../../packages/config/index.js';
-import { relayQueueOnFailureEnabled } from '../../../../packages/config/index.js';
 import { flakesRereadRatchetEnabled } from '../../../../packages/config/index.js';
 import { lapsedSweepEnabled } from '../../../../packages/config/index.js';
 import { createRequire } from 'node:module';
@@ -113,8 +108,6 @@ export function currentReworkRoutingPolicy(ctx, board) {
 /** Note the session behind a claim or submit (#921): its ledger must be writable before the move, and record after it. */
 async function withItemSession(info, operation, args, move) { const noted = operation === 'claim' || operation === 'submit'; if (noted) itemSessions.requireLedger(info, agentSessionDigest()); const result = await move(); if (noted) itemSessions.recordItemSession(info, args[0], operation, agentSessionDigest()); return result; }
 
-export { relayOutboxSetting } from './relay-outbox.js';
-import { relayOutboxSetting } from './relay-outbox.js';
 
 /** The lapsed-claim capture and the criterion freezer load at the claim that runs them, never with the command [C7,#7081]. */
 const requireModule = createRequire(import.meta.url);
@@ -125,19 +118,17 @@ const LAPSE_MAINTENANCE = new WeakSet();
  * Expire lapsed leases once before a requested write; nested bootstrap and maintenance never recurse.
  * Why lapsed only: it reads board rows and presence, no Git. Live-claim idle checks run in background maintenance (#2427).
  * With health.lapsedSweep on the sentinel owns this pass, so a claim, submit or verify issues only its own board write [C7,#8924].
- * @param {{ lapsedOn?: () => boolean, capture?: Function, recovered?: Function }} [ports] Test seams for the setting read, the relay check and the lapsed capture.
+ * @param {{ lapsedOn?: () => boolean, capture?: Function }} [ports] Test seams for the setting read and the lapsed capture.
  */
 export async function maintainLapsedBeforeWrite(ctx, board, operation, args, actor, ports = {}) {
   if (!actor || (ports.lapsedOn ?? lapsedSweepEnabled)() || LAPSE_MAINTENANCE.has(board) || ['maintainStaleState', 'recordSpecApprovalBaseline'].includes(operation)
     || operation === 'release' && (args[3]?.staleClaim || args[3]?.checkout)) return;
-  // An interrupted relay move owes its caller the original outcome; a maintenance move first would hide it behind RELAY_RETRY_PENDING.
-  if ((ports.recovered ?? relayRecovered)(ctx.info.root, { includePending: true }, ctx.io)) return;
   LAPSE_MAINTENANCE.add(board);
   try {
     const captureLapsedClaims = ports.capture ?? requireModule('../../../../packages/health/src/io/stale/state/capture.js').captureLapsedClaims;
     const snapshot = captureLapsedClaims(ctx, board, actor, { lapsedOnly: true });
     if (!snapshot) return;
-    const io = { ...ctx.io, personRequest: undefined, personRequestMoveId: undefined, relayCommand: undefined, requestedCommand: undefined };
+    const io = { ...ctx.io, relayCommand: undefined, requestedCommand: undefined };
     // The observation is this command's own write: a snapshot a move prepared before it (submit's) must survive it (#5327).
     try { await store.acknowledgeOwnWrites(board, () => ordered({ ...ctx, io }, board, 'maintainStaleState', [{ agentId: actor, snapshot, health: ctx.config.health ?? {}, claimsOnly: true }])); }
     catch (error) {
@@ -148,7 +139,7 @@ export async function maintainLapsedBeforeWrite(ctx, board, operation, args, act
 }
 
 /**
- * Run one board move through the writer, after the signed-move, spec-approval and first-refusal checks have shaped its arguments.
+ * Run one board move through the writer, after the spec-approval and first-refusal checks have shaped its arguments.
  *
  * @param {object} ctx
  * @param {object} board
@@ -158,37 +149,24 @@ export async function maintainLapsedBeforeWrite(ctx, board, operation, args, act
  * @returns {Promise<*>}
  */
 export async function ordered(ctx, board, operation, args, { prepareInWriter } = {}) {
-  // With signed person moves on, a person-only move counts only as a passkey-confirmed request [E22].
-  const unsigned = signedMoveProblem(board, board.enginePorts.personAuthority({ operation, args }), ctx.io.personRequest, { strict: true });
-  if (unsigned) throw unsigned;
-  const initialBaseline = initialSpecApprovalBaseline(ctx, board, operation, { relayRecovered: (root, options) => relayRecovered(root, options, ctx.io), specApprovalBaselineExists: store.specApprovalBaselineExists });
+  const initialBaseline = initialSpecApprovalBaseline(ctx, board, operation, { specApprovalBaselineExists: store.specApprovalBaselineExists });
   // Only a reject or a reopen can open a builder's first-refusal window (#954), so an accept never reads the coordinator's policy.
   if (operation === 'reopen' || operation === 'verify' && args[1]?.decision === 'REJECT') args = firstRefusalArgs(operation, args, configFromSource(coordinatorFile(ctx.info.root, CONFIG_FILE).stdout));
   // The re-read setting is read here, at the caller, and travels in the move's args so a replica replays the same decision (#10085).
   if (operation === 'recordLandingBatch' && args[0] && args[0].rereadRatchet === undefined) args = [{ ...args[0], rereadRatchet: flakesRereadRatchetEnabled() }, ...args.slice(1)];
-  ctx.io.relayOutbox ??= () => relayOutboxSetting(ctx.info.root);
-  ctx.io.relayQueueOnFailure ??= relayQueueOnFailureEnabled;
   // Every engine-27 registration records the seat that made it: the coordinator from the main
   // checkout, the joined agent from its worktree, or `machine` for a join no seat made (#579).
   if (operation === 'register' && args[0] && args[0].createdBy === undefined) {
     const joined = seatAt(board, ctx.info.root)?.agent_id;
     args = [{ ...args[0], createdBy: ctx.info.isMain ? COORDINATOR : joined ?? 'machine' }, ...args.slice(1)];
   }
-  const command = ['add', 'companion', 'patch', 'edit', 'merged', 'move'].includes(ctx.io.relayCommand?.cliOperation) ? ctx.io.relayCommand : undefined;
   /** Dispatch while this session holds the checkout, including long-running next/run loops. */
   const execute = async () => {
     /** Keep bootstrap in the same authenticated seat, without borrowing a person's action receipt. */
     const recordBaseline = async (agentId) => {
       const values = [{ agentId, baseline: initialBaseline }];
-      const baselineIo = ctx.io.personRequest || ctx.io.personRequestMoveId
-        ? { ...ctx.io, personRequest: undefined, personRequestMoveId: undefined } : ctx.io;
-      return ctx.privateBoard
-        ? store.recordSpecApprovalBaseline(board, ...values)
-        : await gitSyncOn(ctx, board)
-        ? (await import('../../../../packages/sync/index.js')).gitBoardOperation(ctx.info.root, board, 'recordSpecApprovalBaseline', values, baselineIo)
-        : relayLinked(ctx.info.root) || relayRecovered(ctx.info.root, {}, ctx.io)
-        ? relayOperation(ctx.info.root, 'recordSpecApprovalBaseline', values, baselineIo, undefined,
-          () => store.recordSpecApprovalBaseline(board, ...values))
+      return !ctx.privateBoard && await gitSyncOn(ctx, board)
+        ? (await import('../../../../packages/sync/index.js')).gitBoardOperation(ctx.info.root, board, 'recordSpecApprovalBaseline', values, ctx.io)
         : store.recordSpecApprovalBaseline(board, ...values);
     };
     const actor = ctx.info.isMain ? COORDINATOR : (submitHandoffActor(ctx, board, operation, args) ?? seatAt(board, ctx.info.root))?.agent_id;
@@ -196,7 +174,7 @@ export async function ordered(ctx, board, operation, args, { prepareInWriter } =
     if (!ctx.privateBoard && gitSyncRecoveryNeeded(ctx.info.root)) {
       await (await import('../../../../packages/sync/index.js')).repairGitSync(ctx.info.root, board, ctx.io);
     }
-    ensureSpecApprovalCoordinator(ctx, board, initialBaseline, { relayLinked, relayRecovered: (root, options) => relayRecovered(root, options, ctx.io), gitSyncLinked, ensureCoordinator: store.board_ensureCoordinator });
+    ensureSpecApprovalCoordinator(ctx, board, initialBaseline, { gitSyncLinked, ensureCoordinator: store.board_ensureCoordinator });
     const write = (localWriter = true) => writeBoardCommand(board, operation, args, actor,
       localWriter && prepareInWriter ? { prepareInWriter } : undefined);
     if (initialBaseline && actor) await recordBaseline(actor);
@@ -206,7 +184,7 @@ export async function ordered(ctx, board, operation, args, { prepareInWriter } =
     const { heartbeatCommand, claimHeartbeatOverlaps } = requested ? await import('./presence.js') : {};
     const heartbeat = requested ? (io, options) => heartbeatCommand(io, { ...options, overlaps: claimHeartbeatOverlaps(io) }) : null;
     if (requested && operation === 'submit') heartbeat(ctx.io, { ctx, board });
-    /** Observe a committed requested write before its relay checkpoint captures the presentation. */
+    /** Observe a committed requested write. */
     const observeRequested = () => {
       ctx.io.recordedMove = true;
       heartbeat(ctx.io, { ctx, board });
@@ -222,7 +200,6 @@ export async function ordered(ctx, board, operation, args, { prepareInWriter } =
     };
     // Select transport before the acknowledged write; a later damaged marker cannot undo its receipt.
     const gitLinked = !ctx.privateBoard && await gitSyncOn(ctx, board);
-    const relayLinkedHere = !ctx.privateBoard && (relayLinked(ctx.info.root) || relayRecovered(ctx.info.root, {}, ctx.io));
     const throughLinkedTransport = async () => {
       for (let attempt = 0; ; attempt++) {
         let candidate;
@@ -231,10 +208,7 @@ export async function ordered(ctx, board, operation, args, { prepareInWriter } =
             candidate = prepareInWriter(board);
             args.splice(0, args.length, ...candidate.args);
           }
-          return gitLinked
-            ? await (await import('../../../../packages/sync/index.js')).gitBoardOperation(ctx.info.root, board, operation, args, ctx.io)
-            : await relayOperation(ctx.info.root, operation, args, ctx.io, command, () => applyRequested({ localWriter: false }),
-              requested ? observeRequested : undefined);
+          return await (await import('../../../../packages/sync/index.js')).gitBoardOperation(ctx.info.root, board, operation, args, ctx.io);
         } catch (error) {
           candidate?.rollback?.();
           if (!prepareInWriter || error?.code !== 'STALE_ROW_DECISION' || attempt >= 2) throw error;
@@ -243,7 +217,7 @@ export async function ordered(ctx, board, operation, args, { prepareInWriter } =
     };
     const result = await withItemSession(ctx.info, operation, args, async () => ctx.privateBoard
       ? applyRequested()
-      : gitLinked || relayLinkedHere
+      : gitLinked
         ? throughLinkedTransport()
         : applyRequested());
     if (requested && gitLinked) ctx.io.recordedMove = true;
@@ -255,7 +229,7 @@ export async function ordered(ctx, board, operation, args, { prepareInWriter } =
   const boardOnlyOperation = (boardOnly === 'shout' && operation === 'shout') || (boardOnly === 'fact' && operation === 'appendFact');
   const boardOnlyAgent = ctx.info.isMain ? COORDINATOR : seatAt(board, ctx.info.root)?.agent_id ?? 'unjoined agent';
   if (boardOnlyOperation && digest && localSessionMatches(ctx.info, { agent: boardOnlyAgent, digest })) return execute();
-  if (isSubmitHandoffWorker(ctx) || CHECKOUT_LEASES.has(ctx.io) || !digest || ctx.io.personChannel === 'view' || ctx.io.personRequest) return execute();
+  if (isSubmitHandoffWorker(ctx) || CHECKOUT_LEASES.has(ctx.io) || !digest || ctx.io.personChannel === 'view') return execute();
   const agent = ctx.info.isMain ? COORDINATOR : seatAt(board, ctx.info.root)?.agent_id ?? 'unjoined agent';
   const lease = await bindLocalSession(ctx.info, { agent, digest, keepLease: true });
   try { return await execute(); }

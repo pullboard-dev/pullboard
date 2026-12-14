@@ -27,7 +27,7 @@ test('codemap.io-cell-rule.reads-declared-edges: clause 1: the reader returns th
   assert.ok(rule.allowedEdges.length > 100, 'the declared edge set is the plan\'s whole list');
   assert.ok(rule.allowedEdges.every(edge => /^[^>]+->[^>]+$/u.test(edge)), 'every edge reads from->to');
   assert.ok(rule.allowedEdges.includes('codemap->fs'));
-  assert.deepEqual(rule.upwardEdgesGrandfathered.slice(0, 2), ['apps/cli->apps/relay', 'apps/cli->search']);
+  assert.deepEqual(rule.upwardEdgesGrandfathered.slice(0, 2), ['apps/cli->search', 'apps/cli->apps/lib']);
   assert.deepEqual(rule.cellOrder.slice(0, 3), ['kernel', 'fs', 'clock']);
   assert.equal(new Set(rule.cellOrder).size, rule.cellOrder.length, 'a cell is ordered once');
 });

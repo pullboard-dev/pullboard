@@ -544,10 +544,6 @@
       "cells": 7,
       "deep": 0
     },
-    "apps/cli/src/io/sender.js": {
-      "cells": 2,
-      "deep": 0
-    },
     "apps/cli/src/io/setup.js": {
       "cells": 5,
       "deep": 0
@@ -696,10 +692,6 @@
       "cells": 2,
       "deep": 0
     },
-    "apps/cli/tests/fixtures/board/link.js": {
-      "cells": 6,
-      "deep": 1
-    },
     "apps/cli/tests/fixtures/bridge.js": {
       "cells": 1,
       "deep": 0
@@ -740,19 +732,11 @@
       "cells": 1,
       "deep": 0
     },
-    "apps/cli/tests/fixtures/cockpit/hosted.js": {
-      "cells": 1,
-      "deep": 0
-    },
     "apps/cli/tests/fixtures/cockpit/lifecycle/seed/native.js": {
       "cells": 1,
       "deep": 0
     },
     "apps/cli/tests/fixtures/cockpit/lifecycle/seed/ordinary.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "apps/cli/tests/fixtures/cockpit/line.js": {
       "cells": 1,
       "deep": 0
     },
@@ -840,14 +824,6 @@
       "cells": 2,
       "deep": 0
     },
-    "apps/cli/tests/fixtures/membership.js": {
-      "cells": 4,
-      "deep": 0
-    },
-    "apps/cli/tests/fixtures/move.js": {
-      "cells": 4,
-      "deep": 0
-    },
     "apps/cli/tests/fixtures/move/registry.js": {
       "cells": 1,
       "deep": 0
@@ -876,26 +852,6 @@
       "cells": 2,
       "deep": 0
     },
-    "apps/cli/tests/fixtures/person/apply.js": {
-      "cells": 5,
-      "deep": 0
-    },
-    "apps/cli/tests/fixtures/person/passkey.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "apps/cli/tests/fixtures/person/pin.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "apps/cli/tests/fixtures/person/replay.js": {
-      "cells": 4,
-      "deep": 0
-    },
-    "apps/cli/tests/fixtures/person/signing.js": {
-      "cells": 2,
-      "deep": 0
-    },
     "apps/cli/tests/fixtures/placement.js": {
       "cells": 1,
       "deep": 2
@@ -915,54 +871,6 @@
     "apps/cli/tests/fixtures/regression.js": {
       "cells": 3,
       "deep": 2
-    },
-    "apps/cli/tests/fixtures/relay/client-harness.js": {
-      "cells": 4,
-      "deep": 0
-    },
-    "apps/cli/tests/fixtures/relay/client.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "apps/cli/tests/fixtures/relay/client/case/legacy.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "apps/cli/tests/fixtures/relay/client/inventories.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "apps/cli/tests/fixtures/relay/client/replica.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "apps/cli/tests/fixtures/relay/exclusion.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "apps/cli/tests/fixtures/relay/parity.js": {
-      "cells": 3,
-      "deep": 0
-    },
-    "apps/cli/tests/fixtures/relay/parity/reader.js": {
-      "cells": 5,
-      "deep": 0
-    },
-    "apps/cli/tests/fixtures/relay/phone.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/link/tests/fixtures/relay/reset.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "apps/cli/tests/fixtures/relay/sealed-client.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "apps/cli/tests/fixtures/relay/setup.js": {
-      "cells": 1,
-      "deep": 0
     },
     "apps/cli/tests/fixtures/release/cases/producer.js": {
       "cells": 1,
@@ -1052,10 +960,6 @@
       "cells": 5,
       "deep": 0
     },
-    "apps/lib/src/io/worker/checkpoint/relay.js": {
-      "cells": 2,
-      "deep": 0
-    },
     "apps/lib/src/io/worker/checkpoint/usage.js": {
       "cells": 1,
       "deep": 0
@@ -1082,158 +986,6 @@
     },
     "apps/lib/tests/fixtures/scale.js": {
       "cells": 1,
-      "deep": 0
-    },
-    "apps/relay/src/io/auth.js": {
-      "cells": 5,
-      "deep": 0
-    },
-    "apps/relay/src/io/auth/http.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "apps/relay/src/io/board/inbox.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "apps/relay/src/io/board/links.js": {
-      "cells": 4,
-      "deep": 0
-    },
-    "apps/relay/src/io/browser/model.js": {
-      "cells": 3,
-      "deep": 0
-    },
-    "apps/relay/src/io/browser/page.js": {
-      "cells": 4,
-      "deep": 0
-    },
-    "apps/relay/src/io/deploy/smoke.mjs": {
-      "cells": 3,
-      "deep": 0
-    },
-    "apps/relay/src/io/github.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "apps/relay/src/io/journal.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "apps/relay/src/io/pages.js": {
-      "cells": 4,
-      "deep": 0
-    },
-    "apps/relay/src/io/passkeys.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "apps/relay/src/io/quota.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "apps/relay/src/io/retention.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "apps/relay/src/io/service.js": {
-      "cells": 5,
-      "deep": 0
-    },
-    "apps/relay/src/io/store/device.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "apps/relay/src/io/store/excluded.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "apps/relay/src/io/store/page.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "apps/relay/src/io/store/request.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "apps/relay/src/logic/browser/deadline.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "apps/relay/src/logic/browser/pages.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "apps/relay/src/logic/http/device.js": {
-      "cells": 5,
-      "deep": 0
-    },
-    "apps/relay/src/logic/http/passkey.js": {
-      "cells": 3,
-      "deep": 0
-    },
-    "apps/relay/src/logic/http/request.js": {
-      "cells": 3,
-      "deep": 0
-    },
-    "apps/relay/src/logic/pairing/http.js": {
-      "cells": 4,
-      "deep": 0
-    },
-    "apps/relay/src/logic/pairing/store.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "apps/relay/src/logic/person/enrollment/http.js": {
-      "cells": 3,
-      "deep": 0
-    },
-    "apps/relay/src/io/store/enrollment.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "apps/relay/src/logic/status.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "apps/relay/tests/fixtures/parity/operations.js": {
-      "cells": 10,
-      "deep": 0
-    },
-    "apps/relay/tests/fixtures/relay-direct-fixture.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "apps/relay/tests/fixtures/relay-phone-fixture.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "apps/relay/tests/fixtures/relay-server-fixture.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "apps/relay/tests/fixtures/study.study.js": {
-      "cells": 5,
-      "deep": 0
-    },
-    "apps/relay/tests/fixtures/study/browser.study.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "apps/relay/tests/fixtures/study/delta.study.js": {
-      "cells": 4,
-      "deep": 0
-    },
-    "apps/relay/tests/fixtures/study/failure.study.js": {
-      "cells": 3,
-      "deep": 0
-    },
-    "apps/relay/tests/fixtures/study/moves.study.js": {
-      "cells": 9,
-      "deep": 0
-    },
-    "apps/relay/tests/fixtures/study/native.study.js": {
-      "cells": 5,
       "deep": 0
     },
     "apps/runner/src/io/chrome.js": {
@@ -1332,10 +1084,6 @@
       "cells": 9,
       "deep": 1
     },
-    "apps/view/src/io/release.js": {
-      "cells": 1,
-      "deep": 0
-    },
     "apps/view/src/io/serve.js": {
       "cells": 11,
       "deep": 0
@@ -1390,22 +1138,6 @@
     },
     "bin/cells-submit-checks.js": {
       "cells": 3,
-      "deep": 0
-    },
-    "docs/tools/case-study/structure.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "docs/tools/guarded-docs-refresh.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "docs/tools/update-docs.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "docs/tools/update-formats.js": {
-      "cells": 1,
       "deep": 0
     },
     "packages/activity/src/io/delivery/cli.js": {
@@ -1992,10 +1724,6 @@
       "cells": 1,
       "deep": 0
     },
-    "packages/gate/tests/fixtures/seeds.js": {
-      "cells": 3,
-      "deep": 0
-    },
     "packages/git/index.js": {
       "cells": 1,
       "deep": 0
@@ -2356,22 +2084,6 @@
       "cells": 1,
       "deep": 0
     },
-    "packages/keys/src/io/relay.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/keys/src/io/relay/client.js": {
-      "cells": 5,
-      "deep": 0
-    },
-    "packages/keys/src/io/relay/enrollment.js": {
-      "cells": 3,
-      "deep": 0
-    },
-    "packages/keys/src/logic/device.js": {
-      "cells": 2,
-      "deep": 0
-    },
     "packages/land/src/io/runs.js": {
       "cells": 3,
       "deep": 0
@@ -2588,150 +2300,6 @@
       "cells": 3,
       "deep": 0
     },
-    "packages/landing/tests/fixtures/relay/parity/advance.js": {
-      "cells": 4,
-      "deep": 0
-    },
-    "packages/landing/tests/fixtures/relay/parity/train.js": {
-      "cells": 3,
-      "deep": 0
-    },
-    "packages/link/src/io/relay.js": {
-      "cells": 7,
-      "deep": 1
-    },
-    "packages/link/src/io/relay/approvers.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/canary/command.js": {
-      "cells": 4,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/canary/health.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/canary/needs.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/canary/probe.js": {
-      "cells": 3,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/canary/watch.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/config.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/environment.js": {
-      "cells": 5,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/excluded.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/exclusion.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/execution.js": {
-      "cells": 3,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/handover.js": {
-      "cells": 4,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/join.js": {
-      "cells": 6,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/local.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/lock.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/machine.js": {
-      "cells": 4,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/membership.js": {
-      "cells": 3,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/pause.js": {
-      "cells": 3,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/phone.js": {
-      "cells": 4,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/proof.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/read.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/relink.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/requests.js": {
-      "cells": 6,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/roster.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/seats.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "packages/link/src/io/relay/setup.js": {
-      "cells": 4,
-      "deep": 0
-    },
-    "packages/link/src/logic/landing.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/link/src/logic/relay/approval.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "packages/link/src/logic/relay/fallback.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/link/src/logic/relay/limits.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/link/src/logic/relay/origin.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/link/src/logic/relay/poll.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/link/src/logic/relay/storage.js": {
-      "cells": 1,
-      "deep": 0
-    },
     "packages/mcp/src/logic/main.js": {
       "cells": 2,
       "deep": 0
@@ -2892,119 +2460,11 @@
       "cells": 3,
       "deep": 4
     },
-    "packages/outbox/src/io/relay.js": {
-      "cells": 5,
-      "deep": 1
-    },
-    "packages/outbox/src/io/relay/checkpoint/publish.js": {
-      "cells": 3,
-      "deep": 0
-    },
-    "packages/outbox/src/io/relay/conflict.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/outbox/src/io/relay/ordering.js": {
-      "cells": 5,
-      "deep": 0
-    },
-    "packages/outbox/src/io/relay/settle.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "packages/outbox/src/io/relay/undo.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/outbox/src/io/relay/worker.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/pages/src/io/relay/cache.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/pages/src/io/relay/client.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/pages/src/io/relay/presentation.js": {
-      "cells": 8,
-      "deep": 0
-    },
-    "packages/pages/src/logic/relay/layout.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/pages/src/logic/relay/presentation.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/pages/src/logic/relay/writer.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/pages/src/logic/sealed.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/pages/tests/fixtures/study.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "packages/person/src/io/adapter.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/person/src/io/bar.js": {
-      "cells": 3,
-      "deep": 0
-    },
-    "packages/person/src/io/confirmation.js": {
-      "cells": 3,
-      "deep": 0
-    },
     "packages/person/src/io/main.js": {
       "cells": 3,
       "deep": 0
     },
-    "packages/person/src/io/pairing.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "packages/person/src/io/proof.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/person/src/io/signing.js": {
-      "cells": 2,
-      "deep": 0
-    },
-    "packages/person/src/io/signing/cli.js": {
-      "cells": 3,
-      "deep": 0
-    },
-    "packages/person/src/logic/effect.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/person/src/logic/enrollment.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/person/src/logic/qr.js": {
-      "cells": 1,
-      "deep": 0
-    },
     "packages/person/src/logic/request.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/person/src/logic/signing/presentation.js": {
-      "cells": 5,
-      "deep": 0
-    },
-    "packages/person/src/logic/vault.js": {
       "cells": 1,
       "deep": 0
     },
@@ -3842,22 +3302,6 @@
     },
     "packages/store/src/io/board/lane/lead.js": {
       "cells": 1,
-      "deep": 0
-    },
-    "packages/store/src/io/board/link.js": {
-      "cells": 1,
-      "deep": 9
-    },
-    "packages/store/src/io/board/link/envelope.js": {
-      "cells": 1,
-      "deep": 7
-    },
-    "packages/store/src/io/board/link/relay.js": {
-      "cells": 1,
-      "deep": 3
-    },
-    "packages/store/src/io/board/link/ssh.js": {
-      "cells": 2,
       "deep": 0
     },
     "packages/store/src/io/board/members.js": {
@@ -5112,14 +4556,6 @@
       "cells": 1,
       "deep": 0
     },
-    "packages/store/tests/fixtures/relay/parity/reland.js": {
-      "cells": 1,
-      "deep": 0
-    },
-    "packages/store/tests/fixtures/relay/parity/seeds.js": {
-      "cells": 1,
-      "deep": 0
-    },
     "packages/store/tests/fixtures/timeout.js": {
       "cells": 1,
       "deep": 0
@@ -5135,7 +4571,6 @@
         "activity",
         "api",
         "apps/lib",
-        "apps/relay",
         "apps/runner",
         "apps/view",
         "blueprints",
@@ -5227,34 +4662,6 @@
         "stats",
         "store",
         "verify"
-      ],
-      "deepImporters": 0
-    },
-    "apps/relay": {
-      "imports": [
-        "api",
-        "apps/cli",
-        "apps/lib",
-        "apps/view",
-        "config",
-        "flakes",
-        "gate",
-        "github",
-        "health",
-        "items",
-        "kernel",
-        "keys",
-        "landing",
-        "link",
-        "moves",
-        "pages",
-        "person",
-        "sandbox",
-        "seats",
-        "sentinels",
-        "spec",
-        "state",
-        "store"
       ],
       "deepImporters": 0
     },

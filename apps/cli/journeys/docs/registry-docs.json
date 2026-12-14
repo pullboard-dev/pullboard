@@ -1,0 +1,5 @@
+{
+  "docs.cells.standing-rules-name-checks": {"proves":{"specs":["CD4"],"claim":"The architecture page's standing-rules section lists each kept cell rule, each naming an enforcing check that exists."},"why":"Without it, a cell rule could be dropped from the page or name a check that no longer exists and nobody would notice.","kind":"journey","inputs":["docs/architecture.md","apps/cli/journeys/docs/cells.test.js"]},
+  "docs.cells.named-files-exist": {"proves":{"specs":["CD4"],"claim":"Every file a standing cell rule names exists."},"why":"Without it, a rule could point readers at a moved or deleted file.","kind":"journey","inputs":["docs/architecture.md","apps/cli/journeys/docs/cells.test.js"]},
+  "docs.cells.missing-check-fails": {"proves":{"specs":["CD4"],"claim":"A rule that names a check which does not exist fails the test."},"why":"Without it, the standing-rules check could pass vacuously.","kind":"journey","inputs":["apps/cli/journeys/docs/cells.test.js"]}
+}

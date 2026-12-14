@@ -9,6 +9,7 @@ import { RIGOR_AUTO_ENGINE } from "../../../../state/light.js";
 import { ITEM_SHOUT_ENGINE } from "../../../../state/light.js";
 import { LANDING_LEASE_ENGINE } from "../../../../state/light.js";
 import { BOARD_SENTINEL_ENGINE } from "../../../../state/light.js";
+import { DECISION_HOLD_ENGINE } from "../../../../state/light.js";
 
 /** Preserve this operation's historical first-matching engine conditions [H16]. */
 function historicalMinimumEngine(args, board, at) {
@@ -23,7 +24,7 @@ function historicalMinimumEngine(args, board, at) {
 function existingMinimumEngine(args, board, at) {
   const laneFloor = Math.max(laneMessageFloor(board, args[0]), args[0]?.kind === 'request' || args[0]?.clause !== undefined || (args[0]?.kind === 'question' && args[0]?.item !== undefined) ? REVIEW_REQUEST_ENGINE : 1);
   const optionsFloor = Math.max(args[0]?.options !== undefined ? DECISION_QUEUE_ENGINE : 1,
-    args[0]?.effects !== undefined ? RULING_OWNER_ENGINE : 1);
+    args[0]?.effects !== undefined ? RULING_OWNER_ENGINE : 1, args[0]?.holds !== undefined ? DECISION_HOLD_ENGINE : 1);
   if (args[0]?.news !== true) return Math.max(laneFloor, optionsFloor, historicalMinimumEngine(args, board, at));
   return Math.max(laneFloor, optionsFloor, ACTIVITY_NEWS_ENGINE,
     typeof args[1]?.cause === 'string' && args[1].cause.startsWith('conflict:') ? RIGOR_AUTO_ENGINE : 1,
@@ -55,6 +56,8 @@ export default Object.freeze({ operation: "shout", order: 23, engine: 1,
   NOT_LANE_LEAD: 'ask your named lane lead to send the decision upward',
   "B26_PERSON_CHANNEL": "record it as the person through pullboard view or the person's own terminal",
   "B26_PERSON_DECISION": "ask your coordinator: pullboard shout coordinator --kind question \"<question>\" --decision",
+  "DECISION_HOLDS": "from the coordinator, name on a new decision one to 64 open, claimed, submitted or unlanded verified items no other hold holds",
+  "NO_ITEM": "find the item id: pullboard list --all",
   "BAD_DECISION_OPTIONS": "ask an item decision with --decision --item <id> --options '[\"first\",\"second\"]'",
   "NOT_YOUR_ITEM_DECISION": "ask on an item you build or review, or ask the coordinator for a cross-item decision",
   "BAD_EVIDENCE": "pass the evidence fields the message names, then retry",

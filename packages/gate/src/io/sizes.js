@@ -7,7 +7,7 @@
  * in px is a problem: a font size, a padding, margin or gap above 1px (a 1px hairline is a border
  * trick, not spacing), or a corner radius. Custom property declarations are where the scale is
  * defined, so they never count, and neither does a comment. Every .css file under apps/ is
- * read; docs/demo/view.css is a generated copy and is not. One problem per size, at its line.
+ * read. One problem per size, at its line.
  */
 import { fileSystemAdapter } from '../../../fs/index.js';
 import { resolve } from 'node:path';

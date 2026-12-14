@@ -1,7 +1,7 @@
 /**
  * The timing cases whose red on main may excuse a gate (#9754): each row names a test file (path without its extension)
  * and the start of a case name. Every case listed asserts a measured time against a budget: the read-startup "clause 1"
- * case, the store light door cold-load case, and the seat, release, cold state, submit, admission p95, write queue p99
+ * case, the store light door cold-load case, and the seat, release, cold state, submit, admission p95 (landing and native splits), write queue p99
  * and tour cases below. No bar is touched here.
  */
 export const TIMING_ROWS = Object.freeze([
@@ -13,6 +13,7 @@ export const TIMING_ROWS = Object.freeze([
   Object.freeze({ file: 'apps/cli/tests/io/commands/view/cold', namePrefix: 'cli.journeys-view-cold-state.a-cold-state-build-over-300-items-takes-under:' }),
   Object.freeze({ file: 'apps/cli/tests/io/submit/fast', namePrefix: 'cli.journeys-submit-fast.submit-on-a-clean-committed-item:' }),
   Object.freeze({ file: 'packages/gate/tests/io/main/admission-loans-p95-landing', namePrefix: 'p95 stays below twice standalone' }),
+  Object.freeze({ file: 'packages/gate/tests/io/main/admission-loans-p95-native', namePrefix: 'p95 stays below twice standalone' }),
   Object.freeze({ file: 'packages/resources/tests/io/write/queue', namePrefix: 'resources.queue.at-1-000-simulated-seats-and:' }),
   Object.freeze({ file: 'apps/cli/tests/io/resume/tour', namePrefix: 'cli.journeys-resume-tour.the-tour-runs-a-reject-and:' }),
 ]);

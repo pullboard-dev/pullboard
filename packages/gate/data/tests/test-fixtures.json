@@ -7,44 +7,35 @@
     "tempdir": 1,
     "model": 1
   },
-  "docs/api.test.js": {
+  "apps/cli/journeys/docs/api.test.js": {
     "repo-read": 3
   },
-  "docs/formats.test.js": {
+  "apps/cli/journeys/docs/formats.test.js": {
     "repo-read": 1,
     "tempdir": 5,
     "hand-policy": 3,
     "raw-board": 3
   },
-  "apps/cli/tests/io/formats/live.test.js": {
-    "tempdir": 1,
-    "raw-board": 5,
-    "model": 4
-  },
-  "docs/readme-badges.test.js": {
+  "apps/cli/journeys/docs/readme-badges.test.js": {
     "repo-read": 2,
     "raw-cli": 3
   },
-  "docs/rfcs.test.js": {
-    "hex64": 1,
+  "packages/docs/tests/run-skill.test.js": {
     "repo-read": 1
   },
-  "docs/run-skill.test.js": {
-    "repo-read": 1
-  },
-  "docs/shots/capture-browser.test.js": {
+  "packages/docs/tests/shots/capture-browser.test.js": {
     "tempdir": 3,
     "repo-read": 1
   },
-  "docs/shots/demo-env.test.js": {
+  "packages/docs/tests/shots/demo-env.test.js": {
     "tempdir": 2
   },
-  "docs/shots/shots.test.js": {
+  "packages/docs/tests/shots/shots.test.js": {
     "repo-read": 9,
     "tempdir": 2,
     "env-spread": 1
   },
-  "docs/triage-skill.test.js": {
+  "packages/docs/tests/triage-skill.test.js": {
     "repo-read": 2,
     "hex64": 1
   },
@@ -153,10 +144,6 @@
     "tempdir": 2,
     "raw-board": 4
   },
-  "packages/kernel/tests/logic/seal.test.js": {
-    "tempdir": 2,
-    "repo-read": 3
-  },
   "apps/cli/tests/fixtures/red/main-red.js": {
     "tempdir": 2,
     "env-spread": 1,
@@ -165,25 +152,6 @@
   "packages/landing/tests/io/prune.test.js": {
     "tempdir": 2,
     "repo-read": 1
-  },
-  "packages/link/tests/logic/relay/poll.test.js": {
-    "tempdir": 1
-  },
-  "packages/link/tests/io/relay/lock.test.js": {
-    "tempdir": 3
-  },
-  "apps/cli/journeys/relay/phases.test.js": {
-    "tempdir": 1
-  },
-  "packages/outbox/tests/io/relay.test.js": {
-    "tempdir": 1
-  },
-  "packages/outbox/tests/io/relay/guard.test.js": {
-    "tempdir": 1
-  },
-  "packages/outbox/tests/io/relay/undo.test.js": {
-    "tempdir": 1,
-    "raw-board": 1
   },
   "apps/cli/tests/io/claim/session.test.js": {
     "tempdir": 1,
@@ -194,19 +162,10 @@
     "tempdir": 5,
     "hand-policy": 1
   },
-  "packages/keys/tests/io/relay/enrollment.test.js": {
-    "repo-read": 1
-  },
   "apps/cli/journeys/spec/person.test.js": {
     "tempdir": 1,
     "env-spread": 1,
     "hand-policy": 1
-  },
-  "packages/person/tests/logic/qr.test.js": {
-    "hex64": 1
-  },
-  "packages/keys/tests/io/relay.test.js": {
-    "tempdir": 1
   },
   "apps/cli/journeys/doctor/frozen.test.js": {
     "tempdir": 2,
@@ -444,13 +403,6 @@
   "packages/board/tests/fixtures/board.js": {
     "raw-board": 1
   },
-  "apps/cli/tests/fixtures/board/link.js": {
-    "tempdir": 3,
-    "raw-board": 1
-  },
-  "apps/cli/journeys/relay/inbox.test.js": {
-    "tempdir": 1
-  },
   "apps/lib/tests/logic/native/hold.test.js": {
     "tempdir": 1,
     "raw-board": 7
@@ -574,9 +526,6 @@
   },
   "packages/github/tests/fixtures/stale.js": {
     "repo-read": 3
-  },
-  "packages/github/tests/workflows.test.js": {
-    "repo-read": 2
   },
   "apps/cli/journeys/next/help.test.js": {
     "tempdir": 5,
@@ -710,9 +659,6 @@
   },
   "packages/gate/tests/stable.test.js": {
     "tempdir": 1
-  },
-  "apps/cli/tests/fixtures/cockpit/line.js": {
-    "repo-read": 1
   },
   "apps/view/tests/fixtures/cockpit/data.js": {
     "model": 3
@@ -969,9 +915,6 @@
     "tempdir": 1,
     "repo-read": 1
   },
-  "apps/cli/tests/fixtures/membership.js": {
-    "tempdir": 1
-  },
   "packages/store/tests/io/claim.test.js": {
     "repo-read": 1
   },
@@ -1009,9 +952,6 @@
     "env-spread": 1,
     "hand-policy": 1
   },
-  "apps/cli/journeys/init/offer.test.js": {
-    "model": 1
-  },
   "packages/store/tests/evidence.test.js": {
     "raw-board": 9
   },
@@ -1036,9 +976,6 @@
   },
   "apps/cli/journeys/settings/reason.test.js": {
     "raw-board": 6
-  },
-  "apps/cli/tests/fixtures/cockpit/journey/every.js": {
-    "raw-cli": 1
   },
   "apps/cli/tests/fixtures/submit/kernel.js": {
     "raw-board": 1
@@ -1110,10 +1047,6 @@
     "tempdir": 1,
     "hand-policy": 2,
     "env-spread": 1
-  },
-  "packages/link/tests/logic/landing.test.js": {
-    "tempdir": 1,
-    "raw-board": 2
   },
   "apps/lib/tests/landing/lease.test.js": {
     "tempdir": 1,
@@ -1349,9 +1282,6 @@
   "packages/runners/tests/io/package/graph.test.js": {
     "tempdir": 1
   },
-  "apps/cli/journeys/relay/pairing.test.js": {
-    "tempdir": 1
-  },
   "apps/lib/tests/session/parent.test.js": {
     "tempdir": 4,
     "raw-board": 6,
@@ -1363,23 +1293,6 @@
   "packages/gate/tests/logic/budgets.test.js": {
     "tempdir": 1,
     "repo-read": 1
-  },
-  "apps/relay/tests/logic/person/enrollment/http.test.js": {
-    "repo-read": 1,
-    "tempdir": 2
-  },
-  "apps/cli/tests/fixtures/person/pin.js": {
-    "tempdir": 1,
-    "raw-board": 2
-  },
-  "apps/cli/tests/fixtures/person/replay.js": {
-    "raw-board": 1
-  },
-  "apps/cli/tests/fixtures/person/apply.js": {
-    "raw-board": 1
-  },
-  "apps/cli/tests/fixtures/person/signing.js": {
-    "hand-policy": 4
   },
   "apps/lib/tests/lapse/claim.test.js": {
     "tempdir": 2,
@@ -1413,11 +1326,6 @@
   },
   "packages/sandbox/tests/privacy/guard.test.js": {
     "repo-read": 1
-  },
-  "apps/cli/tests/fixtures/move.js": {
-    "raw-board": 4,
-    "tempdir": 1,
-    "model": 3
   },
   "apps/cli/tests/io/commands/status/products.test.js": {
     "tempdir": 2,
@@ -1454,10 +1362,6 @@
   "packages/doctrine/tests/rename.test.js": {
     "tempdir": 2
   },
-  "packages/link/tests/logic/relay/order.test.js": {
-    "tempdir": 1,
-    "repo-read": 1
-  },
   "apps/cli/journeys/doctrine/readme.test.js": {
     "repo-read": 17
   },
@@ -1477,108 +1381,10 @@
   "packages/gate/tests/io/relay.test.js": {
     "repo-read": 2
   },
-  "apps/relay/tests/logic/browser/card.test.js": {
-    "tempdir": 2
-  },
-  "apps/relay/tests/access.test.js": {
-    "tempdir": 1
-  },
-  "packages/link/tests/io/relay/canary/needs.test.js": {
-    "tempdir": 2
-  },
-  "apps/cli/tests/fixtures/relay/sealed-client.js": {
-    "raw-board": 2
-  },
-  "apps/cli/tests/fixtures/relay/client.js": {
-    "tempdir": 3,
-    "env-spread": 1
-  },
-  "apps/cli/tests/fixtures/relay/client/case/legacy.js": {
-    "raw-board": 2
-  },
-  "apps/cli/tests/fixtures/relay/client/policy.js": {
-    "hand-policy": 2
-  },
-  "apps/cli/tests/fixtures/relay/client-harness.js": {
-    "tempdir": 1,
-    "env-spread": 1,
-    "hand-policy": 2,
-    "raw-board": 9,
-    "model": 1
-  },
-  "apps/relay/tests/styles.test.js": {
-    "repo-read": 1
-  },
-  "apps/relay/tests/logic/http/device.test.js": {
-    "tempdir": 2
-  },
-  "apps/relay/tests/logic/http/device/main.test.js": {
-    "tempdir": 1
-  },
-  "apps/relay/tests/io/journal.test.js": {
-    "tempdir": 1
-  },
-  "apps/cli/journeys/relay/local/first.test.js": {
-    "tempdir": 1,
-    "raw-board": 3
-  },
-  "apps/relay/tests/io/auth/http.test.js": {
-    "tempdir": 2
-  },
-  "apps/relay/tests/io/journal/machine.test.js": {
-    "tempdir": 1
-  },
-  "apps/lib/tests/io/worker/checkpoint/relay/receipts.test.js": {
-    "tempdir": 1,
-    "raw-board": 1
-  },
-  "apps/cli/journeys/relay/membership.test.js": {
-    "raw-board": 2
-  },
-  "apps/cli/journeys/relay/mint.test.js": {
-    "raw-board": 12,
-    "model": 5,
-    "tempdir": 2
-  },
-  "apps/cli/journeys/relay/outbox-offline.test.js": {
-    "model": 2
-  },
-  "apps/cli/journeys/relay/outbox-part2.test.js": {
-    "model": 1
-  },
-  "apps/relay/tests/io/store/page.test.js": {
-    "tempdir": 1
-  },
-  "apps/relay/tests/io/pages.test.js": {
-    "tempdir": 1
-  },
-  "apps/cli/journeys/relay/parity/clock.test.js": {
-    "raw-board": 5
-  },
-  "packages/gate/tests/fixtures/seeds.js": {
-    "raw-board": 5,
-    "model": 1
-  },
-  "apps/cli/tests/fixtures/relay/parity.js": {
-    "raw-board": 6,
-    "tempdir": 1
-  },
   "packages/items/tests/fixtures/patches.js": {
     "raw-board": 3,
     "tempdir": 1,
     "hand-policy": 1
-  },
-  "apps/relay/tests/fixtures/parity/operations.js": {
-    "raw-board": 1
-  },
-  "packages/store/tests/fixtures/relay/parity/seeds.js": {
-    "raw-board": 9
-  },
-  "packages/store/tests/fixtures/relay/parity/reland.js": {
-    "raw-board": 1
-  },
-  "packages/landing/tests/fixtures/relay/parity/advance.js": {
-    "raw-board": 1
   },
   "packages/health/tests/fixtures/stale.js": {
     "raw-board": 1
@@ -1587,44 +1393,6 @@
     "tempdir": 1,
     "hand-policy": 1,
     "raw-board": 2
-  },
-  "packages/landing/tests/fixtures/relay/parity/train.js": {
-    "raw-board": 1
-  },
-  "apps/relay/tests/fixtures/parity/requests.js": {
-    "raw-board": 1
-  },
-  "apps/relay/tests/grants.test.js": {
-    "tempdir": 1
-  },
-  "apps/relay/tests/io/retention.test.js": {
-    "tempdir": 1
-  },
-  "apps/cli/journeys/relay/setup.test.js": {
-    "tempdir": 1,
-    "env-spread": 1,
-    "model": 1
-  },
-  "apps/relay/tests/io/quota.test.js": {
-    "tempdir": 1
-  },
-  "apps/relay/tests/fixtures/study/delta.study.js": {
-    "raw-board": 1
-  },
-  "apps/relay/tests/fixtures/study/failure.study.js": {
-    "raw-board": 1
-  },
-  "apps/relay/tests/fixtures/study/moves.study.js": {
-    "raw-board": 6
-  },
-  "apps/relay/tests/fixtures/study/native.study.js": {
-    "raw-board": 2
-  },
-  "apps/relay/tests/fixtures/study.study.js": {
-    "raw-board": 3
-  },
-  "apps/relay/tests/version.test.js": {
-    "tempdir": 1
   },
   "packages/git/tests/archive.test.js": {
     "tempdir": 1
@@ -2123,25 +1891,8 @@
   "apps/cli/tests/io/commands/sync/main.test.js": {
     "model": 1
   },
-  "apps/cli/tests/io/commands/fact/team-repo.test.js": {
-    "hand-policy": 2,
-    "raw-board": 8
-  },
-  "apps/cli/journeys/export/team/link.test.js": {
-    "model": 1
-  },
-  "apps/cli/tests/io/commands/fact/team-events.test.js": {
-    "raw-board": 1
-  },
-  "apps/cli/journeys/export/team/board.test.js": {
-    "raw-board": 2,
-    "model": 2
-  },
   "apps/cli/tests/fixtures/scenarios/team.js": {
     "raw-board": 1
-  },
-  "apps/cli/journeys/export/team/access.test.js": {
-    "model": 1
   },
   "packages/runners/tests/io/source/cache.test.js": {
     "tempdir": 2
@@ -2333,10 +2084,6 @@
     "tempdir": 1,
     "env-spread": 1
   },
-  "apps/cli/tests/fixtures/relay/sealed.js": {
-    "tempdir": 2,
-    "env-spread": 1
-  },
   "packages/runners/tests/io/run/tests/filexit.test.js": {
     "tempdir": 3,
     "hand-policy": 1
@@ -2344,9 +2091,6 @@
   "apps/cli/tests/fixtures/landing/receipts.js": {
     "raw-board": 3,
     "hand-policy": 1
-  },
-  "apps/cli/tests/fixtures/relay/auth.js": {
-    "tempdir": 1
   },
   "apps/cli/tests/fixtures/init/shards.js": {
     "tempdir": 1,
@@ -2369,5 +2113,9 @@
   },
   "apps/cli/journeys/milestone/api.test.js": {
     "model": 1
+  },
+  "packages/docs/tests/fixtures/proof/harness.mjs": {
+    "tempdir": 1,
+    "repo-read": 2
   }
 }

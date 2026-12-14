@@ -4,27 +4,27 @@ import { Refused } from "../../../../kernel/index.js";
 
 /** Fixed trust boundaries cannot be removed by a project's extensions or the contributed configuration. */
 export const OUTSIDE_SENSITIVE_PATHS = Object.freeze([
-  '.githooks/', '.husky/', '.github/workflows/', 'packages/kernel/src/logic/seal.js', 'packages/link/src/io/relay/requests.js',
-  'packages/link/src/io/relay/execution.js', 'src/relay-sender.js', 'packages/state/src/logic/relay/sender.js',
+  '.githooks/', '.husky/', '.github/workflows/',
+  'src/relay-sender.js', 'packages/state/src/logic/relay/sender.js',
   'src/board-engine-ports.js', 'packages/store/src/io/board/ports.js',
-  'packages/commits/src/io/hooks.js', 'apps/cli/src/io/commands/hook.js', 'apps/cli/src/io/commands/hooks.js', 'pullboard.json', 'apps/relay/',
+  'packages/commits/src/io/hooks.js', 'apps/cli/src/io/commands/hook.js', 'apps/cli/src/io/commands/hooks.js', 'pullboard.json',
   'apps/cli/pullboard.js', 'apps/cli/src/io/current.js', 'apps/cli/src/io/hook/composed.js',
   'apps/cli/src/io/landing/', 'apps/cli/src/io/ports/process.js', 'apps/cli/src/io/resident/', 'apps/cli/src/io/static/',
   'apps/lib/src/io/check/baseline.js', 'apps/lib/src/io/drive/worker.js',
-  'apps/lib/src/io/landing/candidate.js', 'apps/runner/src/io/controller.js', 'apps/runner/src/io/shell.js', 'docs/tools/', 'packages/gate/bin/',
+  'apps/lib/src/io/landing/candidate.js', 'apps/runner/src/io/controller.js', 'apps/runner/src/io/shell.js', 'packages/docs/src/', 'packages/gate/bin/',
   'packages/codemap/data/baselines/lints/', 'packages/codemap/src/io/shims.js',
   'packages/codemap/src/io/cell/scripts/lints.js', 'apps/cli/src/io/cells/backlog.js', 'packages/codemap/src/io/cells/move.js',
   'packages/codemap/src/io/cells/snapshots.js', 'packages/codemap/src/io/cells/door.js', 'packages/codemap/src/io/cells/shims.js',
   'packages/codemap/src/io/cells/git.js', 'packages/codemap/src/io/cells/placement.js', 'packages/codemap/src/io/cells/move/tool.js',
   'packages/codemap/src/io/cells/plan/cuts.js', 'apps/cli/src/io/cells/cache.js', 'packages/codemap/src/io/cells/scripts/plan.js',
-  'packages/pages/src/logic/sealed.js', 'packages/spec/src/io/signature.js',
-  'packages/keys/src/io/relay.js', 'packages/keys/src/logic/device.js', 'packages/person/src/io/main.js', 'packages/person/src/logic/request.js',
+  'packages/spec/src/io/signature.js',
+  'packages/person/src/io/main.js', 'packages/person/src/logic/request.js',
   'packages/spec/src/io/row/decisions.js', 'packages/spec/src/io/row/stale.js', 'packages/spec/src/io/approval.js',
   'packages/store/src/io/baseline/spec/approval.js',
 ]);
 
 /** Cells that hold gate, landing, merge, verdict or credential code; each one's package folder is sensitive. */
-export const SENSITIVE_CELLS = Object.freeze(['gate', 'landing', 'merge', 'verify', 'keys', 'person']);
+export const SENSITIVE_CELLS = Object.freeze(['gate', 'landing', 'merge', 'verify', 'person']);
 
 /** The fixed trust boundaries plus each sensitive cell's package folder, as the classifier reads them. */
 export function outsideSensitivePaths() {

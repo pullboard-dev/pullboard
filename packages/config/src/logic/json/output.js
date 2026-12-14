@@ -90,7 +90,7 @@ export const DEFAULT_OUTPUT_BUDGET = 8192;
  * the reference pages (help, tour) and the board data dump (export) are declared unbounded; every other command gets the default. Why: default
  * output is what lands in an agent's context, so a list of hundreds of rows belongs behind --detail or --json.
  */
-export const OUTPUT_BUDGETS = Object.freeze({ view: Infinity, watch: Infinity, relay: Infinity, serve: Infinity,
+export const OUTPUT_BUDGETS = Object.freeze({ view: Infinity, watch: Infinity, serve: Infinity,
   mcp: Infinity, hook: Infinity, help: Infinity, tour: Infinity, export: Infinity });
 
 /** The command a CLI argument list runs: its first positional before any `--`. */

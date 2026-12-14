@@ -42,12 +42,11 @@ export function normalizeBarActor(value) {
 export function barActorForCommand(ctx, board, { asPerson = false } = {}, { agentAt, requirePersonChannel }) {
   if (!barReadySetting(board).enabled) return null;
   const actor = ctx.info.isMain ? COORDINATOR : agentAt(board, ctx.info.root)?.agent_id;
-  const phone = ctx.io.personRequest?.phase === 'execute';
-  if (asPerson || phone || ctx.io.personChannel === 'view' && actor === COORDINATOR) {
-    if (!phone) requirePersonChannel(ctx.io.personChannel);
+  if (asPerson || ctx.io.personChannel === 'view' && actor === COORDINATOR) {
+    requirePersonChannel(ctx.io.personChannel);
     if (!ctx.info.isMain || actor !== COORDINATOR) throw new Refused('B26_PERSON_ANSWER', 'the person authors or signs a bar from the main checkout or its authenticated view');
     return { authority: 'person', session: null, parent: null };
   }
-  if (ctx.io.personChannel === 'view' || ctx.io.personRequest) return null;
+  if (ctx.io.personChannel === 'view') return null;
   return nativeBarActorForSeat(board, actor);
 }

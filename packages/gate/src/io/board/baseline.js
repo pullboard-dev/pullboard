@@ -1,6 +1,6 @@
 /** Unclassified direct board-file opens after memory slices; a ceiling, not permission to grow [C7]. */
 export const BOARD_FILE_BASELINE = {
-  "docs/formats.test.js": 5,
+  "apps/cli/journeys/docs/formats.test.js": 5,
   "docs/handoff.test.js": 1,
   "apps/cli/journeys/inbox/feed.test.js": 7,
   "apps/cli/journeys/init/api/events.test.js": 5,

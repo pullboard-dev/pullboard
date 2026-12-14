@@ -1,4 +1,4 @@
-import { localDependencyIds } from "../../../../../items/light.js";
+import { localDependencyIds } from "../../../../../seats/browser.js";
 import { itemFiles } from "../../../../../items/light.js";
 /** Read item activity without duplicating a landing's immutable board-wide receipt [R2,N26]. */
 

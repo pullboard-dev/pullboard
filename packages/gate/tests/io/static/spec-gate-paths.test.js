@@ -16,8 +16,6 @@ const ROOT = new URL('../../../../../', import.meta.url);
 const ABSENT = {
   A10: 'test/cockpit.test.js',
   B33: 'test/cockpit.test.js',
-  H20: 'packages/state/tests/relay-storage-quota.test.js',
-  H29: 'test/cloud-board.test.js',
   N33: 'test/cockpit.test.js',
   N36: 'test/cockpit.test.js',
   N38: 'test/cockpit.test.js',

@@ -3,6 +3,7 @@ import { gitBoardDataPush } from '../../../../../packages/commits/index.js';
 import {
   prePushProblems,
   pushesTrunk,
+  releaseTagsOnly,
 } from '../../../../../packages/commits/index.js';
 import { trunkRef } from '../../../../../packages/sandbox/light.js';
 import {
@@ -31,6 +32,11 @@ export async function prePushHook(io, ctx, info, loadGraphs) {
   const { runnerExecutionServices, landingExecutionServices, nativeWaivedLandingProof, quarantineWaivers } = await loadGraphs();
   if (gitBoardDataPush(info.root, refsText)) {
     io.say('pre-push: validated append-only board data; no code refs are updated');
+    return 0;
+  }
+  // Release tags on the published trunk name commits publish already proved, so they need no checkout and no gate (#60).
+  if (releaseTagsOnly(info.root, refsText)) {
+    io.say('pre-push: release tags on the published trunk; no code refs are updated');
     return 0;
   }
   problems = prePushProblems(info.root, refsText);

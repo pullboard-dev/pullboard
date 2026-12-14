@@ -45,7 +45,9 @@ writeFileSync(file,JSON.stringify({pid:process.pid,environment:{platform:process
 // loads child_process cannot prove it is the final executor, even if no async child was seen.
 process.once('exit',()=>{
   if (!process.execArgv.includes('--test') && process.moduleLoadList.includes('NativeModule child_process'))
-    writeFileSync(directory+'/custom-launcher-'+process.pid+'.json',JSON.stringify({pid:process.pid}),{flag:'wx',mode:0o400});
+    // A reused pid finds this pid's identical marker already there; only that is not an error.
+    try { writeFileSync(directory+'/custom-launcher-'+process.pid+'.json',JSON.stringify({pid:process.pid}),{flag:'wx',mode:0o400}); }
+    catch (error) { if (error.code!=='EEXIST') throw error; }
 });
 }
 // Node's --test parent only starts workers; retain capture until the actual test process boots.
@@ -66,4 +68,22 @@ if (!process.execArgv.includes('--test')) {
   delete process.env.PULLBOARD_RUNTIME_EMPTY_OPTIONS;
 }
 `;
+}
+
+/** The recorder's custom-launcher exit write before #13138, and the one that replaced it [C7]. */
+const EXIT_WRITE_BEFORE_13138 = `    writeFileSync(directory+'/custom-launcher-'+process.pid+'.json',JSON.stringify({pid:process.pid}),{flag:'wx',mode:0o400});
+`;
+const EXIT_WRITE_SINCE_13138 = `    // A reused pid finds this pid's identical marker already there; only that is not an error.
+    try { writeFileSync(directory+'/custom-launcher-'+process.pid+'.json',JSON.stringify({pid:process.pid}),{flag:'wx',mode:0o400}); }
+    catch (error) { if (error.code!=='EEXIST') throw error; }
+`;
+
+/**
+ * Every exact recorder text the gate admits for a directory: its own, and the text before #13138 changed the exit hook.
+ * A gate writes the recorder with main's tools but runs the item's code, so while #13138 lands one side holds the other's
+ * text; admitting only its own would fail every test file it runs with no self-reported runtime [C7].
+ */
+export function gateRuntimeCaptureSources(directory) {
+  const current = gateRuntimeCaptureSource(directory);
+  return [current, current.replace(EXIT_WRITE_SINCE_13138, EXIT_WRITE_BEFORE_13138)];
 }

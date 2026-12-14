@@ -79,13 +79,16 @@ function admissionImport(value, browser, runner, outputMarker, budgetMs) {
   return `data:text/javascript,${encodeURIComponent(source)}`;
 }
 
-/** Observe the actual native ChildProcess without changing spawn; its opaque bootstrap binds one file. */
-function fileExitObserver(bootstrap, file) {
+/**
+ * Observe the actual native ChildProcess without changing spawn; its opaque bootstrap binds one file.
+ * The closing call resolves to the worker count and, when a worker closed without exactly one fresh
+ * self-reported runtime, the named reason that fails only that file [C7].
+ */
+export function fileExitObserver(bootstrap, file, source = channel('child_process')) {
   const records = [];
-  const source = channel('child_process');
   const observe = ({ process: child }) => {
     if (!child || typeof child.once !== 'function') return;
-    records.push({ child, closed: new Promise(done => child.once('close', done)) });
+    records.push({ child, seen: Date.now(), closed: new Promise(done => child.once('close', done)) });
   };
   source.subscribe(observe);
   let closing;
@@ -95,10 +98,11 @@ function fileExitObserver(bootstrap, file) {
       && child.spawnargs?.includes(bootstrap) && Number.isInteger(child.pid) && child.pid > 0);
     if (owned.length > 1) throw new Error('one file admission started more than one actual worker');
     await Promise.all(owned.map(record => record.closed));
-    for (const { child } of owned) {
-      if (bindTestRuntime(child.pid, file) === false) throw new Error('the actual test worker has no self-reported runtime: ' + file);
+    let missing = null;
+    for (const { child, seen } of owned) {
+      if (bindTestRuntime(child.pid, file, seen) === false) missing = 'the actual test worker has no self-reported runtime: ' + file;
     }
-    return owned.length;
+    return { workers: owned.length, missing };
   })();
 }
 
@@ -205,16 +209,17 @@ export function dispatchTestFiles(options, env) {
           events.push(event);
         }
         if (!summary) throw new Error(`test file ended without a native summary: ${file}`);
-        const actualWorkers = await fileExited();
-        if (summary.success && actualWorkers !== 1) throw new Error(`test file has no actual worker exit receipt: ${file}`);
+        const exited = await fileExited();
+        if (summary.success && exited.workers !== 1) throw new Error(`test file has no actual worker exit receipt: ${file}`);
         const portableFile = testFileRelative(budgetRoot, resolve(cwd, file));
         const budget = env[NO_FILE_LIMIT_ENV] === '1' ? { ...budgets.get(portableFile), audit: true } : budgets.get(portableFile);
         // Both limits charge the file for its own work: wall time divided by the runner's measured load per core (#4944).
         const scale = testFileLoadScale([...loads, sampleLoad()], availableParallelism());
-        const over = testFileBudgetFailure(portableFile, summary.duration_ms, budget.ms, budget.audit, scale)
+        const over = exited.missing
+          ?? testFileBudgetFailure(portableFile, summary.duration_ms, budget.ms, budget.audit, scale)
           ?? (budget.audit ? null : fileRuntimeCapRefusal(portableFile, summary.duration_ms / scale, lastRuntimes, events, runtimeCap));
         if (over) {
-          process.stderr.write(`test file budget: ${over}\n`);
+          process.stderr.write(`${exited.missing ? 'test file runtime' : 'test file budget'}: ${over}\n`);
           events.push({ type: 'test:diagnostic', data: { nesting: 0, message: over } });
           summary.success = false;
         }

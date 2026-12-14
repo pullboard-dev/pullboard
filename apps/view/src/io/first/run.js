@@ -108,7 +108,7 @@ export function firstRunKit({ coordinate = false } = {}) {
 
   /**
    * The whole first-run block. `href(tab, detail)` gives a link's address; `tour` is the stop the tour is on.
-   * A finished checklist draws its last state: every step ticked and the way to set up a phone.
+   * A finished checklist draws its last state: every step ticked.
    */
   function html(state, { href = () => '#', tour = 0 } = {}) {
     const link = (tab, text, detail = null, extra = '') => '<a href="' + esc(href(tab, detail)) + '" data-tab="' + tab + '"' + (detail !== null ? ' data-detail="' + esc(detail) + '"' : '') + extra + '>' + esc(text) + '</a>';
@@ -122,8 +122,7 @@ export function firstRunKit({ coordinate = false } = {}) {
       const ticked = state.ticks[at], now = at === state.current;
       return '<li class="' + (ticked ? 'ok' : now ? 'now' : '') + '" data-first-run-check="' + at + '" data-ticked="' + ticked + '"><i>' + (ticked ? '✓' : at + 1) + '</i>' + esc(name)
         + (now ? '<small class="hint">' + esc(pointer) + (target ? link(target[0], target[1]) : '') + '</small>' : '') + '</li>';
-    }).join('') + '<li class="after' + (state.done ? ' ok' : '') + '" data-first-run-walk>Walk away.' + (state.done
-      ? '<small class="hint">We\'ll call you if it\'s on fire 🔥 · <a href="#" data-first-run-phone>Set up your phone →</a></small>' : '') + '</li>';
+    }).join('') + '<li class="after' + (state.done ? ' ok' : '') + '" data-first-run-walk>Walk away.</li>';
     const start = '<div class="first-run-start"><h2>Create your Coordinator Agent</h2><div class="first-run-line"><code>' + esc(COPY) + '</code><button type="button" data-first-run-copy>Copy</button></div><ul class="first-run-checks">' + items + '</ul></div>';
     const tile = row => '<div class="first-run-tile" data-first-run-tile="' + esc(row.label) + '"><span class="ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICONS[row.icon] + '</svg></span><div><span class="k">' + esc(row.label) + '</span><b>' + esc(row.value) + '</b>' + link(row.tab, row.link, row.detail) + '</div></div>';
     return '<div class="first-run" aria-label="Getting started">' + boxes + '<section class="first-run-card" aria-label="How it works"><div class="first-run-two">' + how + start + '</div></section>'

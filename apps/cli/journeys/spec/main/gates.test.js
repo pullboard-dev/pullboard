@@ -16,7 +16,6 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { configFromSource } from '../../../../../packages/config/index.js';
 import { preCommitProblems } from '../../../../../packages/commits/index.js';
-import { requireRelayOnChannel } from '../../../../../packages/person/index.js';
 import { parseSpec } from '../../../../../packages/spec/index.js';
 import { SPEC } from '../../../tests/fixtures/spec/box.js';
 import { specBox } from '../../../tests/fixtures/spec/box.js';
@@ -114,8 +113,6 @@ test('cli.journeys-spec-main-gates.a-changed-approved-draft-needs-a: a changed a
 
 test('cli.journeys-spec-main-gates.a-spec-answer-refused-in-an: a spec answer refused in an agent shell gives the person the exact command to paste [S1,B26]', async (t) => {
   for (const separateGitDir of [false, true]) await t.test(separateGitDir ? 'Git metadata in a separate folder' : 'a plain repository', (t) => answerCommandCase(t, separateGitDir));
-  assert.throws(() => requireRelayOnChannel('terminal', { CLAUDECODE: '1' }), (error) => error.code === 'B26_PERSON_CHANNEL' && /run pullboard view/u.test(error.message),
-    'relay on keeps its own refusal in an agent shell');
 });
 
 test('cli.journeys-spec-main-gates.landing-repoints-only-git-renamed-gate: landing repoints only Git-renamed gate paths and keeps deleted gates missing [S4,B3]', (t) => {

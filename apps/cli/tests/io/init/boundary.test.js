@@ -63,8 +63,6 @@ test('cli.journeys-init-boundary.only-explicit-relay-commands-open-outbound: cla
     (file === 'packages/sync/src/io/local.js' && line.trim() === "import { request as httpRequest } from 'node:http';") ||
     // The transport cell's one wire door: the pull server and runner reach HTTP only through it, and only when the person turns them on (on one machine it is localhost) [P7].
     (file === 'packages/transport/src/io/wire.js' && /^import \{ (?:createServer|request as https?Request) \} from 'node:https?';$/u.test(line.trim())) ||
-    // The remote-board client is an I/O adapter behind the board.url opt-in: the person sets board.url, so it may import node:http(s) [P7].
-    (file === 'apps/cli/src/io/remote/board.js' && /^import \{ request as https?Request \} from 'node:https?';$/u.test(line.trim())) ||
     // The serve handoff only calls Server.prototype.close on the listening server it was handed, to stop it accepting; it opens nothing [C7].
     (file === 'packages/drive/src/io/handoff.js' && line.trim() === "import { Server } from 'node:net';") ||
     // Scanners that name network calls in order to refuse them.
@@ -73,38 +71,14 @@ test('cli.journeys-init-boundary.only-explicit-relay-commands-open-outbound: cla
     (file === 'packages/gate/src/io/relay.js' && /^\['[\w/.-]+', \[.*fetch\(/u.test(line.trim())) ||
     (['apps/view/src/io/serve.js'].includes(file) && line.trim() === "const reply = await fetch(address.origin + path, { headers: { 'x-pullboard-key': address.searchParams.get('k') } });") ||
     (['apps/view/src/io/session.js'].includes(file) && line.trim() === "const response = await fetch(`http://${LOOPBACK}:${view.port}/api/v1/boards?k=${encodeURIComponent(view.secret)}`, {") ||
-    // The cockpit page calls its own server, and makes the one local discovery request pinned below.
-    (file === 'apps/view/src/io/page/connect.js' && (line.trim() === "try { reply = await fetch(base + '/local/protocol', { signal: AbortSignal.timeout(3000), credentials: 'omit', redirect: 'error' }); }" ||
-      /^const res = await fetch\(path, \{ method: body \? 'POST' : 'GET', /u.test(line.trim()))) ||
+    // The cockpit page calls its own server.
+    (file === 'apps/view/src/io/page/connect.js' && /^const res = await fetch\(path, \{ method: body \? 'POST' : 'GET', /u.test(line.trim())) ||
     (file === 'apps/view/src/logic/cockpit/live.js' && /^\s*const res = await fetch\(path, /.test(line));
   const found = sources().flatMap(({ file, lines }) =>
     lines.flatMap((line, index) => (NETWORK.test(line) && !allowed(file, line) ? [`${file}:${index + 1}: ${line.trim()}`] : [])),
   );
   assert.deepEqual(found, []);
-  const cockpitSource = cockpitPage();
-  const discoveryLines = cockpitSource.split('\n').filter((line) => /\bfetch\s*\(/u.test(line) && /\/local\/protocol\b/u.test(line));
-  if (discoveryLines.length) {
-    assert.equal(discoveryLines.length, 1, 'the cockpit makes only one local discovery request');
-    assert.equal(discoveryLines[0].trim(), "try { reply = await fetch(base + '/local/protocol', { signal: AbortSignal.timeout(3000), credentials: 'omit', redirect: 'error' }); }");
-    assert.match(discoveryLines[0], /signal: AbortSignal\.timeout\(3000\)/u);
-    assert.match(discoveryLines[0], /credentials: 'omit'/u);
-    assert.match(discoveryLines[0], /redirect: 'error'/u);
-    assert.match(cockpitSource, /const LOCAL_VIEW = 'http:\/\/127\.0\.0\.1:4890';/u, 'the fallback is the fixed local-view origin');
-    assert.match(cockpitSource, /const base = localSession\?\.origin \|\| LOCAL_VIEW;/u, 'the fetch base is the fixed origin or a validated local session');
-    const declarations = cockpitSource.split('\n').filter((line) => /\b(?:let|const|var)\s+localSession\s*=/.test(line));
-    assert.equal(declarations.length, 1, 'the local session has one declaration');
-    assert.match(declarations[0], /^\s*let\s+localSession\s*=\s*null;\s*$/u, 'the local session starts empty and only guarded assignments may populate it');
-    const assignments = cockpitSource.split('\n').filter((line) => /\blocalSession\s*=/.test(line) && !/\b(?:let|const|var)\s+localSession\s*=/.test(line) && !/\blocalSession\s*=\s*null\b/u.test(line));
-    assert.equal(assignments.length, 2, 'both non-null local-session assignments are guarded');
-    assert.ok(assignments.some((line) => /validLocalSession\(returnedSession\)\)\s*localSession\s*=\s*\{[^}]*returnedSession\.origin/u.test(line)), 'the returned session is validated before it is kept');
-    assert.ok(assignments.some((line) => /validLocalSession\(kept\)\)\s*localSession\s*=\s*kept\b/u.test(line)), 'the stored session is validated before it is reused');
-    const validator = /function validLocalSession\([^)]*\) \{([\s\S]*?)\n\}/u.exec(cockpitSource)?.[1];
-    assert.ok(validator, 'the local session base is accepted through its validator');
-    assert.match(validator, /address\.protocol\s*===\s*'http:'/u);
-    assert.match(validator, /\['127\.0\.0\.1',\s*'localhost'\]\.includes\(address\.hostname\)/u);
-    assert.match(validator, /address\.port\s*!==\s*''/u);
-    assert.match(validator, /address\.origin\s*===\s*value\.origin/u, 'origin equality rejects credentials and non-canonical origins');
-  }
+  assert.doesNotMatch(cockpitPage(), /\/local\/protocol\b/u, 'the cockpit makes no local discovery request');
   const localFetchPath = join(ROOT, 'packages/sync/src/io/local.js');
   const localFetchSource = readFileSync(localFetchPath, 'utf8');
   const httpImport = "import { request as httpRequest } from 'node:http';";

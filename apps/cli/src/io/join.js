@@ -3,7 +3,6 @@ import { folderIdle } from './item/folder/idle.js';
 import { agentSessionDigest } from '../../../../packages/person/index.js';
 import { identifyCaller } from './identity.js';
 import { gitSyncLinked } from '../../../../packages/store/index.js';
-import { environmentAgent } from '../../../../packages/link/index.js';
 import { unjoinedRefusal } from '../../../../packages/seats/index.js';
 import * as store from '../../../../packages/store/index.js';
 import { context } from './context.js';
@@ -23,8 +22,6 @@ import { tryGit } from '../../../../packages/git/index.js';
 import { seatAt } from './item/folder/identity.js';
 import { itemFolderRenewalRefusal } from './item/folder/identity.js';
 import { Refused } from '../../../../packages/kernel/index.js';
-import { loadMachineSettings } from '../../../../packages/config/index.js';
-import { relayLinked } from '../../../../packages/link/index.js';
 import { fileSystemAdapter } from '../../../../packages/fs/index.js';
 import { join as joinPath } from 'node:path';
 import { sep } from 'node:path';
@@ -42,18 +39,15 @@ function isPublishWorktree(info) {
 
 /**
  * Bind this checkout to the session behind a write command, which the command line has already told apart from a
- * read. A person's takeover in a linked main checkout binds no session (#347).
+ * read. A takeover with no agent session is refused (#347).
  */
 export async function bindWriteSession(io, positionals, values) {
   const [command, first] = positionals;
   const digest = agentSessionDigest();
   if (!digest) {
-    if (command === 'takeover' && !(repoInfo(io.cwd).isMain && relayLinked(repoInfo(io.cwd).root))) throw new Refused('AGENT_SESSION', 'takeover belongs to an agent session; run pullboard takeover from the agent’s shell');
+    if (command === 'takeover') throw new Refused('AGENT_SESSION', 'takeover belongs to an agent session; run pullboard takeover from the agent’s shell');
     return;
   }
-  // relay off changes the machine's link and opt-out, never the checkout, so with relay.excludeByBoard on a main checkout
-  // bound to another session still lets the person turn the relay off [C7,#9415].
-  if (command === 'relay' && first === 'off' && repoInfo(io.cwd).isMain && loadMachineSettings().relay?.excludeByBoard === true) return;
   if (command === 'check') {
     // Acceptance follows its person-channel path; it does not renew a build claim.
     if (first === 'accept') return;
@@ -149,17 +143,8 @@ export function optionalModel(value, env = environmentAdapter().all()) {
   return requiredModel(value, env);
 }
 
-/** Refuse to redeclare a coordinator whose linked board belongs to another checkout. */
-export function refuseRemoteCoordinatorModel(ctx, command) {
-  const coordinator = withBoard(ctx, (board) => store.listAgents(board).find((agent) => agent.agent_id === COORDINATOR));
-  if (!coordinator) throw new Refused('NO_AGENT', 'the linked snapshot has no coordinator; restore a consistent relay snapshot before initializing');
-  if (ctx.info.isMain && coordinator.agent_path === ctx.info.root) return;
-  const name = displayAgentName(coordinator, ctx.config.agents.names);
-  throw new Refused('REMOTE_COORDINATOR_MODEL', `the coordinator's model is declared on the coordinator's own checkout (${name}); run pullboard ${command} there`);
-}
-
-/** Resolve the caller with the existing environment and relay identity checks. */
+/** Resolve the caller; a Git-synced board keeps its one shared coordinator. */
 export function whoAmI(ctx, board) {
-  return identifyCaller(ctx, board, { environmentAgent, relayLinked: root => relayLinked(root) || gitSyncLinked(root) });
+  return identifyCaller(ctx, board, { sharedBoard: gitSyncLinked });
 }
 

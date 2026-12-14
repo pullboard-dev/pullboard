@@ -44,7 +44,7 @@ export function gateSlotEnvironment(lease) {
 
 /** Resolve the local database for the requested scope. */
 function databaseFile(scope, root) {
-  if (scope === 'board') throw new Refused('BOARD_SCOPE_UNAVAILABLE', 'board-scoped resources need the relay; run pullboard relay on');
+  if (scope === 'board') throw new Refused('BOARD_SCOPE_UNAVAILABLE', 'board-scoped resources went with the relay in Pullboard 0.9.6; use repository-scoped resources');
   if (scope === 'machine') return machineResourceFile();
   if (scope === 'repo') return join(repoInfo(root).commonDir, 'pullboard', 'resources.sqlite');
   throw new Refused('BAD_RESOURCE_SCOPE', `unknown resource scope "${scope}"; use machine or repo`);

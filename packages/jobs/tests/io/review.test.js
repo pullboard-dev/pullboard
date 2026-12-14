@@ -103,3 +103,27 @@ test('jobs.review.reclaim-needs-submitted: SM5: reclaimLapsedReviews never exten
   assert.equal(jobView(db, 'review:5').leaseOwner, null);
   assert.deepEqual([jobView(db, 'review:6').leaseOwner, jobView(db, 'review:6').leaseUntil], ['r2', 1499], 'item 6 is still submitted');
 });
+
+test('jobs.review.silent-reviewer-reclaimed: with silentMs set, a live lease whose reviewer was last seen silentMs ago or never is reclaimed with a lapsed step, while a reviewer seen within silentMs keeps it [C7,V15,#43]', t => {
+  const db = database(t);
+  const reservation = 30 * 60_000;
+  reserveReview(db, 5, 'beating', { now: 1000, leaseMs: reservation });
+  reserveReview(db, 6, 'gone', { now: 1000, leaseMs: reservation });
+  reserveReview(db, 7, 'unseen', { now: 1000, leaseMs: reservation });
+  const now = 1000 + 3 * 60_000;
+  const seen = reviewer => ({ beating: now - 30_000, gone: 1000 })[reviewer] ?? null;
+  assert.deepEqual(reclaimLapsedReviews(db, { now, seen, silentMs: 2 * 60_000 }).map(lapse => [lapse.item, lapse.reviewer, lapse.lapsedMs]),
+    [[6, 'gone', now - 1000], [7, 'unseen', 0]]);
+  assert.equal(jobView(db, 'review:5').leaseOwner, 'beating', 'a reviewer seen 30 s ago keeps its lease');
+  assert.equal(jobView(db, 'review:6').steps.at(-1).name, 'lapsed');
+  assert.deepEqual(reserveReview(db, 6, 'next', { now }), { reserved: true, holder: 'next' }, 'the reclaimed review is offered again');
+});
+
+test('jobs.review.silent-null-keeps-live-lease: with silentMs null a live review lease is never ended early, whoever was last seen [C7,V15,#43]', t => {
+  const db = database(t);
+  reserveReview(db, 5, 'gone', { now: 1000, leaseMs: 30 * 60_000 });
+  const now = 1000 + 10 * 60_000;
+  assert.deepEqual(reclaimLapsedReviews(db, { now, seen: () => 1000 }), []);
+  assert.deepEqual(reclaimLapsedReviews(db, { now, seen: () => null, silentMs: null }), []);
+  assert.equal(jobView(db, 'review:5').leaseOwner, 'gone');
+});

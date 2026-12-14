@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * An item's check baseline: where it runs, and the private detached worker that measures it [V2,H16,C7,#10787].
+ * An item's check baseline: where it runs, and the private detached worker that measures it [V2,C7,#10787].
  * No command or caller-supplied result comes from the worker's arguments.
  *
  * Why the launcher lives here: every add and edit started one detached worker, and each worker started a
@@ -53,18 +53,10 @@ async function work([root, rawId, request]) {
     if (!String(warning).includes('SQLite is an experimental feature')) emitWarning.call(process, warning, ...rest);
   };
   const { openBoard, nativeBoardPorts } = await import('../../../index.js');
-  const { withOutboxGuard } = await import('../../../../../packages/outbox/index.js');
-  const { replay: replayConflictRecord } = await import('../../../../../packages/outbox/index.js');
-  const { remoteBoardMissing, uncertainUploadFailure, decideUncertainBaseline } = await import('../../../../../packages/outbox/index.js');
-  const { checkpointInBackground, scheduleCheckpoint, requestCheckpointCheck } = await import('../../../../../packages/outbox/index.js');
-  const { checkpointPublisher } = await import('../../../../../packages/outbox/index.js');
-  const { relayOrdering } = await import('../../../../../packages/outbox/index.js');
-  const { flushOutbox, queueMove, outboxHasPendingCreatedItem, outboxFields, ACKNOWLEDGED_OPERATIONS, outboxQueueable } = await import('../../../../../packages/outbox/index.js');
-  const checkpointWorker = fileURLToPath(new URL('../worker/checkpoint/relay.js', import.meta.url));
   const { runCheckBaselineWorker } = await import('../../../../../packages/gate/heavy.js');
   // The baseline runs on a registered runner like any gate run, under the light gate-slot services [C7,#2520].
   const { gateSlotServices } = await import('../slot/services.js');
-  const services = { openBoard, nativeBoardPorts, withOutboxGuard, replayConflictRecord, remoteBoardMissing, uncertainUploadFailure, decideUncertainBaseline, checkpointPublisher, relayOrdering, checkpointInBackground, scheduleCheckpoint, requestCheckpointCheck, checkpointWorker, outboxPolicy: () => ({ acknowledgedOperations: ACKNOWLEDGED_OPERATIONS, outboxQueueable }), outboxFields, flushOutbox, queueMove, outboxHasPendingCreatedItem, gateExecutionServices: gateSlotServices };
+  const services = { openBoard, nativeBoardPorts, gateExecutionServices: gateSlotServices };
   try { await runCheckBaselineWorker(root, Number(rawId), request, services); }
   catch { process.exitCode = 1; }
 }

@@ -9,7 +9,6 @@ import { environmentAdapter } from "../../../env/index.js";
 
 /**
  * Tell whether this shell arrived over SSH by any of its markers [B26].
- * One list serves the person check and relay on's SSH path, so a marker one honours the other honours too.
  */
 export function remoteShell(environment = environmentAdapter().all()) {
   return SSH_SHELL_MARKERS.some((name) => Boolean(environment[name]));
@@ -51,26 +50,14 @@ export function requirePersonChannel(channel = 'terminal', environment = environ
   return channel;
 }
 
-/** Permit only relay-on's SSH device flow for a person; agent terminals stay refused. */
-export function requireRelayOnChannel(channel = 'terminal', environment = environmentAdapter().all()) {
-  if (!['terminal', 'view'].includes(channel)) {
-    throw new Refused('B26_PERSON_CHANNEL', 'person actions use the terminal or the view; run pullboard view, the person’s channel');
-  }
-  if (channel === 'terminal' && AGENT_SHELL_MARKERS.some((name) => Boolean(environment[name]))) {
-    throw new Refused('B26_PERSON_CHANNEL', 'this terminal belongs to an agent; run pullboard view, the person’s channel, and let the person act there');
-  }
-  return channel;
-}
-
 /**
- * Whether a shout is the person's own: a relay person request, or the local view acting as the
- * coordinator (N26, B26). The view acting as a named agent, or an agent shell as the coordinator,
- * still speaks as that agent.
+ * Whether a shout is the person's own: the local view acting as the coordinator (N26, B26). The view acting as a
+ * named agent, or an agent shell as the coordinator, still speaks as that agent.
  *
  * @param {any} io
  * @param {{ id: string }} me
  * @returns {boolean}
  */
 export function personShout(io, me) {
-  return io.personRequest?.phase === 'execute' || (io.personChannel === 'view' && me.id === COORDINATOR);
+  return io.personChannel === 'view' && me.id === COORDINATOR;
 }

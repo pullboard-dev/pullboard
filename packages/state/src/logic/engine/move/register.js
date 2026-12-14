@@ -25,7 +25,7 @@ export function registrationProblem(board, move, { sender, registration, sequenc
     return null;
   }
   if (options.createdBy === COORDINATOR && sender.root !== true) {
-    return refuse('only the coordinator credential the person set up creates seats; run pullboard relay on in the main checkout once');
+    return refuse('only the coordinator credential the person set up creates seats');
   }
   const receipt = registration ?? {};
   if (typeof options.id !== 'string' || receipt.target !== options.id || receipt.creator !== sender.agent || receipt.creator !== options.createdBy ||

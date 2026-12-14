@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "total": 67,
+  "total": 61,
   "files": {
     "apps/cli/src/io/commands/next.js": {
       "pause": 1
@@ -33,15 +33,6 @@
     "apps/cli/src/io/worktree/maintenance/scheduler.js": {
       "pause": 1,
       "poll": 2
-    },
-    "apps/relay/src/io/auth/http.js": {
-      "poll": 1
-    },
-    "apps/relay/src/io/browser/history.js": {
-      "deferral0": 2
-    },
-    "apps/view/src/io/history.js": {
-      "poll": 1
     },
     "apps/view/src/io/page/actions.js": {
       "deferral0": 6,
@@ -115,12 +106,6 @@
     },
     "packages/landing/src/io/worker.js": {
       "poll": 1
-    },
-    "packages/link/src/io/relay/handover.js": {
-      "poll": 1
-    },
-    "packages/person/src/io/confirmation.js": {
-      "pause": 1
     },
     "packages/resources/src/io/main.js": {
       "poll": 1

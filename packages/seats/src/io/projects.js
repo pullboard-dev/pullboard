@@ -391,10 +391,10 @@ export function forgetProject(path) {
 }
 
 /**
- * Register locally and complete opted-in automatic relay linking before the CLI returns.
- * The CLI passes the store's board readers and the relay linker as `ports`, so the seats cell loads neither.
+ * Register locally with the board's exact identity before the CLI returns.
+ * The CLI passes the store's board readers as `ports`, so the seats cell never loads the board.
  */
-export async function registerProjectAndLink(root, now, config, io, identity, { store, autoLinkProject }) {
+export async function registerProjectAndLink(root, now, config, io, identity, { store }) {
   if (!projectRegistrationAllowed(root)) return false;
   let exactIdentity = identity;
   if (!exactIdentity) {
@@ -405,7 +405,5 @@ export async function registerProjectAndLink(root, now, config, io, identity, { 
       finally { store.closeBoard(board); }
     }
   }
-  const added = registerProject(root, now, config, exactIdentity);
-  await autoLinkProject(root, io);
-  return added;
+  return registerProject(root, now, config, exactIdentity);
 }

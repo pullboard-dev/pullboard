@@ -106,7 +106,7 @@ export async function laneSeatContext(ctx, board, me, item, seats, contextAt, { 
 
 /** A real runtime session may route across its own local seats; marker-only shells stay isolated. The CLI supplies its readers. */
 export function nextSessionSeats(ctx, board, { listAgents, sessionDigest }) {
-  if (ctx.info.isMain || ctx.io.personChannel === 'view' || ctx.io.personRequest
+  if (ctx.info.isMain || ctx.io.personChannel === 'view'
     || !AGENT_SESSION_IDS.some((name) => Boolean(environmentAdapter().get(name)))) return null;
   const digest = sessionDigest();
   return digest ? localSessionSeats(ctx.info, { agents: listAgents(board), digest }) : null;

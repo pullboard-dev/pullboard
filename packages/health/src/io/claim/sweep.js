@@ -196,7 +196,7 @@ export async function sweepClaims(ctx, board, actor, ordered, ports = {}) {
   const model = agents.find(agent => agent.agent_id === actor)?.agent_model ?? 'unknown';
   if (ctx.machineStall) announceMachineStall(board, ctx.machineStall, ports.shout, model);
   if (snapshot) {
-    const io = { ...ctx.io, personRequest: undefined, personRequestMoveId: undefined, relayCommand: undefined, requestedCommand: undefined };
+    const io = { ...ctx.io, relayCommand: undefined, requestedCommand: undefined };
     try { await ordered({ ...ctx, io }, board, 'maintainStaleState', [{ agentId: actor, snapshot, health: ctx.config.health ?? {}, claimsOnly: true }]); }
     catch (error) {
       // A board that moved while this pass looked is observed again on the next pass.
@@ -220,7 +220,7 @@ export async function sweepClaims(ctx, board, actor, ordered, ports = {}) {
 export async function sweepLapsedClaims(ctx, board, actor, ordered, ports = {}) {
   const snapshot = (ports.captureLapsedClaims ?? captureLapsedClaims)(ctx, board, actor, { lapsedOnly: true });
   if (!snapshot) return null;
-  const io = { ...ctx.io, personRequest: undefined, personRequestMoveId: undefined, relayCommand: undefined, requestedCommand: undefined };
+  const io = { ...ctx.io, relayCommand: undefined, requestedCommand: undefined };
   try { await ordered({ ...ctx, io }, board, 'maintainStaleState', [{ agentId: actor, snapshot, health: ctx.config.health ?? {}, claimsOnly: true }]); }
   catch (error) {
     // A board that moved while this pass looked is observed again on the next pass.

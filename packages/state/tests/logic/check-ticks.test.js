@@ -48,3 +48,24 @@ test('state.logic-check-ticks.measurement-and-reasoning-untouched: clause 2: a c
   assert.deepEqual(checkRunTickNotes(item(bar), HEAD), [`clause 3 [command]: green pullboard check run of node --test ${FILE} at ${HEAD}`]);
   assert.deepEqual(checkRunTickNotes(item(bar, { item_check: '' }), HEAD), []);
 });
+
+const CASE_ID = 'state.logic-check-ticks.case-named-clause-ticks';
+const OTHER = 'web/other.test.mjs';
+// The check names no test file, so only the case id can speak for the clause (#62).
+const caseItem = id => item(`1. the count shows (${id}) [test]`, { item_check: 'test ! -e src/x.js' });
+const caseRow = extra => ({ file: OTHER, name: `${CASE_ID}: the count shows`, passed: true, skipped: false, ...extra });
+
+test('state.logic-check-ticks.case-named-clause-ticks: clause 1: a clause naming its case by stable id is ticked by the gate run of that case [C7]', () => {
+  const notes = gateClauseTickNotes(caseItem(CASE_ID), [], { gateFiles: new Set([OTHER]), outcomes: [caseRow()], head: HEAD });
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], new RegExp(`^clause 1 \\[test\\]: gate run of ${OTHER} green at ${HEAD.slice(0, 12)}: 1 case passed \\(${CASE_ID}`, 'u'));
+});
+
+test('state.logic-check-ticks.case-named-unproved-no-tick: clause 2: a case-named clause whose case ran red, was skipped or did not run gets no tick [C7]', () => {
+  const run = outcomes => gateClauseTickNotes(caseItem(CASE_ID), [], { gateFiles: new Set([OTHER]), outcomes, head: HEAD });
+  assert.deepEqual(run([caseRow({ passed: false })]), []);
+  assert.deepEqual(run([caseRow({ skipped: true })]), []);
+  assert.deepEqual(run([]), []);
+  assert.deepEqual(run([caseRow({ name: 'state.logic-check-ticks.some-other-case: unrelated' })]), []);
+  assert.deepEqual(gateClauseTickNotes(caseItem(CASE_ID), [], { gateFiles: new Set(), outcomes: [caseRow()], head: HEAD }), []);
+});

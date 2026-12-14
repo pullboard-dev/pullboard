@@ -39,7 +39,6 @@ export {
   parseToolchains,
   PERSON_SET,
   parsePersonSet,
-  relayCanaryConfig,
   DEFAULT_RUNNER_WAIT_MS,
   validateRunnerWaitMs,
   validRunnerCpuLoad,
@@ -97,7 +96,6 @@ export {
   hunkFreshnessEnabled,
   requireRegisteredEnabled,
   requireDeclaredInputsEnabled,
-  canaryDirectPushEnabled,
   requireJourneyPathEnabled,
   adapterLintClockEnabled,
   jsdocCheckEnabled,
@@ -206,11 +204,7 @@ export {
   asyncFetchEnabled,
   stallStopEnabled,
   memoryFloorMB,
-  relayOfferEnabled,
-  relayQueueOnFailureEnabled,
   pulledProfilePathsEnabled,
-  renewAfterSyncEnabled,
-  setRelayCanary,
   setLandingPool,
   setGateSlots,
   gateShortSlots,
@@ -308,11 +302,10 @@ export { submitComposeOnRunner } from './src/logic/settings.js';
 export { submitClauseMarks } from './src/logic/settings.js';
 export { clauseInspectionEnabled, setClauseInspection } from './src/io/settings.js';
 export { setLocalWake } from './src/io/settings.js';
-export { compactShoutsEnabled, listThinRead, namedImportSelectionOn, reachableDispatcherOn, readThinCommands, relayPruneReceipts, runnerOnlyCompose, withdrawCancelsJob } from './src/logic/settings.js';
+export { compactShoutsEnabled, listThinRead, namedImportSelectionOn, reachableDispatcherOn, readThinCommands, runnerOnlyCompose, withdrawCancelsJob } from './src/logic/settings.js';
 export { retireIdleSeatHours } from './src/logic/settings.js';
 export { healthDiskFloorGb } from './src/logic/settings.js';
 export { boardKey, boardKeyFile } from './src/io/settings.js';
-export { boardRemote, setBoardRemote } from './src/io/settings.js';
 export { setPersonSetting } from './src/io/settings.js';
 export { recordUpdateCheckAnswer } from './src/io/settings.js';
 export { updateCheckAsked } from './src/io/settings.js';

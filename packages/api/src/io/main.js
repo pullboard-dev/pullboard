@@ -7,13 +7,11 @@ import { readCostAnalytics } from './cost.js';
 import { loadCostAnalytics } from '../../../stats/light.js';
 import { coordinatorUsage } from '../../../stats/light.js'; import { machineBudgetState } from '../../../stats/light.js';
 import { publicUsage } from '../../../stats/light.js';
-import { personSigningPresentation } from '../../../person/index.js';
 import { projectFit } from '../../../blueprints/index.js';
 import { pendingFit } from '../../../blueprints/index.js';
 import { fitFile } from '../../../blueprints/index.js';
 import { lifecycleEvent } from '../../../items/index.js';
 import { withdrawnFrom } from '../../../items/index.js';
-import { verifiedPasskeyRowDecision } from '../../../person/index.js';
 import { codeAt } from './code.js';
 import { startHandlerPool } from './pool.js'; import { readPoolHandlers } from './pool/reads.js';
 import { counterProofStats } from '../../../verify/index.js';
@@ -54,13 +52,6 @@ import {
   resolveCommit,
   withGitReadFacts,
 } from '../../../git/index.js';
-import {
-  relayLinked,
-  relayRelink,
-  relayOperation,
-  relayRevoke,
-  relayTokens,
-} from '../../../link/index.js';
 import { laneNames } from '../../../seats/index.js';
 import { MACHINE } from '../../../state/index.js';
 import {
@@ -93,7 +84,6 @@ import { fileMarkerForPath } from './detail.js';
 import { itemDetailReader } from './detail.js';
 import { Refused } from '../../../kernel/index.js';
 import { trunkRevisionReader } from '../../../git/index.js';
-import { relayPresentationShout } from '../../../pages/index.js';
 import { createApiHandler } from './http.js';
 import { settingsInventory } from '../../../config/index.js';
 import { drainedRunnerHosts } from '../../../config/index.js';
@@ -122,10 +112,6 @@ import { boardQueueMode } from './jobs.js';
 import { trunkRemote } from '../../../config/index.js';
 import { typedFieldsEnabled } from '../../../config/index.js';
 import { hunkFreshnessEnabled } from '../../../config/index.js';
-import { personRequestStatuses } from '../../../link/index.js';
-import { RELAY_HEALTH_FILE } from '../../../link/index.js';
-import { relayCanaryNeeds } from '../../../link/index.js';
-import { relayFiles } from '../../../store/index.js';
 import { startStateMaterializer } from './state/materializer.js';
 import { watchEventSignals } from './event-signals.js';
 import * as snapshotDelta from './snapshot-delta.js';
@@ -142,7 +128,7 @@ const { snapshotEntry, withCurrentIdle } = snapshotDelta.snapshotBuilders({ item
 
 /** Inputs shared by the complete state cache and the lightweight live-change watcher. */
 const STATE_REVISION_INPUTS = Object.freeze([
-  'identity', 'head', 'trunk', 'files', 'event', 'agents', 'leases', 'requestReceipts', 'milestones', 'externalRoadmap', 'eventLogVersion', 'ruleProofWindow', 'localRelayMarker',
+  'identity', 'head', 'trunk', 'files', 'event', 'agents', 'leases', 'milestones', 'externalRoadmap', 'eventLogVersion', 'ruleProofWindow',
 ]);
 
 /** Serialize named state inputs in one stable order for cache and stream comparisons. */
@@ -168,7 +154,6 @@ function localRevisionInputs(board, now) {
     event: board.db.prepare('SELECT COALESCE(MAX(event_id), 0) AS id FROM event').get().id,
     agents: store.listAgents(board),
     leases,
-    requestReceipts: board.db.prepare('SELECT meta_value FROM board_meta WHERE meta_key = ?').get('relay_person_requests')?.meta_value ?? null,
     milestones: store.milestones(board),
     ruleProofWindow: proofWindow.events,
     nextExpiry: [...expiries, proofWindow.nextExpiry].filter(Boolean).sort()[0] ?? null,
@@ -208,22 +193,14 @@ function boardStateRevision(root, id, isMain, { projects = listApiProjects, scop
     event: local.event,
     agents: local.agents,
     leases: local.leases,
-    requestReceipts: local.requestReceipts,
     milestones: visibleMilestoneInputs(local.milestones, scopeCommonDir !== null),
     externalRoadmap: local.externalMilestones,
     eventLogVersion: store.EVENT_LOG_VERSION,
     ruleProofWindow: local.ruleProofWindow,
-    localRelayMarker: localRelayMarker(info),
   };
   const revision = stateRevision(inputs);
   return { cacheId: info.commonDir + '\0' + id, revision, event: local.event, milestones: local.externalMilestones,
     inputs: { ...inputs, leases: local.leases }, cacheable: true };
-}
-
-/** Invalidate only this local API state when its private canary record or queued link changes. */
-function localRelayMarker(info) {
-  const files = relayFiles(info.commonDir);
-  return [fileMarkerForPath(join(info.commonDir, 'pullboard', RELAY_HEALTH_FILE)), fileMarkerForPath(files.link)];
 }
 
 /** Read HEAD and its selected ref without spawning Git on every 200 ms poll. */
@@ -302,7 +279,7 @@ function openRoadmapInputs(root, milestones, localDb, { scopeCommonDir = null } 
     });
   } catch (error) {
     for (const db of opened.values()) {
-      try { db.close(); } catch {}
+      try { db.close(); } catch { /* the handle is already closed, which is the goal */ }
     }
     throw error;
   }
@@ -311,7 +288,7 @@ function openRoadmapInputs(root, milestones, localDb, { scopeCommonDir = null } 
     paths: () => [...pathMarkers.keys()],
     close() {
       for (const db of opened.values()) {
-        try { db.close(); } catch {}
+        try { db.close(); } catch { /* the handle is already closed, which is the goal */ }
       }
     },
     needsRefresh() {
@@ -360,14 +337,12 @@ function watchLocalStateRevision(board, { scopeCommonDir = null } = {}) {
   let expiryTimer;
   /** Rebind named inputs and schedule only the earliest real lease/proof-window expiry. */
   function armNotifications() {
-    const relay = relayFiles(info.commonDir);
     const heads = [...new Set([join(info.gitDir, 'HEAD'), join(info.commonDir, 'HEAD')])];
     const refs = heads.flatMap(path => {
       try { const ref = /^ref: (.+)$/mu.exec(fs.readFile(path, 'utf8')); return ref ? [join(info.commonDir, ref[1])] : []; }
       catch (error) { if (error.code === 'ENOENT') return []; throw error; }
     });
     const paths = [dbPath, dbPath + '-wal', ...files.map(file => file.path), registryFile(), ...heads, ...refs, join(info.commonDir, 'packed-refs'),
-      join(info.commonDir, 'pullboard', RELAY_HEALTH_FILE), join(info.commonDir, 'pullboard', RELAY_HEALTH_FILE + '-wal'), relay.link,
       ...(external?.paths() ?? []), ...(external?.inputs ?? []).flatMap(input => input.path ? [input.path, input.path + '-wal'] : [])];
     notifications.update(paths);
     clearTimeout(expiryTimer);
@@ -463,13 +438,11 @@ function watchLocalStateRevision(board, { scopeCommonDir = null } = {}) {
       event: local.event,
       agents: local.agents,
       leases: local.leases,
-      requestReceipts: local.requestReceipts,
-      milestones: visibleMilestoneInputs(local.milestones, scopeCommonDir !== null),
+        milestones: visibleMilestoneInputs(local.milestones, scopeCommonDir !== null),
       externalRoadmap,
       eventLogVersion: store.EVENT_LOG_VERSION,
       ruleProofWindow: local.ruleProofWindow,
-      localRelayMarker: localRelayMarker(info),
-    });
+      });
     armNotifications();
     return value;
   }
@@ -491,7 +464,7 @@ function watchLocalStateRevision(board, { scopeCommonDir = null } = {}) {
 }
 
 /** The sibling-cell functions an item detail reads, given to its reader on each thread. */
-const DETAIL_CELLS = { fitFile, loadConfig, localDependencyIds, SUMMARY_KEYS, verifiedPasskeyRowDecision, projectItemSpecApprovals, specApprovalState, verdictProjector, typedFieldsEnabled, hunkFreshnessEnabled };
+const DETAIL_CELLS = { fitFile, loadConfig, localDependencyIds, SUMMARY_KEYS, projectItemSpecApprovals, specApprovalState, verdictProjector, typedFieldsEnabled, hunkFreshnessEnabled };
 /** Add the request-specific unread count without mutating the reusable snapshot. */
 function stateForRequest(state, root, seen, preparedFlow, refreshFlow, isMain, observedAt, comparisonThrough, boardOpeners, viewFlowSummary) {
   const projection = seen === null ? { unseen: null } : withBoard(root, (board) => ({
@@ -589,7 +562,7 @@ function readProjectBoardOnly(root, read, isMain, boardOpeners) {
   try { return read({ db, clock: store.systemClock }, info); } finally { db.close(); }
 }
 
-/** Registered boards carry one persistent identity across local and relay addresses. */
+/** Registered boards carry one persistent identity across their local addresses. */
 export function apiBoards(projects = listApiProjects, isMain, boardOpeners) {
   requireBoardOpeners(boardOpeners);
   return projects().flatMap((project) => {
@@ -648,11 +621,16 @@ function projectDecisionListing(selected, projects, isMain, boardOpeners) {
   return { version: 1, project: home.project ?? '', decisions, unreadable };
 }
 
-/** The id a relink intent says the board carried before `current`, or null: a runner pointed at it keeps claiming (#7772). */
+/**
+ * The id a board carried before `current`, read from the relink note a relay link left in its shared Git directory, or
+ * null. Why kept after the relay went (0.9.6): runners registered against the earlier id keep claiming jobs (#7772).
+ */
 function previousBoardId(root, current) {
   try {
-    const relink = relayRelink(root);
-    return relink?.next === current ? relink.previous : null;
+    const file = join(repoInfo(root).commonDir, 'pullboard', 'relay-relink.json');
+    if (!fs.exists(file)) return null;
+    const note = JSON.parse(fs.readFile(file, 'utf8'));
+    return note?.version === 1 && note.next === current && /^[0-9a-f]{32}$/u.test(note.previous ?? '') ? note.previous : null;
   } catch { return null; }
 }
 
@@ -692,53 +670,29 @@ function afterEvents(root, after, isMain, boardOpeners, limit) {
 function agentPath(root, name = COORDINATOR, isMain, boardOpeners) {
   if (typeof name !== 'string' || !name) throw new Refused('BAD_REQUEST', 'agent needs a registered name; omit it to act as the coordinator');
   return withBoard(root, (board, info) => {
-    if (name === COORDINATOR && !relayLinked(root)) store.board_ensureCoordinator(board, root);
+    if (name === COORDINATOR) store.board_ensureCoordinator(board, root);
     const agent = store.listAgents(board).find((entry) => entry.agent_id === name);
     if (!agent) throw new Refused('NO_AGENT', `no registered agent ${name}; use the agents in this board's state or join a worktree first`);
-    // A clone shares the coordinator identity, but resolves its main checkout locally.
-    if (name === COORDINATOR && relayLinked(root)) return { cwd: root };
-    // A seat joined over the API has no checkout here: its move runs at the board root as that agent [P7].
-    if (store.isRemoteAgentPath(agent.agent_path)) return { cwd: root, remoteAgent: name };
+    if (store.isRemoteAgentPath(agent.agent_path)) throw new Refused('REMOTE_BOARD_REMOVED', `agent ${name} joined this board by URL, which Pullboard 0.9.6 removed`, 'join the agent from a worktree of this repository: pullboard worktree <lane> --model "<model name>"');
     if (!sameCommonDir(repoInfo(agent.agent_path).commonDir, info.commonDir)) throw new Refused('WRONG_BOARD', `agent ${name}'s worktree belongs to another board; join the agent in this board's worktree`);
     return { cwd: agent.agent_path };
   }, isMain, boardOpeners);
 }
 
 /**
- * The refusal for a move whose caller may not act as the agent it names, or null. Only the coordinator's own credential
- * moves with no agent or as the coordinator; the board key a served board shares with runners and seats must name its
- * seat, and executeMove then checks that seat's own key. A join names no agent: it registers one [P7,#10785,#10790].
+ * The refusal for a move whose caller is not the coordinator's own credential, or null. Seats joined by URL and their
+ * per-seat keys were removed in 0.9.6, so the board key runners hold claims jobs and never moves a seat [P7].
  */
 function moveIdentityRefusal(body, who) {
-  if (!body || typeof body !== 'object' || body.verb === 'join' || who?.coordinator) return null;
-  if (body.agent === undefined) return new Refused('AGENT_REQUIRED', 'a move with this key names its agent; only the coordinator\'s own credential moves as the coordinator', 'send agent with the seat name pullboard join gave this clone');
-  if (body.agent === COORDINATOR) return new Refused('COORDINATOR_CREDENTIAL', 'a coordinator move needs the coordinator\'s own credential, not the board key runners and seats share', 'run the move on the board host with the local CLI, or send the coordinator\'s own key as x-pullboard-coordinator-key');
-  return null;
+  if (!body || typeof body !== 'object' || who?.coordinator) return null;
+  if (body.agent === COORDINATOR) return new Refused('COORDINATOR_CREDENTIAL', 'a coordinator move needs the coordinator\'s own credential, not the board key runners share', 'run the move on the board host with the local CLI, or send the coordinator\'s own key as x-pullboard-coordinator-key');
+  return new Refused('REMOTE_BOARD_REMOVED', 'moves over the board key were for seats joined by URL, which Pullboard 0.9.6 removed', 'run the move with the local CLI in a worktree of this repository');
 }
 
-/** Register a seat from another machine over the API, with a remote marker in place of a board-host path, and issue it its own key [P7,#10790]. */
-function remoteJoin(root, body, isMain, boardOpeners, issueSeatKey) {
-  const { lane, model, route = 'strong', family } = body.args ?? {};
-  if (body.agent !== undefined || body.item !== undefined || Object.keys(body.args ?? {}).some((key) => !['lane', 'model', 'route', 'family'].includes(key))) throw new Refused('BAD_REQUEST', 'a join takes only args lane, model, route and family; send no agent or item');
-  if (typeof model !== 'string' || !model.trim()) throw new Refused('MODEL_REQUIRED', 'a remote join needs args.model; run pullboard join <lane> --model "<model name>"');
-  const lanes = laneNames(loadConfig(root)).filter((name) => name !== COORDINATOR);
-  if (!lanes.includes(lane)) throw new Refused('NO_LANE', `no lane "${String(lane ?? '')}"; lanes: ${lanes.join(', ') || 'none yet, declare them in pullboard.json'}`);
-  if (relayLinked(root)) throw new Refused('WRONG_BOARD', 'this board is a relay clone; set board.url to the board host that owns it');
-  return withBoard(root, (board) => {
-    const agent = store.register(board, { lane, path: store.REMOTE_AGENT_PATH + randomBytes(16).toString('hex'), route, family, model });
-    return { version: VERSION, event: board.lastEvent ?? null, result: { agent, lane, route, model, key: issueSeatKey(board, agent) } };
-  }, isMain, boardOpeners);
-}
-
-/** Execute one actual CLI command and retain its emitted event without a latest-row race; a credential ({ seatKey }) must hold the named seat's own key. */
-export async function executeMove(root, body, runCommand, isMain, personChannel = 'view', refusalDocument, boardOpeners, credential) {
-  if (Object.keys(body).some((key) => !['verb', 'item', 'args', 'agent', 'commits'].includes(key))) throw new Refused('BAD_REQUEST', 'a move takes only verb, item, args, agent and commits; remove the unknown fields');
+/** Execute one actual CLI command and retain its emitted event without a latest-row race. */
+export async function executeMove(root, body, runCommand, isMain, personChannel = 'view', refusalDocument, boardOpeners) {
+  if (Object.keys(body).some((key) => !['verb', 'item', 'args', 'agent'].includes(key))) throw new Refused('BAD_REQUEST', 'a move takes only verb, item, args and agent; remove the unknown fields');
   if (typeof boardOpeners?.moveArgs !== 'function') throw new TypeError('executeMove needs moveArgs from the higher composition root');
-  const seatKeys = await import('./seat-key.js');
-  if (body.verb === 'join') return { status: 200, body: remoteJoin(root, body, isMain, boardOpeners, seatKeys.issueSeatKey) };
-  // Checked before the seat resolves or any commits arrive: a wrong key learns nothing and runs nothing [P7,#10790].
-  const keyRefused = credential && withBoard(root, (board) => seatKeys.seatKeyRefusal(board, String(body.agent), credential.seatKey), isMain, boardOpeners);
-  if (keyRefused) return { status: 403, body: refusalDocument(keyRefused) };
   const argv = boardOpeners.moveArgs(body);
   let seat;
   try { seat = agentPath(root, body.agent, isMain, boardOpeners); } catch (error) {
@@ -746,15 +700,11 @@ export async function executeMove(root, body, runCommand, isMain, personChannel 
     if (typeof refusalDocument !== 'function') throw new TypeError(`executeMove needs the caller's refusalDocument renderer to answer ${error.code}`);
     return { status: error.code === 'WRONG_BOARD' ? 403 : 409, body: refusalDocument(error) };
   }
-  // A URL-joined seat's submit may carry its clone's commits; the submit then runs where the host checked them out [P7,C7].
-  if (body.commits !== undefined && typeof boardOpeners.receiveCommits !== 'function') throw new Refused('COMMITS_NOT_SERVED', 'this board service takes no commit bundles; run pullboard settings board.commits off in the clone, or serve the board with pullboard serve');
-  if (body.commits !== undefined) seat = { ...seat, cwd: await boardOpeners.receiveCommits(root, body, seat, (read) => withBoard(root, read, isMain, boardOpeners), store.getItem) };
   let output = '';
   let diagnostics = '';
   const events = [];
   const status = await runCommand(argv, {
     cwd: seat.cwd,
-    ...(seat.remoteAgent ? { remoteAgent: seat.remoteAgent } : {}),
     personChannel,
     stdout: { isTTY: false, write: (text) => { output += text; } },
     stderr: { write: (text) => { diagnostics += text; } },
@@ -772,22 +722,11 @@ export async function executeMove(root, body, runCommand, isMain, personChannel 
   return { status: 200, body: { version: VERSION, event, result: await withApplied(body, personChannel, result, seat, runCommand, commitOnApplyEnabled) } };
 }
 
-/** The relay ports a board API move sends with: the higher composition root's, saying nothing on this process's stderr; extra adds or replaces ports. */
-function relayMoveIo(boardOpeners, extra = {}) {
-  return { ...extra, err: () => {}, withOutboxGuard: boardOpeners.withOutboxGuard, replayConflictRecord: boardOpeners.replayConflictRecord, remoteBoardMissing: boardOpeners.remoteBoardMissing, uncertainUploadFailure: boardOpeners.uncertainUploadFailure, decideUncertainBaseline: boardOpeners.decideUncertainBaseline, checkpointPublisher: boardOpeners.checkpointPublisher, relayOrdering: boardOpeners.relayOrdering, checkpointInBackground: boardOpeners.checkpointInBackground, scheduleCheckpoint: boardOpeners.scheduleCheckpoint, requestCheckpointCheck: boardOpeners.requestCheckpointCheck, checkpointWorker: boardOpeners.checkpointWorker, openBoard: boardOpeners.openBoard, nativeBoardPorts: boardOpeners.nativeBoardPorts, outboxFields: boardOpeners.outboxFields, outboxPolicy: boardOpeners.outboxPolicy, flushOutbox: boardOpeners.flushOutbox, queueMove: boardOpeners.queueMove, outboxHasPendingCreatedItem: boardOpeners.outboxHasPendingCreatedItem };
-}
-
 /** Create a person's coordinator request through the view's channel, never a standalone serve key. */
 async function createRequest(root, body, isMain, personChannel, boardOpeners) {
   if (personChannel !== 'view') throw new Refused('B26_PERSON_CHANNEL', 'person requests use the terminal or the view; run pullboard view');
   if (typeof body.text !== 'string' || !body.text.trim() || Object.keys(body).some((key) => key !== 'text')) throw new Refused('BAD_REQUEST', 'a request needs {text: "what the coordinator should do"}');
   const message = { from: 'person', to: COORDINATOR, text: body.text, request: true, lanes: laneNames(loadConfig(root)) };
-  if (relayLinked(root)) {
-    const id = await relayOperation(root, 'shout', [message], relayMoveIo(boardOpeners));
-    return withBoard(root, (board) => ({ version: VERSION,
-      event: store.events(board).find((event) => JSON.parse(event.event_detail).shout === id),
-      result: { id, request: true } }), isMain, boardOpeners);
-  }
   return withBoard(root, (board) => {
     const id = store.shout(board, message);
     return { version: VERSION, event: board.lastEvent, result: { id, request: true } };
@@ -896,9 +835,8 @@ export function createStateSnapshots({ projects = listApiProjects, scope, isMain
       projects: apiProjects,
       scopeCommonDir,
       observedAt,
-      localRelayHealth: relayCanaryNeeds(board.root),
       localCapacity: true,
-    }, { openBoard, verifiedPasskeyRowDecision, pendingFit, projectFit, projectState, personRequestStatuses, personSigningPresentation, activeViewAgents, viewProofSummary, claimHealthSnapshot }), codeIsMain, boardOpeners);
+    }, { openBoard, pendingFit, projectFit, projectState, activeViewAgents, viewProofSummary, claimHealthSnapshot }), codeIsMain, boardOpeners);
     // The build's complete prefix feeds this build's comparison and folds, then is dropped: a cached read at a later
     // clock reads the same prefix again in pages rather than the cache holding every event between builds (#13014).
     const state = { ...built.state, sequence: built.sequence,
@@ -1138,7 +1076,7 @@ export function createLocalApiHandler({ secret, coordinatorSecret, getPort, runC
       const givenCoordinator = Buffer.from(String(req.headers['x-pullboard-coordinator-key'] ?? ''));
       const coordinator = (validCookie && cookieFetchSiteAllowed)
         || (coordinatorKey !== null && (credentialMatches(given, coordinatorKey) || credentialMatches(givenCoordinator, coordinatorKey)));
-      return { local: true, privateLocal: !req.headers.origin || req.headers.origin === 'http://' + req.headers.host, coordinator, seatKey: String(req.headers['x-pullboard-seat-key'] ?? '') || null };
+      return { local: true, privateLocal: !req.headers.origin || req.headers.origin === 'http://' + req.headers.host, coordinator };
     },
     settings: (selected) => {
       if (!settingsProviders) throw new Refused('SERVICE_ERROR', 'this API was started without its settings providers; start it through pullboard serve or pullboard view');
@@ -1174,9 +1112,7 @@ export function createLocalApiHandler({ secret, coordinatorSecret, getPort, runC
     item: (board, id) => pool ? pool.call('item', { root: board.root, id: board.id, itemId: id }, { route: `GET /api/v1/boards/${board.id}/items/${id}` }) : projectRead(board, () => localItem(board, id)),
     agent: (board, name) => projectRead(board, () => withReadBoard(board.root, (current) => seatClaims(current, name, { store, Refused }), codeIsMain, boardOpeners)),
     search: (board, text) => materialized(() => materializer.search(board, text), () => projectRead(board, () => localSearch(board, text))),
-    shout: (board, id) => projectRead(board, () => relayLinked(board.root)
-      ? relayPresentationShout(board.root, id, { verifiedPasskeyRowDecision, pendingFit, projectFit, projectState, personRequestStatuses, personSigningPresentation, activeViewAgents, viewProofSummary, claimHealthSnapshot, fitFile, openBoard })
-      : withBoard(board.root, (db) => store.shoutDetails(db, id), codeIsMain, boardOpeners)),
+    shout: (board, id) => projectRead(board, () => withBoard(board.root, (db) => store.shoutDetails(db, id), codeIsMain, boardOpeners)),
     code: (board, ref) => projectRead(board, () => codeAt(board.root, ref)), trunkPack: boardOpeners?.trunkPack && ((board, commit) => boardOpeners.trunkPack(board.root, commit)),
     health: () => (pool ? { pool: pool.health() } : {}),
     jobs: (board, body) => pool ? pool.call('jobs', { board: { id: board.id, root: board.root }, body, now: now() }, { route: `POST /api/v1/boards/${board.id}/jobs`, runner: true, action: ['claim', 'renew', 'progress', 'receipt'].includes(body?.action) ? body.action : null }) : boardJobsCall({ board, body, now: now() }, codeIsMain, boardOpeners),
@@ -1190,13 +1126,9 @@ export function createLocalApiHandler({ secret, coordinatorSecret, getPort, runC
     move: (board, body, who) => {
       const refused = moveIdentityRefusal(body, who);
       if (refused) return { status: 403, body: refusalDocument(refused) };
-      // Without the coordinator's own credential, a move as a seat carries that seat's own key too [P7,#10790].
-      const credential = who?.coordinator ? undefined : { seatKey: who?.seatKey ?? null };
-      return pool ? pool.call('move', { root: board.root, body, personChannel, credential }, { route: `POST /api/v1/boards/${board.id}/moves` }) : executeMove(board.root, body, runCommand, codeIsMain, personChannel, refusalDocument, boardOpeners, credential);
+      return pool ? pool.call('move', { root: board.root, body, personChannel }, { route: `POST /api/v1/boards/${board.id}/moves` }) : executeMove(board.root, body, runCommand, codeIsMain, personChannel, refusalDocument, boardOpeners);
     },
-    request: (board, body) => pool && !relayLinked(board.root) ? pool.call('request', { root: board.root, body, personChannel }, { route: `POST /api/v1/boards/${board.id}/requests` }) : createRequest(board.root, body, codeIsMain, personChannel, boardOpeners),
-    tokens: async (board) => (await relayTokens(board.root, { err() {} })).tokens,
-    revokeToken: (board, id) => relayRevoke(board.root, id, { personChannel, withOutboxGuard: boardOpeners.withOutboxGuard, replayConflictRecord: boardOpeners.replayConflictRecord, remoteBoardMissing: boardOpeners.remoteBoardMissing, uncertainUploadFailure: boardOpeners.uncertainUploadFailure, decideUncertainBaseline: boardOpeners.decideUncertainBaseline, checkpointPublisher: boardOpeners.checkpointPublisher, relayOrdering: boardOpeners.relayOrdering, checkpointInBackground: boardOpeners.checkpointInBackground, scheduleCheckpoint: boardOpeners.scheduleCheckpoint, requestCheckpointCheck: boardOpeners.requestCheckpointCheck, checkpointWorker: boardOpeners.checkpointWorker, openBoard: boardOpeners.openBoard, nativeBoardPorts: boardOpeners.nativeBoardPorts, outboxFields: boardOpeners.outboxFields, outboxPolicy: boardOpeners.outboxPolicy, flushOutbox: boardOpeners.flushOutbox, queueMove: boardOpeners.queueMove, outboxHasPendingCreatedItem: boardOpeners.outboxHasPendingCreatedItem, say() {}, err() {} }),
+    request: (board, body) => pool ? pool.call('request', { root: board.root, body, personChannel }, { route: `POST /api/v1/boards/${board.id}/requests` }) : createRequest(board.root, body, codeIsMain, personChannel, boardOpeners),
   }, { tagState: true });
   // One background page at a time, in the ordinary worker lane so runner claims and receipts keep their reserved workers.
   const gateMaintenance = gateMaintenanceBeat ? startGateMaintenance(gateMaintenanceBeat, apiProjects, now, (call) =>
@@ -1230,19 +1162,17 @@ function startGateMaintenance(startBeat, projects, clock, maintain) {
   return () => { closed = true; beat.stop(); };
 }
 
-/** Run one writable board maintenance page with the gate's normal local or relay receipt ports. */
+/** Run one writable board maintenance page on the board itself. */
 async function maintainGatePage({ root, now, after }, isMain, boardOpeners) {
   const { openBoard } = requireBoardOpeners(boardOpeners);
-  const ordered = relayLinked(root) ? [] : null;
   const page = withProjectGitTimeout(root, () => {
     const info = repoInfo(root);
     const board = openBoard(boardFilePath(info.commonDir), undefined, { isMain: isMain !== false && codeIsFromMain() });
     try {
       board.gitRoot ??= root;
-      return maintainUnknownGates(board, { now, after, ordered, trunk: () => trunkRemote(root) ?? root, redLocation: redFactLocationEnabled(), receiptMissingCause: receiptMissingCauseEnabled() });
+      return maintainUnknownGates(board, { now, after, trunk: () => trunkRemote(root) ?? root, redLocation: redFactLocationEnabled(), receiptMissingCause: receiptMissingCauseEnabled() });
     } finally { store.closeBoard(board); }
   });
-  if (ordered?.length) await relayReceiptMoves(root, ordered, boardOpeners);
   return page;
 }
 
@@ -1254,36 +1184,7 @@ function exactTreeCheckOn(root) {
 
 /** One runner job queue call on a board, as POST /api/v1/boards/:id/jobs answers it, in a pool worker or in-thread [P7]. */
 async function boardJobsCall({ board, body, now }, isMain, boardOpeners) {
-  // On a relay-linked board a receipt's engine moves are ordered through the relay, so every replica sees the gate's result (#7562).
-  const ordered = relayLinked(board.root) ? [] : null;
-  const answer = await withBoard(board.root, current => boardJobQueueCall(Object.assign(current, { gitRoot: current.gitRoot ?? board.root }), body, { mode: boardQueueMode(current.db, () => 'pull'), now, drained: drainedRunnerHosts, reserve: jobReserve, gateAgedMs, recordLapse: recordLapseEnabled(), coresPerShard: runnersCoresPerShard(), avoidRunners: jobsAvoidRunnersEnabled(), hop: gateClaimHop(fencedHopEnabled()), endStale: endStaleJobsEnabled(), failFastShards: failFastShardsEnabled(), seedWideMainTests: seedWideMainTestsEnabled(), receiptMissingCause: receiptMissingCauseEnabled(), redLocation: redFactLocationEnabled(), settleOnMainReceipt: settleOnMainReceiptEnabled(), excuseMainRedFiles: excuseMainRedFilesEnabled(), retryNewRedsOnce: retryNewRedsOnceEnabled(), reofferTrunkBusy: reofferTrunkBusyEnabled(), exactTreeCheck: body?.action === 'receipt' && exactTreeCheckOn(board.root), trunk: () => trunkRemote(board.root) ?? board.root, runnerCommit: body?.action === 'claim' ? runnerCommitPort(board.root, runnerCommitReportEnabled()) : null, ordered }), isMain, boardOpeners);
-  if (!ordered) return answer;
-  return { ...answer, relayed: await relayReceiptMoves(board.root, ordered, boardOpeners) };
-}
-
-/**
- * Queue a receipt's engine moves in this replica's relay outbox, oldest first: each applies here at once and the
- * sender (or the next command's sync) orders it through the relay, so every replica sees it [C7,H16,H21].
- * Why the outbox even when relay.outbox is off: the runner waits on this answer with a 15 s budget, and the receipt
- * is recorded before the moves are sent, so a move that waited on the relay inline was lost when the runner gave up
- * and its retry found the receipt already applied (#7562). The opt-out keeps a waiting command on the relay's ACK;
- * no one waits on a receipt's moves, and the outbox keeps them across a timeout or a relay outage.
- * A move the relay or the board refuses is named in the answer and the rest still go, so a refused wake-up shout never
- * holds back the submit before it, and the runner's log says what did not reach the other replicas.
- *
- * @returns {Promise<{ moves: number, refused: string[] }>}
- */
-async function relayReceiptMoves(root, moves, boardOpeners) {
-  const refused = [];
-  const io = relayMoveIo(boardOpeners, { relayOutbox: () => true, launchRelaySender: boardOpeners.launchRelaySender });
-  for (const { operation, args } of moves) {
-    try { await relayOperation(root, operation, args, io); }
-    catch (error) {
-      if (typeof error?.code !== 'string') throw error;
-      refused.push(`${operation} ${error.code}: ${error.message}`.slice(0, 400));
-    }
-  }
-  return { moves: moves.length, refused };
+  return withBoard(board.root, current => boardJobQueueCall(Object.assign(current, { gitRoot: current.gitRoot ?? board.root }), body, { mode: boardQueueMode(current.db, () => 'pull'), now, drained: drainedRunnerHosts, reserve: jobReserve, gateAgedMs, recordLapse: recordLapseEnabled(), coresPerShard: runnersCoresPerShard(), avoidRunners: jobsAvoidRunnersEnabled(), hop: gateClaimHop(fencedHopEnabled()), endStale: endStaleJobsEnabled(), failFastShards: failFastShardsEnabled(), seedWideMainTests: seedWideMainTestsEnabled(), receiptMissingCause: receiptMissingCauseEnabled(), redLocation: redFactLocationEnabled(), settleOnMainReceipt: settleOnMainReceiptEnabled(), excuseMainRedFiles: excuseMainRedFilesEnabled(), retryNewRedsOnce: retryNewRedsOnceEnabled(), reofferTrunkBusy: reofferTrunkBusyEnabled(), exactTreeCheck: body?.action === 'receipt' && exactTreeCheckOn(board.root), trunk: () => trunkRemote(board.root) ?? board.root, runnerCommit: body?.action === 'claim' ? runnerCommitPort(board.root, runnerCommitReportEnabled()) : null }), isMain, boardOpeners);
 }
 
 /**
@@ -1309,7 +1210,7 @@ export function poolHandlers({ boardOpeners }, { isMain, runCommand, refusalDocu
 }
 
 /**
- * Serve the RFC 0002 API on loopback, or a chosen interface address, behind the session-secret boundary as the view. Its
+ * Serve the board API on loopback, or a chosen interface address, behind the session-secret boundary as the view. Its
  * state sends item summaries unless asked for detail=full; each item's detail has its own path (A2).
  */
 export function serveApi({ port = 0, address = ADDRESS, secret = randomBytes(18).toString('base64url'), runCommand, projects = listApiProjects, isMain, onStateBuild, onItemBuild, stateDetail = 'summary', now = () => Date.now(), scope, settingsProviders, refusalDocument, boardOpeners, viewPorts, statePorts, onStateRecord, handlerPorts, workerCwd = process.cwd(), watchdog, onStallRecord, pullRoute, gateMaintenanceBeat , stopRules } = {}) {

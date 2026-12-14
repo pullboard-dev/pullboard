@@ -179,13 +179,13 @@ export function refuseRelayMove(board, move, { sequence, at, sender, kind, code,
     const saved = board.db.prepare('SELECT meta_value FROM board_meta WHERE meta_key=?').get(key);
     if (sequence <= cursor) {
       const prior = saved && JSON.parse(saved.meta_value);
-      if (!prior || prior.record !== record) throw new Refused('RELAY_CURSOR', 'this refused relay position has no matching receipt; fetch a consistent snapshot');
+      if (!prior || prior.record !== record) throw new Refused('RELAY_CURSOR', 'this refused relay position has no matching receipt; restore the board from a known-good export');
       return prior.outcome;
     }
     if (sequence !== cursor + 1) throw new Refused('RELAY_ORDER', `relay sequence ${sequence} does not follow applied sequence ${cursor}; fetch the missing prefix first`);
     const candidateItemId = ports.registry[move?.operation]?.itemIdFirstArgument ? move?.args?.[0] : null;
     const itemId = Number.isSafeInteger(candidateItemId) && candidateItemId > 0 && board.db.prepare('SELECT 1 FROM item WHERE item_id=?').get(candidateItemId) ? candidateItemId : null;
-    const reason = refusal ?? new Refused(code, 'this relay record was refused and logged; run pullboard relay to continue with the next ordered record');
+    const reason = refusal ?? new Refused(code, 'this relay record was refused and logged');
     const outcome = { error: recordedRefusal(reason) };
     const clock = board.clock;
     board.clock = { now: () => new Date(at) };

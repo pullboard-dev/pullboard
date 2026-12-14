@@ -23,15 +23,21 @@ import { ENGINE_VERSION } from "../../../../state/index.js";
 import { Refused } from "../../../../kernel/index.js";
 import { PROOF_RUN_ENGINE } from "../../../../state/light.js";
 import { refuseLongShout } from "../receipts.js";
+import { DECISION_HOLD_ENGINE } from "../../../../state/light.js";
+import { forgetHoldMaintenance } from "../../logic/board/holds.js";
+import { rememberHoldOwner } from "../../logic/board/holds.js";
+import { writeBoardMeta } from "./meta.js";
+import { getItem } from "./query.js";
+import { setItem } from "../board.js";
 
 /**
  * Insert a shout within the caller's transaction.
  *
  * @param {any} board
- * @param {{ from: string, to: string, text: string, lanes: string[], item?: number, decision?: boolean, answers?: number | null, evidence?: any, request?: boolean, news?: boolean, channel?: 'terminal' | 'view', detail?: object }} message - detail: extra event fields
+ * @param {{ from: string, to: string, text: string, lanes: string[], item?: number, decision?: boolean, answers?: number | null, evidence?: any, request?: boolean, news?: boolean, channel?: 'terminal' | 'view', detail?: object, holds?: number[] }} message - detail: extra event fields; holds: the items a new decision holds for the person until its answer (GitHub #44)
  * @returns {number}
  */
-export function insertShout(board, { from, to, text, lanes, item, decision = false, answers = null, evidence = null, request = false, news = false, channel = 'terminal', detail = {}, options, effects, kind, clause }) {
+export function insertShout(board, { from, to, text, lanes, item, decision = false, answers = null, evidence = null, request = false, news = false, channel = 'terminal', detail = {}, options, effects, kind, clause, holds }) {
   const engine = board.executionEngineVersion ?? ENGINE_VERSION;
   const quote = engine >= REVIEW_REQUEST_ENGINE ? reviewRequestClause(board, { from, to, item, text, kind, clause }) : null;
   if (quote) {
@@ -54,6 +60,8 @@ export function insertShout(board, { from, to, text, lanes, item, decision = fal
   if (coordinationOnly) to = COORDINATION_SHOUT;
   if (!text.trim()) throw new Refused('EMPTY_SHOUT', 'a shout needs text');
   if (to === from) throw new Refused('SELF_SHOUT', `a shout cannot be addressed to its sender ${from}; name another agent, a lane or all`);
+  const held = decisionHolds(board, { holds, from, decision, answers });
+  if (held) detail = { ...detail, holds: held };
   if (request && (from !== 'person' || to !== COORDINATOR || decision || answers !== null)) {
     throw new Refused('BAD_REQUEST', 'a request goes from the person to the coordinator; use the board requests endpoint with its text');
   }
@@ -85,10 +93,12 @@ export function insertShout(board, { from, to, text, lanes, item, decision = fal
   if (personAnswer && !['terminal', 'view'].includes(channel)) {
     throw new Refused('B26_PERSON_CHANNEL', 'record the person answer through the terminal or the view; run pullboard view');
   }
-  return persistShout(board, { from, to, text, decision, answers, evidence, request, news, channel, detail, outcome, personAnswer, decisionRecord: validatedDecision.decisionOptions || validatedDecision.decisionEffects
+  const id = persistShout(board, { from, to, text, decision, answers, evidence, request, news, channel, detail, outcome, personAnswer, decisionRecord: validatedDecision.decisionOptions || validatedDecision.decisionEffects
     ? { ...(item === undefined ? {} : { item }),
       ...(validatedDecision.decisionOptions ? { options: validatedDecision.decisionOptions } : {}),
       ...(validatedDecision.decisionEffects ? { effects: validatedDecision.decisionEffects } : {}) } : null });
+  if (held) holdForDecision(board, id, held);
+  return id;
 }
 
 /**
@@ -136,4 +146,72 @@ export function shout(board, message) {
   }
   return atomic(board, () => insertShout(board, routeLaneMessage(board, { ...message,
     news: activityNewsFlag(message, board.executionEngineVersion ?? ENGINE_VERSION) }, board.executionEngineVersion ?? ENGINE_VERSION, { reviewRequests: (board.executionEngineVersion ?? ENGINE_VERSION) >= REVIEW_REQUEST_ENGINE })));
+}
+
+/** The board_meta key naming the decision that holds one item; next reads this family to keep the item out of reviews. */
+export const DECISION_HOLD_KEY = 'decision_hold:';
+
+/** The board_meta key listing the items one decision holds. */
+export const DECISION_HELD_ITEMS_KEY = 'decision_held_items:';
+
+/** The statuses a decision can hold: still to build, under review, or accepted and waiting to land. */
+const HOLDABLE = ['open', 'claimed', 'submitted', 'verified'];
+
+/** The hold reason a decision writes on each item it names. */
+export function decisionHoldReason(id) {
+  return `waits on the person's answer to decision #${id}`;
+}
+
+/**
+ * The items a new decision asks to hold, checked before anything is written, or null when it names none.
+ * Why each refusal: only the coordinator holds items; an item someone already holds keeps that hold, so the answer
+ * never lifts a hold the decision did not place; finished work has nothing to hold.
+ *
+ * @param {any} board
+ * @param {{ holds?: unknown, from: string, decision: boolean, answers: number | null }} message
+ * @returns {number[] | null}
+ */
+export function decisionHolds(board, { holds, from, decision, answers }) {
+  if (holds === undefined) return null;
+  if ((board.executionEngineVersion ?? ENGINE_VERSION) < DECISION_HOLD_ENGINE) {
+    throw new Refused('ENGINE_VERSION', 'a decision that holds items requires replay-aware writers; upgrade every linked device');
+  }
+  if (!decision || answers !== null) throw new Refused('DECISION_HOLDS', 'only a new decision holds items; ask one with --decision');
+  if (from !== COORDINATOR) throw new Refused('COORDINATOR_ONLY', 'only the coordinator holds items for a decision; ask your coordinator');
+  if (!Array.isArray(holds) || !holds.length || holds.length > 64 || holds.some(id => !Number.isSafeInteger(id) || id <= 0)
+    || new Set(holds).size !== holds.length) {
+    throw new Refused('DECISION_HOLDS', 'name one to 64 distinct item ids for the decision to hold');
+  }
+  for (const id of holds) {
+    const item = getItem(board, id);
+    if (!HOLDABLE.includes(item.item_status) || item.item_merged_commit) {
+      throw new Refused('DECISION_HOLDS', `item #${id} is ${item.item_status}; a decision holds only open, claimed, submitted or unlanded verified items`);
+    }
+    if (item.item_hold_reason) {
+      throw new Refused('DECISION_HOLDS', `item #${id} is already held: ${item.item_hold_reason}; lift that hold first (pullboard hold ${id} --off) or leave the item out`);
+    }
+  }
+  return [...holds];
+}
+
+/**
+ * Hold each named item for the person, in the caller's transaction, as the coordinator's hold with owner person.
+ * Why owner person: the clock never moves a person's hold, so the item waits for the answer and nothing else.
+ *
+ * @param {any} board
+ * @param {number} id the decision's shout id
+ * @param {number[]} items
+ */
+export function holdForDecision(board, id, items) {
+  const reason = decisionHoldReason(id);
+  const at = now(board);
+  for (const item of items) {
+    setItem(board, item, { item_hold_reason: reason, item_hold_by: COORDINATOR, item_hold_at: at });
+    forgetHoldMaintenance(board, item);
+    const record = { owner: PERSON, deadline: new Date(Date.parse(at) + 86_400_000).toISOString() };
+    rememberHoldOwner(board, item, record);
+    writeBoardMeta(board.db, `${DECISION_HOLD_KEY}${item}`, String(id));
+    logEvent(board, COORDINATOR, 'hold_item', item, { reason, ...record, decision: id });
+  }
+  writeBoardMeta(board.db, `${DECISION_HELD_ITEMS_KEY}${id}`, JSON.stringify(items));
 }

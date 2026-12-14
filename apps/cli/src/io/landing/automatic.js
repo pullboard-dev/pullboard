@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 /** An authenticated landing wake holds no foreground lease while it waits [B35,B3,R3]. */
 import * as nativeBoard from '../../../../lib/index.js';
-import * as outbox from '../../../../../packages/outbox/index.js';
 import { context } from '../../../index.js';
 import { withBoardRead } from '../../../index.js';
 import { landAfterAcceptance } from '../../../index.js';
@@ -70,19 +69,17 @@ let loadedCode;
 const environment = environmentAdapter();
 
 /**
- * The scheduled wake's own io: the outbox, the native board and the board openers the relay path asks for.
+ * The scheduled wake's own io: the native board and its board openers.
  * Why: exported so a test drives landing through exactly the io the wake builds, not a hand-made copy (#2479).
  * A wake run inside a command passes that command's schema-diagnostic set, so a board mismatch the command already
  * reported is not printed a second time by the wake's own board open [A5,C7].
  */
 export function wakeIo(root, { schemaDiagnostics } = {}) {
-  return { ...outbox, cwd: root, nativeBoard, stdout: process.stdout, stderr: process.stderr,
+  return { cwd: root, nativeBoard, stdout: process.stdout, stderr: process.stderr,
     ...(schemaDiagnostics ? { schemaDiagnostics } : {}),
-    replayConflictRecord: outbox.replay,
     // The lander waits out a seat's long write instead of ending a landing at the board's default 10 s [C7].
     openBoard: (...args) => { const board = nativeBoard.openBoard(...args); board.db.exec(`PRAGMA busy_timeout = ${LANDING_BOARD_BUSY_MS}`); return board; },
     nativeBoardPorts: (...args) => nativeBoard.nativeBoardPorts(...args),
-    outboxPolicy: () => ({ acknowledgedOperations: outbox.ACKNOWLEDGED_OPERATIONS, outboxQueueable: outbox.outboxQueueable }),
     // Every lander line carries its time, so a batch's phases read back from its log [C7].
     say: (...parts) => console.log(new Date().toISOString(), ...parts), err: (...parts) => console.error(new Date().toISOString(), ...parts) };
 }

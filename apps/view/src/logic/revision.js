@@ -3,7 +3,7 @@ export function specRevisionScript() {
   return `
 /** Show the exact before/after row and only the proposal actions supplied by the core. */
 function specRevisionRow(row) {
-  const person = !snapshot && (!readOnly || requests);
+  const person = !snapshot && !readOnly;
   const allowed = verb => person && Array.isArray(row.actions) && row.actions.some(action => action.verb === verb && action.args?.ids === row.id);
   const button = (decision, label) => '<button type="button" data-row-kind="spec" data-row-id="' + esc(row.id) + '" data-row-decision="' + decision + '">' + label + '</button>';
   const controls = (allowed('spec-approve') ? button('approve', 'Approve') : '') + (allowed('spec-decline') ? button('decline', 'Decline') : '');

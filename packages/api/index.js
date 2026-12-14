@@ -103,6 +103,7 @@ export {
   runnerCommitPort,
   shardJobs,
   shardedResult,
+  tickGateProvedClauses,
 } from "./src/io/gate.js";
 export { provideMainRedNotes } from "./src/io/gate/files.js";
 export { provideScreenStart } from "./src/io/gate/screen-start.js";

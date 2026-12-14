@@ -1,0 +1,6 @@
+{
+  "why": "DOCTRINE.md shares these ids with SPEC.md from before PRACTICE.md was renamed to DOCTRINE.md. spec check tolerates one copy of each in DOCTRINE.md, so a clone with no history (and no rename commit) reads them as known; any other duplicate is still an error.",
+  "files": {
+    "DOCTRINE.md": ["C1", "C2", "C3", "C4", "C5", "C6", "S1", "S2"]
+  }
+}

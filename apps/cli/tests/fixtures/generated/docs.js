@@ -68,6 +68,6 @@ export function addDocumentedCommand(box, name) {
   writeFileSync(join(box.root, `packages/state/src/io/${name}-version.js`), `export const ${constant} = 1;\n`);
   writeFileSync(join(box.root, `packages/state/src/io/formats/${name}.json`), JSON.stringify({ name, order: 60,
     version: { kind: 'constant', file: `packages/state/src/io/${name}-version.js`, constant }, source: `\`${constant}\``, upgrade: 'Preserve fixture records.' }, null, 2) + '\n');
-  const generated = box.node('docs/tools/update-docs.js');
+  const generated = box.node('apps/cli/src/io/generated/update-docs.js');
   assert.equal(generated.status, 0, generated.context);
 }

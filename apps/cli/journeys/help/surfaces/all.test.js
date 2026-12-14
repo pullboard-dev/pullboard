@@ -4,16 +4,12 @@ import { test } from 'node:test';
 import { personSurfaceLeaks } from '../../../tests/fixtures/person-surfaces.js';
 import { seededPersonBoard } from '../../../tests/fixtures/person-surfaces.js';
 import { refusalDocument } from '../../../index.js';
-import { hostedState } from '../../../../view/index.js';
 import { needsEntries } from '../../../../view/index.js';
 import { needsPanelModel } from '../../../../view/index.js';
 import { personNeeds } from '../../../../../packages/spec/index.js';
 import { Refused } from '../../../../../packages/kernel/light.js';
 
 const AT = '2026-11-12T12:00:00.000Z';
-const STATES = ['looking', 'local-open', 'asking', 'blocked', 'not-running', 'mismatch', 'problem', 'signed-out', 'no-linked', 'unpaired', 'signed-out-paired', 'linked-failed', 'local-failed'];
-// A banner's copy box command is the one thing the screen asks the person to do, so it is not banner prose.
-const PROSE = ['heading', 'text', 'small', 'live', 'lead', 'help', 'detail'];
 
 /** Every string a model or entry carries, so no field hides from the detector. */
 function strings(value, out = []) {
@@ -43,15 +39,6 @@ test('cli.journeys-help-surfaces-all.no-internals-reach-a-person-facing: no inte
   const calls = [...personNeeds({ blocks }), notification];
   for (const leak of leaksOf('needs', needsEntries(calls, []).flatMap(entry => strings(entry)))) leaks.add(leak);
   for (const leak of leaksOf('needs panel', strings(needsPanelModel(calls, { holds: [], items: [], spec: [] }).questions.map(({ source, ...row }) => row)))) leaks.add(leak);
-  // View banners, over every state and every refusal as the detail.
-  for (const state of STATES) {
-    for (const { agentText, next } of board) {
-      for (const detail of [agentText, `${agentText} ${next}`]) {
-        const model = hostedState(state, { detail });
-        for (const leak of leaksOf(`banner ${state}`, PROSE.flatMap(key => (typeof model[key] === 'string' ? [model[key]] : [])))) leaks.add(leak);
-      }
-    }
-  }
   assert.deepEqual([...leaks], []);
 });
 

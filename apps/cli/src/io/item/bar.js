@@ -5,6 +5,7 @@ import { trunkBranch } from './folder.js';
 import { laneOf } from '../../../../../packages/seats/index.js';
 import { isConfigFile } from '../../../../../packages/config/browser.js';
 import { briefFiles } from '../../../../../packages/items/index.js';
+import { proseSlashWord } from '../../../../../packages/items/index.js';
 import { outsideBuildProblem } from '../../../../../packages/items/index.js';
 
 /** The coordinator's lane and seat id: laneOf names it for every path no lane owns. */
@@ -25,10 +26,27 @@ export const MAX_CHAIN_DEPTH = 3;
  * @returns {string[]}
  */
 export function missingBarPaths(bar, present, owned, barPaths) {
-  const named = barPaths({ criterion: bar.criterion, check: bar.check }).filter(path => path !== 'pullboard.json');
+  const created = createdPaths(bar.criterion);
+  const named = barPaths({ criterion: bar.criterion, check: bar.check }).filter(path => path !== 'pullboard.json' && !created.has(path));
   if (!named.length) return [];
   const found = present(named);
   return named.filter(path => !found.has(path.replace(/\/$/u, '')) && !owned(path));
+}
+
+/** A word that marks a path as one the item makes: new, create, creates, created, creating. */
+const CREATES = /\b(?:new|creat(?:e|es|ed|ing))\b/iu;
+
+/**
+ * The paths a criterion marks as made by the item: each path named in a clause, line or sentence that says new or create.
+ * Why: a bar naming the file its item creates, such as "config/paddle.php is created", was refused BAR_PATH_MISSING
+ * because the file was not on main yet, which it never is before the build (#61).
+ *
+ * @param {string|undefined} criterion
+ * @returns {Set<string>}
+ */
+export function createdPaths(criterion) {
+  const parts = String(criterion ?? '').split(/\n|;|\.\s+|(?<=\])\s+/u).filter(part => CREATES.test(part));
+  return new Set(parts.flatMap(part => pathTokens(part)));
 }
 
 /**
@@ -49,9 +67,16 @@ export function onTrunk(root) {
   };
 }
 
-/** The BAR_PATH_MISSING refusal for a bar naming paths missing from main, or null. */
+/**
+ * The BAR_PATH_MISSING refusal for a bar naming paths missing from main, or null. A missing path inside the item's own lane,
+ * the coordinator's included for a coordinator item, or one the criterion marks new is a file the item creates [#61].
+ *
+ * @param {any} ctx
+ * @param {{ criterion?: string, check?: string, lane?: string }} bar
+ */
 export async function missingPathRefusal(ctx, bar) {
-  const missing = missingBarPaths(bar, onTrunk(ctx.info.root), path => laneOf(ctx.config, path) !== COORDINATOR, barPaths);
+  const owned = path => laneOf(ctx.config, path) !== COORDINATOR || bar.lane === COORDINATOR;
+  const missing = missingBarPaths(bar, onTrunk(ctx.info.root), owned, barPaths);
   return missing.length ? new Refused('BAR_PATH_MISSING', `the bar names ${missing.join(', ')}, missing from main, so no build can satisfy it`,
     'name the paths where they live on main now (pullboard edit <id> --criterion/--check/--brief), or withdraw the item') : null;
 }
@@ -351,9 +376,12 @@ export async function requireBarPathsOnMain(ctx, bar) {
  */
 export function briefFilesAbsentFromMain(ctx, bar, on) {
   if (!on) return;
-  const files = [...new Set(briefFiles(bar.brief ?? '').filter(file => !file.endsWith('/')))];
+  const listed = [...new Set(briefFiles(bar.brief ?? '').filter(file => !file.endsWith('/')))];
+  if (!listed.length) return;
+  // A slash-joined phrase such as create/reorder/delete, with no extension and no root on main, is prose, not a file [#61].
+  const found = onTrunk(ctx.info.root)([...listed, ...listed.map(file => file.split('/')[0])]);
+  const files = listed.filter(file => !proseSlashWord(file, segment => found.has(segment)));
   if (!files.length) return;
-  const found = onTrunk(ctx.info.root)(files);
   const created = String(bar.criterion ?? '');
   const absent = files.filter(file => !found.has(file) && !created.includes(file));
   if (!absent.length) return;
@@ -371,7 +399,7 @@ export function briefFilesAbsentFromMain(ctx, bar, on) {
  */
 export async function refuseClaimMissingPaths(ctx, board, id) {
   const item = board.nativePorts.getItem(board, id);
-  if (['open', 'claimed'].includes(item.item_status)) await requireBarPathsOnMain(ctx, { criterion: item.item_criterion, check: item.item_check });
+  if (['open', 'claimed'].includes(item.item_status)) await requireBarPathsOnMain(ctx, { criterion: item.item_criterion, check: item.item_check, lane: item.item_lane });
 }
 
 /** Cross-ownership: a bar that names a coordinator-owned path cannot be built by a lane seat, so add and claim refuse it up front [C7,#2650]. */

@@ -2,7 +2,6 @@
 import { Readable } from 'node:stream';
 import { main } from './native.js';
 import { HOOK_WORKER } from '../../index.js';
-import { launchRelaySender } from '../../index.js';
 
 let pending = Promise.resolve();
 
@@ -39,7 +38,7 @@ export function captureCommandInProcess(command, argv, { cwd = process.cwd(), en
     const stdin = Readable.from([input]);
     try {
       if (environment !== undefined) restoreEnvironment(environment);
-      const status = await command(args, { cwd, stdin, hookWorker: HOOK_WORKER, hookTimeoutMs: 30_000, launchRelaySender, loadNativeBoard: () => import('../../../lib/index.js'),
+      const status = await command(args, { cwd, stdin, hookWorker: HOOK_WORKER, hookTimeoutMs: 30_000, loadNativeBoard: () => import('../../../lib/index.js'),
         stdout: { isTTY: false, write(text) { stdout += String(text); return true; } },
         stderr: { isTTY: false, write(text) { stderr += String(text); return true; } },
         ...(personChannel === undefined ? {} : { personChannel }) });

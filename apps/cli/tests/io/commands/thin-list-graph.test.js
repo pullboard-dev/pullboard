@@ -1,5 +1,5 @@
 /** @pullboard-test-input apps/cli/journeys/imports/count.js */
-/** With list.thinRead on, the thin list door loads neither the board barrel nor the outbox barrel; the failure names each importing file [C7,#9278]. @pullboard-test-input source-cell apps/cli packages/board packages/outbox packages/store packages/git packages/sandbox */
+/** With list.thinRead on, the thin list door loads no board barrel; the failure names each importing file [C7,#9278]. @pullboard-test-input source-cell apps/cli packages/board packages/store packages/git packages/sandbox */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { writeFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ import { fixtureAdd } from '../../fixtures/testkit.js';
 
 const ROOT = fileURLToPath(new URL('../../../../../', import.meta.url));
 const PRELOAD = fileURLToPath(new URL('../../../journeys/imports/count.js', import.meta.url));
-const BARRELS = [`${ROOT}packages/board/index.js`, `${ROOT}packages/outbox/index.js`];
+const BARRELS = [`${ROOT}packages/board/index.js`];
 const e2e = createE2eHelpers();
 after(e2e.cleanup);
 
@@ -63,7 +63,7 @@ function importersOf(barrel, loaded) {
   });
 }
 
-test('cli.io-commands-thin-list-graph.with-list-thinread-on-the-thin-list: clause 1: with list.thinRead on, the thin list door loads neither the board barrel nor the outbox barrel [C7,#9278]', async () => {
+test('cli.io-commands-thin-list-graph.with-list-thinread-on-the-thin-list: clause 1: with list.thinRead on, the thin list door loads no board barrel [C7,#9278]', async () => {
   const files = privateFixtureFiles('thin-graph-');
   files.write('seen.txt', '');
   const result = await loadedFiles(`${files.root}/seen.txt`);

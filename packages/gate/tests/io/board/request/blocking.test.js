@@ -52,8 +52,8 @@ test('gate.io-board-request-blocking.an-unlisted-call-fails-when-its: clause 1: 
   assert.deepEqual(rows.map(row => row.owner), ['packages/landing/src/io/main/red/receipt.js#treeOf']);
 });
 
-test('gate.io-board-request-blocking.a-blocker-reached-from-the-view: clause 1: a blocker reached from the view, relay or transport pull server fails the check [C7]', () => {
-  const entries = { 'apps/view/src/io/serve.js': ['serveView', 'const server = createServer(async (req, res) => {'], 'apps/relay/src/io/service.js': ['createRelayHandler', null], 'packages/transport/src/io/pull/http.js': ['pullServer', null] };
+test('gate.io-board-request-blocking.a-blocker-reached-from-the-view: clause 1: a blocker reached from the view or transport pull server fails the check [C7]', () => {
+  const entries = { 'apps/view/src/io/serve.js': ['serveView', 'const server = createServer(async (req, res) => {'], 'packages/transport/src/io/pull/http.js': ['pullServer', null] };
   for (const [file, [name, anchor]] of Object.entries(entries)) {
     assert.ok(HTTP_SERVERS.includes(`${file}#${name}`), `${file}#${name} is an entry`);
     const folder = file.slice(0, file.lastIndexOf('/')), row = sources.find(entry => entry.file === file);

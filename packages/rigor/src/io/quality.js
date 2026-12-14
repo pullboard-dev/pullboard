@@ -25,6 +25,7 @@ import {
   mainCheckout,
 } from '../../../git/index.js';
 import { Refused } from '../../../kernel/index.js';
+import { nodeRunnableTests } from './quality/runnable.js';
 
 /** The line cap a changed file is held to, as Doctrine C9 holds it. */
 export const LINE_CAP = 1500;
@@ -304,7 +305,7 @@ const CHECKS = {
         .map((found) => ({ path, line: found.line, text: `${found.kind === 'clause' ? 'catch' : '.catch handler'} is silent: it neither throws nor logs a line that names its subject` }));
     }),
   /** A throw the change adds that its tests still pass without. */
-  'guard-mutation': (root, range, { diff, runTests }) => guardBreaches(root, range, diff, runTests),
+  'guard-mutation': (root, range, { diff, runTests, runnable }) => guardBreaches(root, range, diff, runTests, runnable),
   /** A grown file over the cap, and a change past its budget. */
   'size-budget': (root, range, { diff, budget }) => {
     const breaches = [];
@@ -324,7 +325,7 @@ const CHECKS = {
     return breaches;
   },
   /** A fix whose tests pass on its parent too, or fail at the fix. */
-  'root-cause-control': (root, range, { runTests }) => fixCommits(root, range).flatMap((fix) => controlBreaches(root, fix, runTests)),
+  'root-cause-control': (root, range, { runTests, runnable }) => fixCommits(root, range).flatMap((fix) => controlBreaches(root, fix, runTests, runnable)),
 };
 
 /**
@@ -367,7 +368,7 @@ function scratchClone(root, commit) {
  * change's tests run against that copy. Why `void`: it keeps the statement valid, so a test fails
  * only because the guard is gone, never because the file no longer parses.
  */
-function guardBreaches(root, range, diff, runTests) {
+function guardBreaches(root, range, diff, runTests, runnable) {
   const guards = [];
   for (const [path, file] of diff) {
     if (!SCRIPT.test(path) || TEST_FILE.test(path) || !file.added.length) continue;
@@ -382,15 +383,18 @@ function guardBreaches(root, range, diff, runTests) {
   /** Name one guard with what is wrong with it. */
   const breach = (guard, text) => ({ path: guard.path, line: guard.line, text });
   if (!tests.length) return guards.map((guard) => breach(guard, 'adds a guard, and this change touches no test that could fail without it'));
+  // Tests only another runner can run are not run here, so they never make a finding (#64).
+  const run = runnable(tests, range.head);
+  if (!run.length) return [];
   const clone = scratchClone(root, range.head);
   try {
-    if (!runTests(clone.checkout, tests)) return guards.map((guard) => breach(guard, `adds a guard whose tests fail at ${range.head.slice(0, 12)} even with it, so its loss proves nothing`));
+    if (!runTests(clone.checkout, run)) return guards.map((guard) => breach(guard, `adds a guard whose tests fail at ${range.head.slice(0, 12)} even with it, so its loss proves nothing`));
     return guards.filter((guard) => {
       fs.writeFile(join(clone.checkout, guard.path), `${guard.source.slice(0, guard.at)}void ${guard.source.slice(guard.at + 'throw'.length)}`);
-      const survived = runTests(clone.checkout, tests);
+      const survived = runTests(clone.checkout, run);
       fs.writeFile(join(clone.checkout, guard.path), guard.source);
       return survived;
-    }).map((guard) => breach(guard, `adds a guard the change's tests still pass without: ${tests.join(', ')}`));
+    }).map((guard) => breach(guard, `adds a guard the change's tests still pass without: ${run.join(', ')}`));
   } finally { clone.remove(); }
 }
 
@@ -398,10 +402,13 @@ function guardBreaches(root, range, diff, runTests) {
  * The control rule for one fix: its test files, as the fix wrote them, must fail on its parent's
  * code and pass at the fix. A test that passes on both shows nothing about the cause.
  */
-function controlBreaches(root, fix, runTests) {
+function controlBreaches(root, fix, runTests, runnable) {
   const diff = diffOf(root, fix.parent, fix.commit);
-  const tests = changedTests(diff);
-  if (!tests.length) return [{ ...firstChange(diff), text: `fix ${fix.commit.slice(0, 12)} has no control: it changes no test to run before and after it` }];
+  const changed = changedTests(diff);
+  if (!changed.length) return [{ ...firstChange(diff), text: `fix ${fix.commit.slice(0, 12)} has no control: it changes no test to run before and after it` }];
+  // Tests only another runner can run, such as Playwright files, are not run with node --test, so they never make a finding (#64).
+  const tests = runnable(changed, fix.commit);
+  if (!tests.length) return [];
   const at = { path: tests[0], line: diff.get(tests[0]).added[0].line };
   if (!fix.parent) return [{ ...at, text: `fix ${fix.commit.slice(0, 12)} has no parent to run its control on` }];
   const clone = scratchClone(root, fix.parent);
@@ -432,7 +439,9 @@ export function qualityBreaches(root, range, { rules = QUALITY_RULES.map((rule) 
   if (unknown.length) throw new Refused('RIGOR_RULE', `no quality rule named ${unknown.join(', ')}; use one of ${QUALITY_RULES.map((rule) => rule.key).join(', ')}`);
   const diff = range.base === range.head ? new Map() : diffOf(root, range.base, range.head);
   const order = (rule) => QUALITY_RULES.findIndex((entry) => entry.key === rule);
-  return rules.flatMap((rule) => CHECKS[rule](root, range, { diff, budget, runTests }).map((breach) => ({ rule, ...breach })))
+  // Node's own runner runs only the files it can; a caller's own runner is handed every changed test.
+  const runnable = runTests === nodeTests ? (files, commit) => nodeRunnableTests(files, (path) => textAt(root, commit, path)) : (files) => files;
+  return rules.flatMap((rule) => CHECKS[rule](root, range, { diff, budget, runTests, runnable }).map((breach) => ({ rule, ...breach })))
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) || a.line - b.line || order(a.rule) - order(b.rule));
 }
 

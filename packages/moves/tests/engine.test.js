@@ -311,7 +311,7 @@ test('moves.engine.fallback-refusal-identity-hashes-operation-arguments: fallbac
   const move = claimMove(board, item, 'web-1');
   const envelope = { sequence: 1, at: CLAIM_AT, sender: { kind: 'agent', userId: 'fixture-user', agent: 'web-1' }, kind: 'move', code: 'RELAY_MOVE' };
   const initial = refuseRelayMove(board, move, envelope);
-  assert.match(initial.error.message, /this relay record was refused and logged; run pullboard relay to continue/);
+  assert.match(initial.error.message, /this relay record was refused and logged/);
   const changed = { ...move, args: [item, { ...move.args[1], head: 'b'.repeat(40) }] };
   assert.throws(() => refuseRelayMove(board, changed, envelope), { code: 'RELAY_CURSOR' }, 'changed contents cannot reuse an earlier refusal receipt');
 });

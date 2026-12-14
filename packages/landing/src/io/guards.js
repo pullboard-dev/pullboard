@@ -17,6 +17,7 @@ import { pruneKeyedResults } from '../../../pin/index.js';
 import { saveKeyedResult } from '../../../pin/index.js';
 import { getItem } from '../../../store/index.js';
 import { itemPatches } from '../../../store/index.js';
+import { eraseJsx } from '../logic/jsx.js';
 import { join } from 'node:path';
 import { scratchRoot } from '../../../config/index.js';
 
@@ -145,6 +146,7 @@ function edgeKey(row) { return JSON.stringify([row.file, row.specifier, row.reas
 /**
  * The changed ES modules that do not parse alone at the composed tip but did parse at the landing base.
  * A module that already failed to parse at the base (JSX or Flow in a .js file) is not the composition's break [C7].
+ * A module new at the base is not broken when its only parse failure is JSX: with JSX erased it compiles (#53).
  * Why: the inventory reads through tolerantImportsIn, which treats an uncompilable source as importing nothing, so the
  * parse failure must be found here, directly, or a duplicate import lands [C7].
  */
@@ -160,9 +162,16 @@ function brokenModules(root, base, tip, changed) {
   const atBase = committedSources(root, base, failing);
   return failing.filter(file => {
     const source = atBase.has(file) ? atBase.get(file) : shownSource(root, base, file);
-    if (source === null) return true;
+    if (source === null) return !jsxOnlyFailure(sources.has(file) ? sources.get(file) : shownSource(root, tip, file));
     try { importsIn([source], undefined); return true; } catch { return false; }
   });
+}
+
+/** True when a source that does not compile compiles once its JSX is erased, so JSX is its only parse failure (#53). */
+function jsxOnlyFailure(source) {
+  const erased = source === null ? null : eraseJsx(source);
+  if (erased === null || erased === source) return false;
+  try { importsIn([erased], undefined); return true; } catch { return false; }
 }
 
 /** One file's committed text as `git show` prints it (trimmed), or null when Git cannot show it. */

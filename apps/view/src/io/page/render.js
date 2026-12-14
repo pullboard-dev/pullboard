@@ -23,8 +23,6 @@ import { placeQuery } from "../../logic/nav.js";
 import { readPlaceQuery } from "../../logic/nav.js";
 import { readRoadmapPlace } from "../../logic/nav.js";
 import { withPlaceQuery } from "../../logic/nav.js";
-import { accountHtml } from "../../logic/nav.js";
-import { accountMenuHtml } from "../../logic/nav.js";
 import { navLayout } from "../../logic/nav.js";
 import { pageControlsHtml } from "../../logic/nav.js";
 import { rowWindow } from "../../logic/page/window.js";
@@ -64,8 +62,6 @@ ${placeQuery.toString()}
 ${readPlaceQuery.toString()}
 ${readRoadmapPlace.toString()}
 ${withPlaceQuery.toString()}
-${accountHtml.toString()}
-${accountMenuHtml.toString()}
 ${navLayout.toString()}
 ${pageControlsHtml.toString()}
 ${notchPreviewHtml.toString()}
@@ -322,7 +318,7 @@ function render({ tab: switching = false } = {}) {
   if (data.root !== view.root || listing) {
     // Keep the cached picker available, but never label the last board's counts as the new one.
     document.querySelectorAll('[data-pane]').forEach((pane) => { pane.hidden = true; });
-    for (const id of ['products', 'group-view', 'upgrade-note', 'person-requests', 'credentials', 'find-results']) $(id).hidden = true;
+    for (const id of ['products', 'group-view', 'upgrade-note', 'credentials', 'find-results']) $(id).hidden = true;
     // The tabs and the screen's empty cards stand while its board state is on its way, never a blank page (#6589).
     if (data.projects.some((entry) => entry.ok)) drawFrame();
     else $('live').textContent = 'Loading project…';
@@ -340,11 +336,6 @@ function render({ tab: switching = false } = {}) {
   document.querySelectorAll('[data-pane]').forEach((pane) => { pane.hidden = Boolean(group) || pane.dataset.pane !== view.tab; });
   $('products').hidden = !p || !p.products.length;
   renderReleaseNotes(group ? null : p);
-  renderHostedReleaseNote(p);
-  const grew = renderPersonRequests(p);
-  // The page scroll is put back at the end of this draw; a panel that grew above the view moves that mark with it.
-  const page = scrolled.find(([element]) => element === document.scrollingElement);
-  if (page && grew) page[1] += grew;
   renderCredentials();
   // A board's Settings pane still refreshes the shared status counts; machine-only Settings has no board to render.
   if (view.tab === 'settings' && !p) { $('group-view').hidden = true; showTab(); return; }
@@ -369,7 +360,7 @@ function render({ tab: switching = false } = {}) {
   const gatedOf = (item) => item.status === 'open' && (item.blockedBy.length > 0 || heldLanes.has(item.lane) || (p.itemHolds || []).some((hold) => hold.item === item.id));
   // The Pipeline page draws itself from the held event history on every refresh and tab switch; it needs no Rulings (#6869).
   if (view.tab === 'pipeline') pipelineView.draw(p);
-  if (draw && view.tab === 'cost' && privateCost && !snapshot && !hosted.local && !readOnly && !data.group) {
+  if (draw && view.tab === 'cost' && privateCost && !snapshot && !readOnly && !data.group) {
     const history = readCostHistory(p, switching);
     store.paint($('cost'), costPaneHtml(history, p));
   }
@@ -401,7 +392,7 @@ function render({ tab: switching = false } = {}) {
   const personalNeeds = needsTab || draw && ['spec', 'doctrine'].includes(view.tab) ? personalNeedsOf(data.project) : [];
   const agentApprovals = personalNeeds.filter(row => row.kind === 'agent-approved');
   if (needsTab) {
-  const person = !snapshot && (!readOnly || requests);
+  const person = !snapshot && !readOnly;
   // The rows the person opened on this board, per screen; every other row stays closed through live redraws.
   const openNeeds = place => [...(view.needsOpen?.get(JSON.stringify([view.root, place])) ?? [])];
   const expandedNeeds = openNeeds('items');
@@ -568,7 +559,7 @@ function render({ tab: switching = false } = {}) {
   }).join('');
   /** The items this one waits on, each a link. */
   const waitsOf = (item) => (item.blockedBy || []).map(id => '<a class="ref" href="' + esc(itemAddress(id)) + '" data-go="item:' + id + '">#' + id + '</a>').join(', ');
-  /** The opened item's timeline for its strip (#12162): read once, kept 30 s, a failed read (a hosted page, a relay board) leaves no strip. */
+  /** The opened item's timeline for its strip (#12162): read once, kept 30 s, a failed read leaves no strip. */
   const stripOf = (item) => {
     const key = view.root + '\\n' + item.id, kept = itemTimelines.get(key);
     if (kept && (kept.loading || Date.now() - kept.at < 30_000)) return kept.strip;
@@ -632,7 +623,7 @@ function render({ tab: switching = false } = {}) {
   const unread = view.unread?.root === view.root ? view.unread : null;
   const addressed = addressedShouts.get(JSON.stringify([view.root, view.shout]));
   const shownShouts = addressed?.shout && !p.shouts.some((entry) => entry.shout_id === view.shout) ? [...p.shouts, addressed.shout] : p.shouts;
-  const feedShouts = [...shownShouts, ...olderShoutsOf(view.root, shownShouts)];
+  const feedShouts = shownShouts;
   const heard = unread ? feedShouts.filter((x) => x.shout_id > unread.after) : view.agent ? feedShouts.filter((x) => x.shout_from === view.agent || x.shout_to === view.agent) : feedShouts;
   const bar = !unread && !view.agent ? '' : '<div class="feed-bar">' + (unread ? '<span><b>' + heard.length + '</b> unread <button class="link" data-unread type="button">show all</button></span>'
     : '<span>Shouts with <b>' + esc(agentName(view.agent)) + '</b> <button class="link" data-agent="" type="button">show all</button></span>') + '</div>';
@@ -786,13 +777,13 @@ function render({ tab: switching = false } = {}) {
     const rowStatus = reviewNeeded ? 'To review' : row?.stage || row?.status;
     const agentApproval = kind === 'spec' && row ? agentApprovals.find(approval => approval.id === row.id) : null;
     const pendingQuestion = kind === 'spec' && row?.status === 'pending' && row.text.includes('. Choices: ') && row.text.endsWith('.');
-    const rowDecisionActions = standard ? '' : pendingQuestion && !snapshot && (!readOnly || requests)
+    const rowDecisionActions = standard ? '' : pendingQuestion && !snapshot && !readOnly
       ? '<form class="spec-answer-form" data-spec-answer="' + esc(row.id) + '"><label for="spec-answer-' + esc(row.id) + '">Answer</label><input id="spec-answer-' + esc(row.id) + '" name="answer" type="text" required autocomplete="off" placeholder="Your answer"><button class="approve-row" type="submit">Answer</button></form>'
-      : agentApproval ? agentApprovalActions(agentApproval, true) : !snapshot && (!readOnly || requests) && row && undecided(row) && (kind === 'spec' || row.origin !== 'standard')
+      : agentApproval ? agentApprovalActions(agentApproval, true) : !snapshot && !readOnly && row && undecided(row) && (kind === 'spec' || row.origin !== 'standard')
         ? '<div class="spec-decision-actions detail-decision-actions"><button class="approve-row" data-row-decision="approve" data-row-kind="' + kind + '" data-row-id="' + esc(row.id) + '" title="Approve (A, from the list)" type="button">Approve <kbd>A</kbd></button><button class="decline-row" data-row-decision="decline" data-row-kind="' + kind + '" data-row-id="' + esc(row.id) + '" title="Decline (D, from the list)" type="button">Decline <kbd>D</kbd></button></div>'
         : '';
     if (kind === 'spec' && row) {
-      const change = !snapshot && (!readOnly || requests) ? '<button class="decline-row" type="button" data-row-change="' + esc(row.id) + '" title="Request a change through Shouts">Change</button>' : '';
+      const change = !snapshot && !readOnly ? '<button class="decline-row" type="button" data-row-change="' + esc(row.id) + '" title="Request a change through Shouts">Change</button>' : '';
       const actions = rowDecisionActions ? pendingQuestion ? rowDecisionActions + change : rowDecisionActions.replace('<button class="decline-row"', change + '<button class="decline-row"') : change;
       const draft = view.specDraft;
       store.paint($('spec-detail'), '<div class="spec-detail-content"><div class="spec-detail-section">' + esc(row.section) + '</div><h2><span class="row-id">' + esc(row.id) + '</span>' + text + '</h2><div class="meta"><span class="chip ' + tone(row.status) + '">' + esc(rowStatus.charAt(0).toUpperCase() + rowStatus.slice(1)) + '</span>' + (row.tier ? '<span class="chip tier-pill tier-' + esc(row.tier) + '">' + esc(row.tier) + '</span>' : '') + '</div>'
@@ -835,7 +826,6 @@ function render({ tab: switching = false } = {}) {
   revealPlace();
   revealSegmentedChoices(document);
   updateRoadmapPanel();
-  drawHistoryNotes();
   store.scrollRestore(scrolled);
 }
 `;

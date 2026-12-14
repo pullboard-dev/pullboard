@@ -24,11 +24,6 @@ import { requireLinkedForeign } from '../../../../../packages/items/index.js';
 import { parseCheckTiming } from '../../../../../packages/items/index.js';
 import { requirePersonChannel } from '../../../../../packages/person/index.js';
 import { githubPullClient } from '../../../../../packages/github/index.js';
-import {
-  confirmBarEffect,
-  executingBarEffect,
-  personBarMode,
-} from '../../../../../packages/person/index.js';
 import { barReadySetting } from '../../../../../packages/verify/index.js';
 import {
   gateFiles,
@@ -44,10 +39,6 @@ import {
   refuseCheckPullboardTest,
   sayCheckBaseline,
 } from '../../../../../packages/gate/heavy.js';
-import {
-  relayCommandReceipt,
-  relayCommandReceiptReported,
-} from '../../../../../packages/link/index.js';
 import {
   actOn,
   personMode,
@@ -73,28 +64,16 @@ export async function run(io, args) {
   const act = (work) => actOn(io, work);
   return act(async (ctx, board, me) => {
   const id = idArg(first);
-  const recovered = await relayCommandReceipt(ctx.info.root, io.relayCommand, io);
-  if (recovered) {
-    io.recordedMove = true;
-    for (const event of recovered.events) io.onEvent?.(event);
-    const filed = store.getItem(board, id);
-    io.result?.({ item: filed, route: filed.item_route, level: filed.item_route, review: filed.item_review_tier ?? 'standard', review_tier: filed.item_review_tier ?? 'standard' });
-    io.say(`edited #${id}`);
-    sayCheckBaseline(io, store.getItem(board, id));
-    await relayCommandReceiptReported(ctx.info.root, recovered.move.id, io);
-    return 0;
-  }
-  const sealed = executingBarEffect(ctx, board, 'edit', id);
-  const brief = sealed ? sealed.brief : briefArg(io, values);
+  const brief = briefArg(io, values);
   if (values['machine-verified'] !== undefined && !['on', 'off'].includes(values['machine-verified'])) throw new Refused('USAGE', '--machine-verified on|off');
   if (values['machine-commands-file'] !== undefined && me.id !== 'coordinator') throw new Refused('COORDINATOR_ONLY', 'only the coordinator marks machine verification');
-  const asPerson = personBarMode(ctx, board, me, values, personMode);
+  const asPerson = personMode(ctx, me, values);
   // With items.barRulesAtAdd on, an edit that changes the Files list is judged by who owns the files it changes, as claim does [C7,#11777].
   if (brief !== undefined && itemsBarRulesAtAdd()) {
     const filed = store.getItem(board, id);
     requireNoCoordinatorPath(ctx.config, me, { by: asPerson ? store.PERSON : me.id, lane: filed.item_lane, title: filed.item_title, brief }, barOwnerOptions(ctx, true));
   }
-  let change = {
+  const change = {
     agentId: me.id,
     ...(values['machine-verified'] === undefined ? {} : { machineVerified: values['machine-verified'] === 'on' }),
     ...(values['machine-commands-file'] === undefined ? {} : { machineCommands: JSON.parse(fs.readFile(values['machine-commands-file'], 'utf8')) }),
@@ -116,12 +95,8 @@ export async function run(io, args) {
     afterGate: editAfter(values['after-gate']),
     ...(values.reason !== undefined ? { reason: values.reason } : {}),
   };
-  if (sealed) change = { ...sealed };
   // A prerequisite on another repository needs a live link to it; items already filed stay as they are [XB1].
   if (change.after?.length) requireLinkedForeign(board, change.after);
-  const confirmed = await confirmBarEffect(ctx, board, me, { verb: 'edit', item: id,
-    args: { as: 'person', ...(values.wait ? { wait: true } : {}) } }, change, asPerson);
-  if (confirmed !== null) return confirmed;
   if (change.brief !== undefined) {
     const authority = referenceAuthority(ctx, me.id, change.brief, store.getItem(board, id).item_brief, { requirePersonChannel });
     if (authority) change.referenceAuthority = authority;
@@ -131,7 +106,7 @@ export async function run(io, args) {
   requireOwnLaneCheck(ctx.config, me, store.getItem(board, id).item_lane, change.check);
   // A new check is read against the stored criterion, so BAR_CHECK_NO_TEST speaks on a check-only edit too.
   const storedBar = store.getItem(board, id);
-  const barWarnings = sealed ? [] : guardBar(change.criterion ?? (change.check !== undefined ? storedBar.item_criterion : undefined),
+  const barWarnings = guardBar(change.criterion ?? (change.check !== undefined ? storedBar.item_criterion : undefined),
     { allowLong: Boolean(values['force-size']?.trim()), refuseEmpty: change.criterion !== undefined && refuseEmptyBar(), check: change.check ?? (change.criterion !== undefined ? storedBar.item_check : undefined) });
   if (change.criterion !== undefined || change.brief !== undefined) {
     const before = store.getItem(board, id);
@@ -161,7 +136,7 @@ export async function run(io, args) {
   }
   if (command && command !== item.item_check) refuseCheckSyntax(command);
   if (command && (command !== item.item_check || barReadySetting(board).enabled)) change.checkBaseline = { ...prepareCheckBaseline(ctx.info.root, command), ...(claimCheckCeilingEnabled() && command !== item.item_check ? { strict: true } : {}) };
-  if (command && command !== item.item_check && !sealed) store.guardGreenCheck(board, change.checkBaseline, values['accept-green']);
+  if (command && command !== item.item_check) store.guardGreenCheck(board, change.checkBaseline, values['accept-green']);
   change.barActor = barActorForCommand(ctx, board, { asPerson });
   await ordered(ctx, board, 'editItem', [id, change]);
   if (change.checkBaseline?.result === 'pending') {

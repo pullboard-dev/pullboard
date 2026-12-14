@@ -1,9 +1,11 @@
 /** @pullboard-test-input source-cell gate landing */
+/** @pullboard-test-timing */
 /** With gate.componentTier a submit reruns a T2 test only when a front door it reaches changes [C7,#9788]. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { selectTestTiers } from '../../../../heavy.js';
 import { submitGatePlan } from '../../../../heavy.js';
+import { selectAffectedTests } from '../../../../heavy.js';
 import { NARROW_CONFIG } from './frozen.js';
 import { CELL_TESTS } from './frozen.js';
 import { READS_TEST } from './frozen.js';
@@ -13,6 +15,13 @@ import { planWith } from './frozen.js';
 import { writeTestTiers } from '../../../../heavy.js';
 import { fixture as repository } from '../../../../../landing/tests/fixtures/plan.js';
 import { git } from '../../../../../landing/tests/fixtures/plan.js';
+import { replayed11202 } from './replay-11202.js';
+import { DEFAULT_CANARY } from '../../../../src/io/test/tier/selection.js';
+import { firstUndeclaredRead } from '../../../../src/io/test/inputs.js';
+import { lex } from '../../../../src/io/scan.js';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { SLOT_TEST } from './replay-11202.js';
 
 const DOORS_TEST = 'test/doors.test.js';
 const sources = {
@@ -58,14 +67,27 @@ test('gate.io-test-tier-selection-component.a-tiers-file-with-no-t2: clause 3: a
   assert.deepEqual({ ...on, commit: null, base: null }, { ...off, commit: null, base: null });
 });
 
-test('gate.io-test-tier-selection.test-only-change-keeps-undeclared-readers-real-path: clause 2: submitGatePlan with confinedImportSelection tests plans fewer than 30 proof files for the landed diff of #11202 and every cell test for a one-line product source edit, and the setting off equals the absent key [C7]', t => {
-  const root = git(import.meta.dirname, 'rev-parse', '--show-toplevel').trim();
-  const commit = '76035f0c70';
-  const base = git(root, 'rev-parse', `${commit}^1`).trim();
-  const plan = key => submitGatePlan(root, { ...NARROW_CONFIG, ...(key === undefined ? {} : { confinedImportSelection: key }) }, { base, commit: git(root, 'rev-parse', commit).trim() });
+test('gate.io-test-tier-selection.test-only-change-keeps-undeclared-readers-real-path: clause 2: submitGatePlan with confinedImportSelection tests plans only the edited test, canaries, record checks, import-graph selections and undeclared readers for the test-only diff of #11202 replayed on this tree and every cell test for a one-line product source edit, and the setting off equals the absent key [C7]', t => {
+  // #11202's test-only diff (a skipped slot case and its registry row deleted), replayed on a private copy of this
+  // checkout's tree: its own commit and parent are history a clone without history lacks.
+  const { root, base, commit } = replayed11202(t, git(import.meta.dirname, 'rev-parse', '--show-toplevel').trim());
+  const plan = key => submitGatePlan(root, { ...NARROW_CONFIG, ...(key === undefined ? {} : { confinedImportSelection: key }) }, { base, commit });
   const narrowed = plan('tests');
-  assert.ok(narrowed.proofFiles.length < 30, `fewer than 30 proof files: ${narrowed.proofFiles.length}: ${narrowed.proofFiles.slice(0, 40)}`);
-  for (const file of ['apps/cli/journeys/gate/slot.test.js', 'apps/cli/tests/stable.test.js']) assert.ok(narrowed.proofFiles.includes(file), `${file} is planned: ${narrowed.proofFiles}`);
+  // On #11202's own tree this was under 30 files. Today's tree plans more only because the apps/cli cell holds more tests
+  // the narrowing must keep for any test-only change: import-graph selections (opaque loaders retained as unknown roots),
+  // record checks and undeclared readers (narrow.js). So each planned file must be one the narrowing keeps on purpose, and
+  // the cell tests nothing reaches stay owed to landing.
+  const graph = selectAffectedTests(root, { base, commit, changed: [SLOT_TEST] });
+  const reached = new Set(graph.full ? [] : graph.files);
+  const text = file => readFileSync(join(root, file), 'utf8');
+  const why = file => file === SLOT_TEST ? 'edited' : DEFAULT_CANARY.includes(file) ? 'canary'
+    : /\/tests\/(?:registry|inputs|stable)\.test\.js$/u.test(file) ? 'record check'
+      : reached.has(file) ? `selected: ${graph.reasons?.[file] ?? ''}` : firstUndeclaredRead(file, text(file), lex(text(file))) !== null ? 'undeclared reader' : null;
+  const reasons = Object.fromEntries(narrowed.proofFiles.map(file => [file, why(file)]));
+  t.diagnostic(`#11202 replay plans ${narrowed.proofFiles.length}: ${JSON.stringify(reasons)}`);
+  assert.deepEqual(narrowed.proofFiles.filter(file => reasons[file] === null), [], 'every planned file is the edited test, a canary, a record check, an import-graph selection or an undeclared reader');
+  assert.ok(narrowed.owedFiles?.length > narrowed.proofFiles.length, `most cell tests are owed to landing: ${narrowed.owedFiles?.length} owed, ${narrowed.proofFiles.length} planned`);
+  for (const file of [SLOT_TEST, 'apps/cli/tests/stable.test.js']) assert.ok(narrowed.proofFiles.includes(file), `${file} is planned: ${narrowed.proofFiles}`);
   assert.deepEqual(plan('off').proofFiles, plan().proofFiles, 'with the setting off the proof files equal the absent key');
   const box = readerCell(t);
   const source = planWith(box, { 'packages/alpha/src/core/a.js': 'export const a = 2;\n' }, 'tests').plan;

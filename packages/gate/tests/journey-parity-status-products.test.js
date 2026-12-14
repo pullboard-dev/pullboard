@@ -1,3 +1,4 @@
+// @pullboard-test-timing
 /** @pullboard-test-input apps/cli/tests/io/commands/status/products.test.js */
 /** @pullboard-world-pin: clause 2 counts the cases in the journey file it converts, so it reads that one declared input */
 /**

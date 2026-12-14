@@ -8,7 +8,6 @@ import {
   readFileSync,
   rmSync,
 } from 'node:fs';
-import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe } from 'node:test';
@@ -31,7 +30,6 @@ import {
   press,
   pressedInto,
 } from '../../tests/fixtures/cockpit/harness.js';
-import { cliCockpitRenderer$cockpitPage as cockpitPage } from '../../index.js';
 import { runCliInProcess } from '../../tests/fixtures/process.js';
 import { personNeeds } from '../../../../packages/spec/index.js';
 
@@ -166,14 +164,14 @@ test('a local relay-health Rulings entry is an inspection with no release or hol
   }
 });
 
-test("the page's Rulings comes from the shared builder [N26]", { timeout: 180_000 }, async (t) => { // budget: hang ceiling for private board/API setup and the two real browser modes, not a throughput claim.
+test("the page's Rulings comes from the shared builder [N26]", { timeout: 180_000 }, async (t) => { // budget: hang ceiling for private board/API setup and the real browser export, not a throughput claim.
   const box = machine();
   const alpha = project(box, 'shared needs', `${SPEC}- G3 [pending] Choose the greeting. | gate: review\n- G4 [draft, must] Keep the footer. | gate: review\n- G5 [draft, aim] Keep the header. | gate: review\n`, {}, { plumbing: true });
   await box.inProcess(alpha.repo, 'shout', 'person', 'Ship the greeting?', '--decision');
   await box.inProcess(alpha.web, 'shout', 'coordinator', 'An agent-only question?', '--decision', '--kind', 'question');
   await box.inProcess(alpha.repo, 'hold', 'web', '--reason', 'Wait for the greeting decision');
   const view = await startView(box);
-  let snapshotHost, relayServer, chrome;
+  let snapshotHost, chrome;
   const profiles = [];
   try {
     await confirmBaseline(view, alpha.repo);
@@ -204,25 +202,9 @@ test("the page's Rulings comes from the shared builder [N26]", { timeout: 180_00
     const exported = JSON.parse(readFileSync(join(output, 'api/v1/boards', listing.boards[0].id, 'state.json'), 'utf8')).state;
     assert.deepEqual(exported.needs, expected, 'the real export carries the same calls');
     const executable = chromeExecutable();
-    if (!executable) return t.skip('Install Chrome or set PULLBOARD_CHROME for exported and relay page parity.');
+    if (!executable) return t.skip('Install Chrome or set PULLBOARD_CHROME for exported page parity.');
     snapshotHost = await serveFolder(output, '/snapshot/');
-    // This transport reads the real isolated API; no board state or Rulings result is mocked.
-    const transport = `export async function createTransport() { return { async request(path) { const reply = await fetch('/upstream' + path); if (!reply.ok) throw new Error('private board read failed'); return reply.json(); } }; }`;
-    relayServer = createServer(async (request, response) => {
-      const url = new URL(request.url, 'http://127.0.0.1');
-      try {
-        if (url.pathname === '/') return response.writeHead(200, { 'content-type': 'text/html' }).end(cockpitPage('', { readOnly: true, transportModule: '/transport.js', stylesheet: '/view.css' }));
-        if (url.pathname === '/transport.js') return response.writeHead(200, { 'content-type': 'text/javascript' }).end(transport);
-        if (url.pathname === '/view.css') return response.writeHead(200, { 'content-type': 'text/css' }).end(readFileSync(new URL("../../../view/src/io/main.css", import.meta.url)));
-        if (url.pathname.startsWith('/upstream/')) {
-          const reply = await fetchLive(view.base + url.pathname.slice('/upstream'.length) + url.search, { headers: { 'x-pullboard-key': view.key } });
-          return response.writeHead(reply.status, { 'content-type': 'application/json' }).end(await reply.text());
-        }
-        response.writeHead(404).end();
-      } catch { response.writeHead(500).end('private API unavailable'); }
-    });
-    await new Promise(resolve => relayServer.listen(0, '127.0.0.1', resolve));
-    for (const [mode, address] of [['export', snapshotHost.base + '/snapshot/'], ['relay page', 'http://127.0.0.1:' + relayServer.address().port + '/']]) {
+    for (const [mode, address] of [['export', snapshotHost.base + '/snapshot/']]) {
       const profile = mkdtempSync(join(tmpdir(), 'pullboard-shared-needs-')); profiles.push(profile);
       chrome = await openSnapshotChrome(executable, address, profile);
       await chrome.waitFor("data?.project?.needs?.length === 4");
@@ -233,10 +215,10 @@ test("the page's Rulings comes from the shared builder [N26]", { timeout: 180_00
       assert.deepEqual(JSON.parse(await chrome.stable('JSON.stringify(projectNeeds(data.project))')), expected, mode + ' computes identical entries');
       assert.deepEqual(JSON.parse(await chrome.stable('JSON.stringify([...document.querySelectorAll("#needs .needs-copy b")].map(row => row.textContent))')),
         ['G3Choose the greeting.', '#1Ship the greeting?', 'webWait for the greeting decision', '1 draft spec rows to approve or drop'], mode + ' renders the same calls');
-      await chrome.stable(`localStorage.setItem(${JSON.stringify(mode === 'export' ? 'snapshot.pb.tab' : 'pb.tab')}, 'home'); history.replaceState(history.state, '', location.pathname + location.search)`);
+      await chrome.stable(`localStorage.setItem('snapshot.pb.tab', 'home'); history.replaceState(history.state, '', location.pathname + location.search)`);
       await chrome.send('Page.reload');
       await chrome.waitFor("data?.project?.needs?.length === 4 && view.tab === 'dashboard'");
-      assert.equal(await chrome.stable(`localStorage.getItem(${JSON.stringify(mode === 'export' ? 'snapshot.pb.tab' : 'pb.tab')})`), 'dashboard', mode + ' migrates saved Home state');
+      assert.equal(await chrome.stable(`localStorage.getItem('snapshot.pb.tab')`), 'dashboard', mode + ' migrates saved Home state');
       await chrome.send('Page.navigate', { url: address + '#home' });
       await chrome.waitFor("view.tab === 'dashboard' && data?.project?.needs?.length === 4");
       assert.equal(await chrome.stable('location.hash'), '#dashboard', mode + ' normalizes legacy Home links');
@@ -245,7 +227,6 @@ test("the page's Rulings comes from the shared builder [N26]", { timeout: 180_00
     }
   } finally {
     if (chrome) await closeSnapshotChrome(chrome);
-    if (relayServer) await new Promise(resolve => relayServer.close(resolve));
     if (snapshotHost) await snapshotHost.close();
     for (const profile of profiles) rmSync(profile, { recursive: true, force: true });
     await view.stop();

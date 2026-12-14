@@ -139,13 +139,13 @@ export async function deliverActivity(ctx, { actedIds = [], afterSubmit = false,
     if (!retired) {
       try { await recordIncluded(ctx, board, me.id, selected, ports, batchedDelivery); }
       catch (error) {
-        if (!(error instanceof Refused) || !['RELAY_RECOVERY_PENDING', 'RELAY_KEY_MISSING', 'AUTH_REQUIRED'].includes(error.code)) throw error;
+        if (!(error instanceof Refused) || error.code !== 'AUTH_REQUIRED') throw error;
         // A read remains available while canonical writes are fenced; its obligations remain unrecorded.
         activity.receipt = { recorded: false, code: error.code, message: error.message };
         bounded = bound();
       }
     }
-    if (directShouts && !['RELAY_KEY_MISSING', 'AUTH_REQUIRED'].includes(activity.receipt?.code)) {
+    if (directShouts && activity.receipt?.code !== 'AUTH_REQUIRED') {
       if (batched) {
         enqueueShoutMark(board, me.id, markThrough());
         // The command owns the background worker, so a queued mark outlives this process (#9117).
@@ -161,7 +161,7 @@ export async function deliverActivity(ctx, { actedIds = [], afterSubmit = false,
     catch (error) { if (!store.writeRefused(error)) throw error; }
   }
   delivered ??= await withBoard(ctx, board => deliverOn(board, false));
-  if (!['RELAY_KEY_MISSING', 'AUTH_REQUIRED'].includes(delivered.activity.receipt?.code) && !saveActivityCursor(delivered.local, delivered.activity.cursor)) {
+  if (delivered.activity.receipt?.code !== 'AUTH_REQUIRED' && !saveActivityCursor(delivered.local, delivered.activity.cursor)) {
     ctx.io.err('activity cursor could not be saved; activity may repeat when you read inbox again');
   }
   const { local, ...result } = delivered;

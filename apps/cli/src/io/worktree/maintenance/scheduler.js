@@ -16,7 +16,7 @@ import { gitChildEnv } from '../../../../../../packages/git/light.js';
 import { repoInfo } from '../../../../../../packages/git/light.js';
 import { withGitFacts } from '../../../../../../packages/git/light.js';
 import { mainPolicy } from '../../../../../../packages/sandbox/light.js';
-import { withFileLock } from '../../../../../../packages/outbox/light.js';
+import { withFileLock } from '../../../../../../packages/fs/index.js';
 import { maintenanceTimerWarning } from './diagnostics.js';
 import { readMaintenanceLastRun } from './diagnostics.js';
 import { maintenanceDurations } from '../../../../../../packages/config/light.js';

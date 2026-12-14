@@ -9,7 +9,7 @@
 import { trunkRef } from '../../../../../packages/sandbox/light.js';
 import * as store from '../../../../../packages/store/light.js';
 import { verdictProjector } from '../read.js';
-import { dependencyReferences } from '../../../../../packages/items/light.js';
+import { dependencyReferences } from '../../../../../packages/items/browser.js';
 import { repoInfo } from '../../../../../packages/git/light.js';
 import { hunkFreshnessEnabled } from '../../../../../packages/config/light.js';
 import { derivedStateEnabled } from '../../../../../packages/config/light.js';

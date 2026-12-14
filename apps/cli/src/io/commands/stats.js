@@ -42,6 +42,9 @@ import { diskUse } from '../disk/use.js';
 import { pruneDisk } from '../disk/use.js';
 import { pruneLines } from '../disk/use.js';
 import { refusingBadPolicy } from '../disk/use.js';
+import { reviewFolderItems } from '../disk/review-folders.js';
+import { reviewSweepLines } from '../disk/review-folders.js';
+import { sweepBoardReviewFolders } from '../disk/review-folders.js';
 /** The pullboard stats command, in its own module so an item adding another command never edits these lines. */
 import { costTotals } from '../../../../../packages/stats/index.js';
 import { coordinatorUsage } from '../../../../../packages/stats/index.js';
@@ -102,8 +105,11 @@ export function run(io, { first, second, rest, values }) {
     if (second !== undefined || rest?.length) throw new Refused('USAGE', 'show disk use with pullboard stats disk, or age out old raw logs and archives with pullboard stats disk --prune [--dry-run]');
     const dir = join(ctx.info.commonDir, 'pullboard');
     const pruned = values.prune ? refusingBadPolicy(() => pruneDisk(dir, { now: ctx.clock.now().getTime(), dryRun: Boolean(values['dry-run']) }), Refused) : null;
+    // --prune also removes the review folders no open item, reservation or running check needs [C7,#48].
+    const reviewFolders = values.prune ? sweepBoardReviewFolders({ clone: ctx.info.root, commonDir: ctx.info.commonDir, items: withBoard(ctx, reviewFolderItems), now: ctx.clock.now().toISOString(), dryRun: Boolean(values['dry-run']) }) : null;
     const disk = refusingBadPolicy(() => diskUse(dir, { now: ctx.clock.now().getTime() }), Refused);
-    io.result?.({ disk, ...(pruned ? { pruned } : {}) });
+    io.result?.({ disk, ...(pruned ? { pruned } : {}), ...(reviewFolders ? { reviewFolders } : {}) });
+    if (reviewFolders) for (const line of reviewSweepLines(reviewFolders, Boolean(values['dry-run']))) io.say(line);
     if (pruned) for (const line of pruneLines(pruned)) io.say(line);
     for (const line of diskLines(disk)) io.say(line);
     return 0;

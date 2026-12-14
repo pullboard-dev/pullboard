@@ -16,13 +16,17 @@ import * as store from '../../../../store/index.js';
  * A case the report gives no file attribute for takes the path junitFile gives for junitLanguage; with no junitLanguage its file stays null [C7,#10591].
  * With cargoFailures on, each failing `cargo test` case in the output is a row with its panic line, deduped against the rows
  * above on test name; Rust writes no JUnit without nextest [C7,#10385].
+ * Colour codes are read past and a file:// location is a path, so a coloured spec report still names its reds; with
+ * lines on, each row also carries the line its location gives. Why: a red publish of a coloured run said "0 failing
+ * tests" with an empty list, and the coordinator had to dig the names out of the flake evidence (GitHub #59) [C7].
  */
-export function landingFailures(output, root, { excludeCancelled = false, junitFailures: junitOn = false, junitXml = null, junitLanguage = null, cargoFailures: cargoOn = false } = {}) {
+export function landingFailures(output, root, { excludeCancelled = false, junitFailures: junitOn = false, junitXml = null, junitLanguage = null, cargoFailures: cargoOn = false, lines = false } = {}) {
   const failures = [];
   let active = null;
   const cases = [];
   /** A reported path relative to the root, or null when it lies outside it. */
   const inRoot = (path) => {
+    if (path.startsWith('file://')) path = decodeURIComponent(path.slice('file://'.length));
     // A runner reports its own checkout path; the part after checkout/ is the repo file. The runner root is
     // `.pullboard-runner` on the minis and `pullboard-runner` on studio-host: a red there lost its file and held #3126 [C7].
     const runner = /\/\.?pullboard-runner\/jobs\/[^/]+\/checkout\/(.+)$/u.exec(path);
@@ -33,8 +37,9 @@ export function landingFailures(output, root, { excludeCancelled = false, junitF
   // Files the run's own watchdog stopped (hung, or past the whole-file wall): the stop is the machine's, not a test's.
   const stopped = new Set();
   // The spec reporter (Node 24's default for node --test) names each failure as "test at <file>:<line>" then "✖ <name>".
-  let specFile;
-  for (const line of output.split('\n')) {
+  let specFile, specLine;
+  for (const raw of output.split('\n')) {
+    const line = raw.replace(/\u001b\[[0-9;]*[A-Za-z]/gu, '').replace(/\r$/u, '');
     const watchdog = /run-tests: (?:HUNG|TIMEOUT) file "([^"]+)"/u.exec(line);
     if (watchdog) { const file = inRoot(watchdog[1]); if (file) stopped.add(file); }
     const subtest = /^(\s*)# Subtest:\s*(.+)$/u.exec(line);
@@ -43,10 +48,10 @@ export function landingFailures(output, root, { excludeCancelled = false, junitF
       cases.push({ indent: subtest[1].length, name: subtest[2] });
       continue;
     }
-    const at = /^\s*test at (.+?):\d+(?::\d+)?\s*$/u.exec(line);
-    if (at) { specFile = inRoot(at[1]); active = null; continue; }
+    const at = /^\s*test at (.+?):(\d+)(?::\d+)?\s*$/u.exec(line);
+    if (at) { specFile = inRoot(at[1]); specLine = Number(at[2]); active = null; continue; }
     const spec = specFile !== undefined ? /^\s*\u2716 (.+?)(?: \([\d.]+m?s\))?\s*$/u.exec(line) : null;
-    if (spec) { active = { name: spec[1], file: specFile, spec: true }; failures.push(active); specFile = undefined; continue; }
+    if (spec) { active = { name: spec[1], file: specFile, line: specLine, spec: true }; failures.push(active); specFile = undefined; continue; }
     const failed = /^\s*not ok\s+\d+\s+-\s+(.*)$/u.exec(line);
     if (failed) {
       active = { name: failed[1].replace(/\s+#.*$/u, ''), file: null };
@@ -57,10 +62,10 @@ export function landingFailures(output, root, { excludeCancelled = false, junitF
       if (/^(?:\.\/)?(?:test|tests)\/[^\r\n]+\.(?:[cm]?js|ts|py)$/u.test(active.name)) active.file = active.name.replace(/^\.\//u, '');
       else if (/\.test\.[cm]?js$/u.test(active.name) && isAbsolute(active.name)) active.file = inRoot(active.name);
     }
-    const location = /^\s*location:\s*['"]?(.+?):\d+(?::\d+)?['"]?\s*$/u.exec(line);
+    const location = /^\s*location:\s*['"]?(.+?):(\d+)(?::\d+)?['"]?\s*$/u.exec(line);
     if (active && location) {
       const file = inRoot(location[1]);
-      if (file) active.file = file;
+      if (file) { active.file = file; active.line = Number(location[2]); }
     }
     if (active?.spec && /^\s+\S/u.test(line)) (active.detailLines ??= []).push(line.trim());
     if (active && /^\s*\.\.\.\s*$/u.test(line)) active.diagnostic = false;
@@ -76,7 +81,7 @@ export function landingFailures(output, root, { excludeCancelled = false, junitF
     const parent = failures.find(other => other.file && !other.caseNames && other.name === entry.caseNames[0]);
     if (parent) entry.file = parent.file;
   }
-  const unique = new Map(failures.filter(entry => !entry.omit).map(({ file, name, caseNames, detailLines }) => {
+  const unique = new Map(failures.filter(entry => !entry.omit).map(({ file, line, name, caseNames, detailLines }) => {
     const bytes = Buffer.from((detailLines ?? []).join('\n'));
     let end = Math.min(bytes.length, 2048);
     while (end < bytes.length && (bytes[end] & 0xc0) === 0x80) end -= 1;
@@ -86,7 +91,7 @@ export function landingFailures(output, root, { excludeCancelled = false, junitF
     // charging or excusing it blocked every batch it appeared in [C7,#3167].
     const fileLevel = Boolean(file) && !caseNames && (name === file || inRoot(name) === file);
     const watchdog = fileLevel && (stopped.has(file) || (detailLines ?? []).some(line => /\bAbortError\b|This operation was aborted/u.test(line)));
-    return [`${file}\0${JSON.stringify(caseNames ?? [name])}`, { name, file, ...(caseNames ? { caseNames } : {}), ...(assertion ? { assertion } : {}), ...(watchdog ? { watchdog: true } : {}) }];
+    return [`${file}\0${JSON.stringify(caseNames ?? [name])}`, { name, file, ...(lines && file && Number.isInteger(line) ? { line } : {}), ...(caseNames ? { caseNames } : {}), ...(assertion ? { assertion } : {}), ...(watchdog ? { watchdog: true } : {}) }];
   }));
   if (junitOn === true && typeof junitXml === 'string') {
     for (const { name, classname, file: reported, assertion } of junitFailures(junitXml, root).rows) {

@@ -1,0 +1,11 @@
+{
+  "cli.worktree-maintenance-compaction.daily-prunes-health-scans": {
+    "proves": {
+      "specs": ["C7"],
+      "claim": "One daily board compaction removes the health-scan events past HEALTH_SCANS_KEPT, keeps the newest, and leaves every other event."
+    },
+    "why": "Without it the daily compaction could again skip the health-scan prune, so boards that never run pullboard compact by hand keep growing (GitHub #65).",
+    "kind": "cell unit",
+    "inputs": ["apps/cli/src/io/worktree/maintenance/compaction.js", "apps/cli/tests/io/worktree/maintenance/compaction.test.js"]
+  }
+}

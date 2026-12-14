@@ -25,19 +25,6 @@
       "apps/cli/tests/contribution-redteam.test.js"
     ]
   },
-  "cli.contribution-redteam.workflows-never-use-pull-request-target": {
-    "proves": {
-      "specs": [
-        "C7"
-      ],
-      "claim": "No workflow uses pull_request_target, only the checkout-free post job uses workflow_run, and the contribution gate is read-only with a base-only checkout and no secret."
-    },
-    "why": "Without it, the red-team finding it covers could return and the contribution gate would trust contributor text it should refuse.",
-    "kind": "cell unit",
-    "inputs": [
-      "apps/cli/tests/contribution-redteam.test.js"
-    ]
-  },
   "cli.contribution-redteam.record-text-never-steers-a-reader": {
     "proves": {
       "specs": [

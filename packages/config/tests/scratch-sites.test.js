@@ -20,7 +20,6 @@ const HOME = ['packages/config/src/logic/scratch.js', 'packages/config/src/logic
  * Seats registration.js only lists temp paths and sentinels already use scratchRoot, so neither matches; the rest wait on the scratch slices.
  */
 const ALLOWLIST = [
-  'docs/tools/guarded-docs-refresh.js',
   'packages/drive/src/io/once.js',
   'packages/gate/src/io/run-tests.js',
   'packages/gate/src/io/snapshot.js',
@@ -30,10 +29,10 @@ const ALLOWLIST = [
   'packages/kernel/src/logic/machine.js',
 ];
 
-/** The non-test source files under apps, packages and docs/tools. */
+/** The non-test source files under apps and packages. */
 function sourceFiles() {
   return execFileSync('git', ['ls-files', '*.js'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\n')
-    .filter(file => /^(?:apps|packages)\/[^/]+\/(?:src\/|[^/]+\.js$)|^docs\/tools\//u.test(file))
+    .filter(file => /^(?:apps|packages)\/[^/]+\/(?:src\/|[^/]+\.js$)/u.test(file))
     .filter(file => !/(?:^|\/)(?:tests|journeys|fixtures)\/|\.test\.js$/u.test(file));
 }
 

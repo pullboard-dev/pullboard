@@ -1,4 +1,4 @@
-import { normalizeRulingEffects } from "../../../../spec/light.js";
+import { normalizeRulingEffects } from "../../../../spec/browser.js";
 import { RULING_OWNER_ENGINE } from "../../../../state/light.js";
 /** Structured choices on the existing append-only decision/answer stream [B21,B27]. */
 import { DECISION_QUEUE_ENGINE } from "../../../../state/light.js";

@@ -9,8 +9,6 @@ import { cellsEdgeReport } from '../../gate/src/io/edges.js';
 const REPO = join(import.meta.dirname, '../../..');
 const FILES = [
   'packages/landing/tests/fixtures/plan.js',
-  'packages/landing/tests/fixtures/relay/parity/advance.js',
-  'packages/landing/tests/fixtures/relay/parity/train.js',
 ];
 
 test('landing.app-edges.cellsedgereport-repo-packageapps-has-no-row: clause 1: cellsEdgeReport(repo).packageApps has no row for the listed files [C7]', () => {

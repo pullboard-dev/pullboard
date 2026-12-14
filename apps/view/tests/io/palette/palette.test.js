@@ -187,7 +187,7 @@ test('view.x-io-palette-palette.clause-1-the-hosted-page-mounts-it: clause 1: th
   assert.match(script, /data\?\.project\?\.items/u, 'items come from the page\'s board state');
   assert.doesNotMatch(script.replace(/<\/?script/gu, ''), /<\/script/iu, 'it cannot end the page script early');
   const prose = readFileSync(new URL('../../../src/logic/cockpit/prose.js', import.meta.url), 'utf8');
-  assert.match(prose, /\$\{historyLoadingScript\(\)\}\$\{paletteScript\(\)\}<\/script>/u, 'the page script ends with the one hook');
+  assert.match(prose, /\$\{paletteScript\(\)\}<\/script>/u, 'the page script ends with the one hook');
   const actions = readFileSync(new URL('../../../src/io/page/actions.js', import.meta.url), 'utf8');
   assert.doesNotMatch(actions, /event\.key !== '\/'/u, 'the old "/" focus handler is gone, so "/" opens the palette only');
 });

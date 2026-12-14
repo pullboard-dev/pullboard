@@ -19,6 +19,7 @@ import { cleanGitEnvironment } from '../../../../../git/index.js';
 import { tryGit } from '../../../../../git/index.js';
 import { fileSystemAdapter } from '../../../../../fs/index.js';
 import { claimKeepWhileRunning } from '../../../../../config/index.js';
+import { gateRunnerWaitMs } from '../../../../../config/index.js';
 import { machineStalled } from '../../../logic/stall.js';
 import { claimFolderActive } from '../../claim/activity.js';
 import { claimFolderCommitAt } from '../../claim/activity.js';
@@ -149,12 +150,26 @@ function lapsedWorkAt(board, row, path, now) {
   return new Date(Math.max(...known.map(Date.parse))).toISOString();
 }
 
-/** How long a test run or check may wait for a runner and still count as its holder's work in flight. */
+/** The least time a test run or check may wait for a runner and still count as its holder's work in flight. */
 const JOB_QUEUE_MS = 15 * 60_000;
 
 /**
+ * How long a test run or check may wait for a runner and still count as its holder's work in flight: at least 15 minutes,
+ * and as long as its waiter waits for a runner (gate.runnerWaitMs). Why: with long gates the runner serves gates first, so a
+ * test or check job waited 30 minutes or more, stopped counting at 15, and the idle release took a claim whose holder was
+ * still waiting on it (#55) [C7].
+ *
+ * @returns {number}
+ */
+function jobQueueMs() {
+  let wait = 0;
+  try { wait = gateRunnerWaitMs(); } catch { wait = 0; } // an unreadable machine setting keeps the 15-minute floor
+  return Math.max(JOB_QUEUE_MS, Number.isFinite(wait) ? wait : 0);
+}
+
+/**
  * Whether the claim has a test run or runner check in flight on the board: a test-run, test or gate job on the item
- * whose worker or runner holds a live lease, or one queued in the last 15 minutes that no runner has taken yet. A
+ * whose worker or runner holds a live lease, or one queued within jobQueueMs that no runner has taken yet, or queued for longer while a runner is up and busy (#55). A
  * test run counts only when its holder queued it; a check counts only when it started after this claim.
  * Why: a holder waiting on a 3-10 minute runner run beats no heartbeat, and 68 claims were taken as seat-gone on
  * 12 Nov while their runs were live (#6128). The lease is the liveness: a dead runner stops renewing it, and the
@@ -165,13 +180,16 @@ function claimJobInFlight(board, item, claimAt, now, progressWithinMs = null) {
   const since = Date.parse(claimAt ?? '');
   let rows;
   try {
+    // A runner that holds a live lease on any job is up and busy: a job queued behind it is waiting its turn, not abandoned (#55).
+    const runnerUp = board.db.prepare(`SELECT 1 FROM job WHERE job_lease_owner IS NOT NULL AND job_lease_until > ?
+      AND job_kind IN ('test-run', 'test', 'gate', 'gate-shard') LIMIT 1`).get(now) !== undefined;
     rows = board.db.prepare(`SELECT j.job_kind AS kind, j.job_created AS created,
       MAX(j.job_created, j.job_updated, COALESCE((SELECT MAX(p.job_step_at) FROM job_step p WHERE p.job_step_job = j.job_id
         AND p.job_step_name <> 'alive' AND p.job_step_name NOT LIKE 'note:%'), 0)) AS progress,
       (SELECT s.job_step_payload FROM job_step s WHERE s.job_step_job = j.job_id AND s.job_step_name = 'queued' ORDER BY s.job_step_id LIMIT 1) AS queued
       FROM job j WHERE j.job_kind IN ('test-run', 'test', 'gate') AND j.job_item = ?
-      AND (j.job_lease_until > ? OR (j.job_lease_owner IS NULL AND j.job_step IN ('queued', 'offered') AND j.job_created > ?))`)
-      .all(item.item_id, now, now - JOB_QUEUE_MS);
+      AND (j.job_lease_until > ? OR (j.job_lease_owner IS NULL AND j.job_step IN ('queued', 'offered') AND (? OR j.job_created > ?)))`)
+      .all(item.item_id, now, runnerUp ? 1 : 0, now - jobQueueMs());
   } catch { return false; } // an older board has no job tables, so it holds no run
   return rows.some(row => {
     // A test job that made no step or result progress inside the window is a waiter renewing a lease, not work [C7,#12690].
@@ -308,6 +326,9 @@ export function captureLapsedClaims(ctx, board, actor, { lapsedOnly = false } = 
     // A live seat's claim waiting on an unlanded item is returned by background maintenance, never by another seat's write.
     if (row.health === 'waiting') return lapsedOnly ? [] : [{ ...row, idle: 'waiting' }];
     if (row.idleMs === null || row.idleMs < CLAIM_STALL_MS) return [];
+    // A check or test job of the item queued behind the gates or running is the holder's work, as the stall and release
+    // notices say ("no ... running check"), whatever claim.keepWhileRunning says (#55) [C7].
+    if (claimJobInFlight(board, byId.get(row.id), row.claimAt, at.getTime(), progressWithinMs)) return [];
     // A pinned item blocks the coordinator's order, so its idle claim lapses after 30 minutes instead of 40.
     const pinnedLapse = (board.executionEngineVersion ?? ENGINE_VERSION) >= PINNED_CLAIM_LAPSE_ENGINE && itemPinned(board, row.id);
     if (row.idleMs >= (pinnedLapse ? PINNED_CLAIM_RELEASE_MS : CLAIM_IDLE_RELEASE_MS)) {

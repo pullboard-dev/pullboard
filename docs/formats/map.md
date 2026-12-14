@@ -8,15 +8,7 @@ This page splits `docs/formats.md` into user pages (files people edit or read) a
 | Proposed rulings and resume doctrine notes | user | [docs/formats/rulings.md](rulings.md) |
 | Resume release notes | user | [docs/formats/resume-notes.md](resume-notes.md) |
 | SQLite board schema | engine | docs/formats.md |
-| Local board identities and cross-board moves | engine | docs/formats.md |
 | Event log | engine | docs/formats.md |
-| Flow report and captured submission size | engine | docs/formats.md |
-| Submit test selection | engine | docs/formats.md |
 | Static view export | user | [docs/formats/static-view.md](static-view.md) |
-| Native proof provenance | engine | docs/formats.md |
-| Approval provenance | engine | docs/formats.md |
-| Offline flow replay | engine | docs/formats.md |
 | Recorded board line settings | user | [docs/formats/settings.md](settings.md) |
-| Seat addresses | engine | docs/formats.md |
 | Machine-local runner rate card | user | [docs/formats/rate-card.md](rate-card.md) |
-| Machine-local relay canary | engine | docs/formats.md |

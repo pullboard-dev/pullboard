@@ -4,7 +4,7 @@ import { isAbsolute } from 'node:path';
 import { validateCostPrices } from './prices.js';
 import { validateRunnerRates } from './runner-rates.js';
 import { Refused } from '../../../kernel/light.js';
-import { machineSettingsFile } from '../../../resources/light.js';
+import { machineSettingsPath } from '../../../kernel/light.js';
 import { parseMachineSettings } from '../../../queue/light.js';
 import { validateGateQueue } from '../../../queue/light.js';
 const DEFAULT_GATE_SLOTS = 2;
@@ -30,7 +30,7 @@ export const PERSON_SET = Object.freeze({
   'budget.dailyUsd': 'usd', 'budget.totalUsd': 'usd', scratch: 'folder',
   'gate.diskFloorMB': 'mb', 'gate.memoryFloorMB': 'mb', 'gate.queue.agingMinutes': 'minutes',
   'gate.queue.reviewsFirst': 'switch', 'gate.queue.currentReleaseFirst': 'switch', 'gate.browserFreeChecks': 'switch', 'gate.browserByLaunch': 'switch',
-  'health.sentinel': 'switch', 'view.background': 'switch', 'relay.offerAtInit': 'switch',
+  'health.sentinel': 'switch', 'view.background': 'switch',
 });
 
 /**
@@ -68,7 +68,7 @@ const DEFAULT_BROWSER_SLOTS = 1;
  * runner's own jobs already sized keeps its recorded capacity instead (#2541).
  */
 export function declaredMachineSlots() {
-  const value = readMachineSettingsFile(machineSettingsFile());
+  const value = readMachineSettingsFile(machineSettingsPath());
   return { gate: value?.gateSlots !== undefined, browser: value?.browserSlots !== undefined };
 }
 
@@ -119,34 +119,25 @@ export function validateServe(serve, file) {
 }
 
 /**
- * Check the board this machine's seats use over HTTP: board.url, an http(s) address, and board.token, the serve key [P7].
+ * Check the machine's board settings. board.url, board.token and board.commits named a board on another host, which
+ * 0.9.6 removed; a settings file that still holds them is accepted and they are ignored [P2].
  * @param {unknown} board
  * @param {string} file
  */
-export function validateBoardRemote(board, file) {
+export function validateBoardSettings(board, file) {
   if (board === undefined) return;
   if (!board || typeof board !== 'object' || Array.isArray(board) || Object.keys(board).some(key => !['url', 'token', 'commits', 'archiveEvents', 'compactShouts', 'crossProcessWrites', 'hotState'].includes(key))) {
-    throw new Refused('BAD_MACHINE_SETTINGS', `board in ${file} holds only url, token, commits, archiveEvents, compactShouts, crossProcessWrites and hotState; remove it to use the local board`);
+    throw new Refused('BAD_MACHINE_SETTINGS', `board in ${file} holds only archiveEvents, compactShouts, crossProcessWrites and hotState; remove the rest`);
   }
   if (board.archiveEvents !== undefined && typeof board.archiveEvents !== 'boolean') throw new Refused('BAD_MACHINE_SETTINGS', `board.archiveEvents in ${file} must be true or false`);
   if (board.compactShouts !== undefined && typeof board.compactShouts !== 'boolean') throw new Refused('BAD_MACHINE_SETTINGS', `board.compactShouts in ${file} must be true or false`);
   if (board.crossProcessWrites !== undefined && typeof board.crossProcessWrites !== 'boolean') throw new Refused('BAD_MACHINE_SETTINGS', `board.crossProcessWrites in ${file} must be true or false`);
   if (board.hotState !== undefined && typeof board.hotState !== 'boolean') throw new Refused('BAD_MACHINE_SETTINGS', `board.hotState in ${file} must be true or false`);
-  // Off by default: with commits set to bundle, a submit by URL carries the clone's commits as one git bundle [P7,C7].
-  if (board.commits !== undefined && !['bundle', 'pushed'].includes(board.commits)) throw new Refused('BAD_MACHINE_SETTINGS', `board.commits in ${file} must be bundle or pushed; run pullboard settings board.commits bundle, or pushed, or off to remove it`);
-  let url = null;
-  try { url = board.url === undefined ? null : new URL(board.url); } catch { /* Refused below. */ }
-  if (board.url !== undefined && (!url || !['http:', 'https:'].includes(url.protocol))) {
-    throw new Refused('BAD_MACHINE_SETTINGS', `board.url in ${file} must be an http or https address, such as http://100.64.0.2:4321; run pullboard settings board.url <url>`);
-  }
-  if (board.token !== undefined && (typeof board.token !== 'string' || !board.token || /\s/u.test(board.token))) {
-    throw new Refused('BAD_MACHINE_SETTINGS', `board.token in ${file} must be the key pullboard serve printed; run pullboard settings board.token <key>`);
-  }
 }
 
 /** Read and validate machine settings, preserving any unrelated settings. */
 export function loadMachineSettings() {
-  const file = machineSettingsFile();
+  const file = machineSettingsPath();
   const value = readMachineSettingsFile(file);
   if (!value) return { gateSlots: DEFAULT_GATE_SLOTS, browserSlots: DEFAULT_BROWSER_SLOTS };
   if (value.gate?.runnerWaitMs !== undefined) validateRunnerWaitMs(value.gate.runnerWaitMs);
@@ -279,9 +270,6 @@ export function loadMachineSettings() {
   }
   if (value.gate?.adapterLintGithub !== undefined && typeof value.gate.adapterLintGithub !== 'boolean') {
     throw new Refused('BAD_MACHINE_SETTINGS', `gate.adapterLintGithub in ${file} must be true or false`);
-  }
-  if (value.canary?.directPush !== undefined && typeof value.canary.directPush !== 'boolean') {
-    throw new Refused('BAD_MACHINE_SETTINGS', `canary.directPush in ${file} must be true or false`);
   }
   if (value.census?.recordFileTimes !== undefined && typeof value.census.recordFileTimes !== 'boolean') {
     throw new Refused('BAD_MACHINE_SETTINGS', `census.recordFileTimes in ${file} must be true or false`);
@@ -628,7 +616,7 @@ export function loadMachineSettings() {
     throw new Refused('BAD_MACHINE_SETTINGS', `inspection.clauses in ${file} must be true or false`);
   }
   validateServe(value.serve, file);
-  validateBoardRemote(value.board, file);
+  validateBoardSettings(value.board, file);
   validateGateQueue(value, file);
   validateCostPrices(value.costPrices);
   validateRunnerRates(value.runnerRates);
@@ -637,23 +625,6 @@ export function loadMachineSettings() {
     || (value.view.background !== undefined && typeof value.view.background !== 'boolean'))) {
     throw new Refused('BAD_MACHINE_SETTINGS', `view in ${file} must be an object whose background is true or false; fix it before running Pullboard`);
   }
-  if (value.relay?.renewAfterSync !== undefined && typeof value.relay.renewAfterSync !== 'boolean') {
-    throw new Refused('BAD_MACHINE_SETTINGS', `relay.renewAfterSync in ${file} must be true or false`);
-  }
-  if (value.relay?.offerAtInit !== undefined && typeof value.relay.offerAtInit !== 'boolean') {
-    throw new Refused('BAD_MACHINE_SETTINGS', `relay.offerAtInit in ${file} must be true or false`);
-  }
-  if (value.relay?.excludeByBoard !== undefined && typeof value.relay.excludeByBoard !== 'boolean') {
-    throw new Refused('BAD_MACHINE_SETTINGS', `relay.excludeByBoard in ${file} must be true or false`);
-  }
-  if (value.relay?.pruneReceipts !== undefined && typeof value.relay.pruneReceipts !== 'boolean') {
-    throw new Refused('BAD_MACHINE_SETTINGS', `relay.pruneReceipts in ${file} must be true or false`);
-  }
-  if (value.relay?.queueOnFailure !== undefined && typeof value.relay.queueOnFailure !== 'boolean') {
-    throw new Refused('BAD_MACHINE_SETTINGS', `relay.queueOnFailure in ${file} must be true or false`);
-  }
-  const canaryProblem = relayCanaryProblem(value.relay?.canary);
-  if (canaryProblem) throw new Refused('BAD_MACHINE_SETTINGS', `relay.canary in ${file} is invalid: ${canaryProblem}`);
   const workerBudget = value.workers?.budget;
   if (workerBudget !== undefined && (!workerBudget || typeof workerBudget !== 'object' || Array.isArray(workerBudget)
     || !(typeof (workerBudget.spend ?? workerBudget.seatHours) === 'number' && Number.isFinite(workerBudget.spend ?? workerBudget.seatHours) && (workerBudget.spend ?? workerBudget.seatHours) >= 0)
@@ -709,11 +680,6 @@ export function healthDiskFloorGb() {
 /** Whether a new shout event stores the shout id and no text (#9336): off by default; only an exact `true` turns it on. */
 export function compactShoutsEnabled() {
   return loadMachineSettings().board?.compactShouts === true;
-}
-
-/** Whether old relay request receipts are dropped (#9337): off by default; only an exact `true` turns it on. */
-export function relayPruneReceipts() {
-  return loadMachineSettings().relay?.pruneReceipts === true;
 }
 
 /** Whether withdrawing an item also cancels its live gate job (#3860): off by default; only an exact `true` turns it on. */
@@ -861,39 +827,6 @@ export function parseToolchains(text) {
   return validateToolchains(out);
 }
 
-/** Validate only execution settings; credentials remain in the existing board link and device key store. */
-export function relayCanaryConfig(value) {
-  const problem = relayCanaryProblem(value);
-  if (problem) throw new Refused('RELAY_CANARY_CONFIG', problem);
-  return normalCanary(value);
-}
-
-/**
- * Name what is wrong with a stored canary setting, or return null when it is valid or absent.
- * Why: machine settings load on every move, so they report a bad canary as BAD_MACHINE_SETTINGS
- * without raising the canary command's own refusal from unrelated moves.
- */
-function relayCanaryProblem(value) {
-  if (value === undefined || value === null) return null;
-  if (!value || typeof value !== 'object' || Array.isArray(value)
-    || typeof value.enabled !== 'boolean' || typeof value.root !== 'string' || !isAbsolute(value.root)
-    || typeof value.agentId !== 'string' || !value.agentId || /\s/u.test(value.agentId)
-    || Object.keys(value).some(key => !['enabled', 'root', 'agentId', 'deadlineMs'].includes(key))) {
-    return 'configure a dedicated linked seat with pullboard relay canary on; credentials are never command arguments';
-  }
-  const deadlineMs = value.deadlineMs ?? 5000;
-  if (!Number.isSafeInteger(deadlineMs) || deadlineMs < 100 || deadlineMs > 25000) {
-    return 'set the canary timeout between 100 and 25000 milliseconds, below its one-minute cadence';
-  }
-  return null;
-}
-
-/** Copy only the known canary fields, defaulting the deadline; the value is already validated. */
-function normalCanary(value) {
-  if (value === undefined || value === null) return null;
-  return { enabled: value.enabled, root: value.root, agentId: value.agentId, deadlineMs: value.deadlineMs ?? 5000 };
-}
-
 export const DEFAULT_RUNNER_WAIT_MS = 300_000;
 
 /** Validate a machine's finite runner wait without allowing Node timer overflow. */
@@ -909,16 +842,6 @@ export function validRunnerCpuLoad(value) {
   return value !== null && typeof value === 'object' && Number.isFinite(Date.parse(value.at))
     && Number.isFinite(value.busyPercent) && value.busyPercent >= 0 && value.busyPercent <= 100
     && Array.isArray(value.average) && value.average.length === 3 && value.average.every(n => Number.isFinite(n) && n >= 0);
-}
-
-/**
- * The board this machine's seats read over HTTP, or null for the local board: board.url and board.token [P7].
- * Why: a seat on another host has no board.sqlite; it reaches the board host's pullboard serve instead.
- * @returns {{ url: string, token: string, commits?: 'bundle' } | null}
- */
-export function boardRemote() {
-  const board = loadMachineSettings().board;
-  return board?.url ? { url: board.url, token: board.token ?? '', ...(board.commits ? { commits: board.commits } : {}) } : null;
 }
 
 /** Browser-free check admission is deliberately opt-in per machine; it lives here, not in the io settings file, so the light door reaches no resources module. */

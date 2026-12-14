@@ -1,0 +1,4 @@
+{
+  "moves.pace.first-claim-after-refreeze": {"proves":{"specs":["C7"],"claim":"a first claim of an item refrozen before any claim, whose bar recorded no pace, records the board's current pace and changes nothing else in the bar."},"why":"Without this case a refrozen item would keep no pace and read as steady after the board moved to sprint.","kind":"contract","inputs":["packages/moves/tests/io/pace-freeze.test.js","packages/store/src/io/board/sprint-pace.js"]},
+  "moves.pace.first-claim-steady-kept": {"proves":{"specs":["C7"],"claim":"an item first claimed under steady keeps steady after the board switches to sprint and it is claimed again."},"why":"Without this guard the first-claim fix could overwrite a pace the item already froze.","kind":"contract","inputs":["packages/moves/tests/io/pace-freeze.test.js","packages/store/src/io/board/sprint-pace.js"]}
+}

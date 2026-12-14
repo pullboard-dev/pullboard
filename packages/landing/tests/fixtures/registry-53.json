@@ -1,0 +1,4 @@
+{
+  "landing.io-guards.parse-new-jsx-only-not-refused": {"proves":{"specs":["C7"],"claim":"a changed .js or .mjs file new at the landing base that fails to parse only because of JSX is not refused LAND_MODULE_PARSE."},"why":"Without it a repo with JSX in .js files could never add a component or route file (#53).","kind":"journey","inputs":["packages/landing/index.js","packages/landing/src/io/guards.js","packages/landing/src/logic/jsx.js","packages/gate/index.js"]},
+  "landing.io-guards.parse-new-other-error-refused": {"proves":{"specs":["C7"],"claim":"a changed module new at the landing base with a parse error other than JSX is still refused LAND_MODULE_PARSE, naming it."},"why":"Without it erasing JSX could let a duplicate or invalid declaration in a new file land.","kind":"journey","inputs":["packages/landing/index.js","packages/landing/src/io/guards.js","packages/landing/src/logic/jsx.js","packages/gate/index.js"]}
+}

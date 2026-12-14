@@ -18,6 +18,7 @@ import { spawn } from 'node:child_process';
 import { runFixtureChild } from '../../../tests/fixtures/child.js';
 import { takeDefaultViewPort } from '../../../tests/fixtures/view/port.js';
 import { fixtureAdd } from '../../../tests/fixtures/testkit.js';
+import { VERSION } from '../../../../../packages/config/index.js';
 import {
   pullboardWords,
   releaseFixture,
@@ -230,7 +231,8 @@ async function assertViewReceipt(box) {
 }
 
 test('cli.journeys-resume-flow-setup.a-reused-authenticated-view-completes-setup: a reused authenticated view completes setup for its new board [N26,N32]', async t => {
-  const firstBoard = releaseFixture(t);
+  // The first view runs the copied CLI and the second answers in this process: both must be this version, or the second rightly refuses to reuse it.
+  const firstBoard = releaseFixture(t, { version: VERSION });
   const lease = await takeDefaultViewPort(firstBoard.root);
   t.after(() => lease.release());
   /** Prepare a real board through the first four setup steps, leaving only its view unopened. */
@@ -268,8 +270,8 @@ test('cli.journeys-resume-flow-setup.a-reused-authenticated-view-completes-setup
   });
   assert.equal(first.port, lease.port);
   assert.equal(JSON.parse((await firstBoard.runLocal(firstBoard.repo, 'resume', '--diagnostics', '--json')).stdout).setup, null);
-  const secondBoard = releaseFixture(t);
-  const refusedBoard = releaseFixture(t);
+  const secondBoard = releaseFixture(t, { version: VERSION });
+  const refusedBoard = releaseFixture(t, { version: VERSION });
   await awaitingView(secondBoard);
   await awaitingView(refusedBoard);
   const reused = (await secondBoard.runLocal(secondBoard.repo, 'view', '--no-open', '--json'));

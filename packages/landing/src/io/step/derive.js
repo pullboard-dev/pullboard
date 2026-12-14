@@ -53,11 +53,26 @@ export async function deriveOnRunner(state, { runChecks = state.guardServices?.r
 }
 
 /**
- * The badge documents (path and text) this board's counts yield, from the badge port.
+ * Whether this repo's landings refresh the badge files: only when pullboard.json sets landing.badges to true [B3,V1].
+ * Why: a repo that never asked for badges must not have docs/badges/ written back on every landing.
+ */
+export function landingBadgesOn(config) {
+  return config?.landing?.badges === true;
+}
+
+/**
+ * The badge documents (path and text) this board's counts yield, from the badge port; none unless landing.badges is on.
  * Why: the runner has no board, so the coordinator hands it finished documents; the port stays the one author of their bytes [C7,#5583].
  */
 export function badgeDocuments(state) {
+  if (!landingBadgesOn(state.config)) return [];
   return state.landingPorts?.badgeDocuments?.(state.landingPorts.badgeCounts(state.board)) ?? [];
+}
+
+/** Write the badge files on the coordinator when landing.badges is on; resolves the paths changed. */
+export function writeLandingBadges(state, root) {
+  if (!landingBadgesOn(state.config)) return [];
+  return state.landingPorts?.writeBadges(root, state.landingPorts.badgeCounts(state.board)) ?? [];
 }
 
 /**
@@ -70,7 +85,7 @@ export async function commitDerived(state, merged, hooks) {
   let derived = await deriveOnRunner(state);
   if (!derived) {
     // The coordinator writes the badge documents itself when no runner answered.
-    const written = state.landingPorts?.writeBadges(root, state.landingPorts.badgeCounts(state.board)) ?? [];
+    const written = writeLandingBadges(state, root);
     if (written.length) git(root, ['add', '--', ...written]);
     derived = (await stageLandingDerived(root)).engines;
     await stageTestRegistries(root, state.batch.base);

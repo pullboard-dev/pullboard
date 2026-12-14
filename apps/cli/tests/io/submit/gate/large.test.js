@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { spawnSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
 import { rmSync } from 'node:fs';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -22,6 +23,9 @@ function runStep(entry) {
     const init = runFixtureChild('git', ['init', '--quiet', '-b', 'main'], { cwd: root, env: ENV, encoding: 'utf8' });
     assert.equal(init.status, 0, init.failure);
     writeFileSync(join(root, 'a.txt'), 'x\n');
+    // Main is Pullboard's own tree (it has packages/items), so the step runs from main's archive, never from the runner's installed tools.
+    mkdirSync(join(root, 'packages/items'), { recursive: true });
+    writeFileSync(join(root, 'packages/items/index.js'), 'export {};\n');
     git('add', '.');
     git('-c', 'core.hooksPath=/dev/null', 'commit', '--quiet', '-m', 'one');
     const main = git('rev-parse', 'HEAD');

@@ -77,7 +77,7 @@ export function standingProblem(board, verifier, builder, itemId) {
   for (let seat = verifier; ;) {
     if (seat === COORDINATOR) {
       return standing.root || seat !== verifier ? null
-        : refuse('the coordinator credential was not set up by the person; run pullboard relay on in the main checkout once');
+        : refuse('the coordinator credential was not set up by the person');
     }
     if (seen.has(seat)) return refuse('its line of creating seats loops');
     seen.add(seat);

@@ -1,0 +1,20 @@
+{
+  "why": "The plan rows whose target no tracked file holds, proven only by history: each from-path was in the plan base commit or added after it. Taken from a full-history clone at commit, so a checkout with no history still checks those rows.",
+  "base": "b068c560b665790d78507a0db598cf9d130e9232",
+  "commit": "d0770b0bf1b4401f823db2e937875cfc6e7d5425",
+  "paths": [
+    "src/board-approve-outside.js",
+    "src/board-remove-item-patch.js",
+    "test/agent-session.test.js",
+    "test/approved-row-changes.test.js",
+    "test/intake.test.js",
+    "test/item-notes.test.js",
+    "test/landing-noop.test.js",
+    "test/person.test.js",
+    "test/signoff.test.js",
+    "test/stale-frozen-items.test.js",
+    "test/trunk.test.js",
+    "test/verdict-check.test.js",
+    "test/verify.test.js"
+  ]
+}

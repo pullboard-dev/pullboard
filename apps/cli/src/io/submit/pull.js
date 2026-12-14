@@ -29,11 +29,9 @@ import { BROWSER_MARKER } from '../../../../../packages/gate/heavy.js';
 import { missingGate } from '../../../../../packages/gate/heavy.js';
 import { git } from '../../../../../packages/git/index.js';
 import { toolingFor } from '../../../../../packages/pin/index.js';
-// A URL-joined seat's submit bundles its clone's commits; moves.js loads it from here only when board.commits is on [P7,C7].
-export { bundleCommits } from '../../../../../packages/pin/index.js';
 import { itemCollisionPlan } from '../../../../../packages/items/index.js';
 import { changedLines } from '../../../../../packages/items/index.js';
-import { frozenCheckTiming } from '../../../../../packages/items/light.js';
+import { frozenCheckTiming } from '../../../../../packages/items/browser.js';
 import { oversizeNote } from '../../../../../packages/items/index.js';
 import { landedCutItemRows } from '../cells-submit-checks.js';
 import { namedProofTests } from '../entry.js';
@@ -109,6 +107,74 @@ export function proofShardPlan(plan, cores, timing, selected) {
 }
 
 /**
+ * The proof of a composed gate as parts run one after another: the files that declare no timing in one part, then each
+ * declared timing file in a part of its own; null when the plan names no timing file or is not a named-file proof.
+ * Why: a composed gate never shards (its proof runs the composed tree on this runner), so a timing file ran among every
+ * other proof file on all cores and its wall-time bar went red there only (#13135, #13127 on the claim median) [C7,#13168].
+ * It is injected into the gate entry's source, so it uses nothing outside itself.
+ *
+ * @param {{ testRunner?: string, proofFiles?: string[], selection?: { full?: boolean } }} plan The analysis plan.
+ * @param {string[]} timing The proof files declared as needing an exclusive runner; only files in the proof list count.
+ * @param {string[] | null} selected The selected files when test tiers demand an account for each.
+ * @returns {{ files: string[], command: string, selected: string[] | null, timing: boolean }[] | null}
+ */
+export function timedProofParts(plan, timing, selected) {
+  if (plan.selection?.full || typeof plan.testRunner !== 'string' || !plan.testRunner.trim() || !Array.isArray(plan.proofFiles)) return null;
+  const declared = Array.isArray(timing) ? plan.proofFiles.filter(file => timing.includes(file)) : [];
+  if (!declared.length) return null;
+  const word = file => "'" + ('./' + file).replaceAll("'", "'\\''") + "'";
+  const part = (files, timed) => ({ files, command: plan.testRunner.trim() + ' ' + files.map(word).join(' '), selected: Array.isArray(selected) ? selected.filter(file => files.includes(file)) : null, timing: timed });
+  const rest = plan.proofFiles.filter(file => !declared.includes(file));
+  return [...(rest.length ? [part(rest, false)] : []), ...declared.map(file => part([file], true))];
+}
+
+/**
+ * One proof phase from the phases its parts ran: red when any part is, with the first red part's output fields, the
+ * counts summed, and the failures, errors, outcomes, runtimes and ledger rows of every part.
+ * Why one: the board and the main comparison read a single proof phase from a gate receipt [C7,#13168].
+ * It is injected into the gate entry's source, so it uses nothing outside itself.
+ *
+ * @param {object[]} phases The parts' phase rows, in the order they ran.
+ * @returns {object}
+ */
+export function mergeProofPhases(phases) {
+  if (phases.length === 1) return phases[0];
+  const reds = phases.filter(phase => phase.status !== 0);
+  const merged = { ...(reds[0] ?? phases[phases.length - 1]) };
+  merged.command = phases.map(phase => phase.command).join(' ; ').slice(0, 500);
+  merged.bytes = phases.reduce((total, phase) => total + (phase.bytes ?? 0), 0);
+  const sum = key => phases.some(phase => typeof phase.counts?.[key] !== 'number') ? null : phases.reduce((total, phase) => total + phase.counts[key], 0);
+  if (phases.every(phase => phase.counts)) merged.counts = { passed: sum('passed'), failed: sum('failed'), skipped: sum('skipped') };
+  else delete merged.counts;
+  const set = (key, value) => { if (value === undefined) delete merged[key]; else merged[key] = value; };
+  if (reds.length) {
+    const failures = reds.every(phase => Array.isArray(phase.failures)) ? reds.flatMap(phase => phase.failures) : null;
+    merged.failures = failures;
+    const failedFiles = reds.flatMap(phase => phase.failedFiles ?? []);
+    set('failedFiles', failedFiles.length ? failedFiles : undefined);
+    set('failureSignatures', failures && reds.some(phase => Array.isArray(phase.failureSignatures))
+      ? reds.flatMap(phase => Array.isArray(phase.failureSignatures) ? phase.failureSignatures : phase.failures.map(() => null)) : undefined);
+    merged.errors = reds.flatMap(phase => phase.errors ?? []);
+    merged.errorCount = reds.reduce((total, phase) => total + (phase.errorCount ?? 0), 0);
+  }
+  const unreported = phases.map(phase => phase.unreported).filter(Boolean);
+  set('unreported', unreported.length ? unreported.join('; ') : undefined);
+  set('testOutcomes', phases.every(phase => Array.isArray(phase.testOutcomes)) ? phases.flatMap(phase => phase.testOutcomes) : undefined);
+  const runtimes = phases.flatMap(phase => Array.isArray(phase.testRuntimes) ? phase.testRuntimes : []);
+  set('testRuntimes', runtimes.length ? runtimes : undefined);
+  const ledgers = phases.map(phase => phase.ledger).filter(ledger => ledger && Array.isArray(ledger.files) && Array.isArray(ledger.contexts));
+  if (ledgers.length) {
+    const contexts = [], files = [];
+    for (const ledger of ledgers) for (const [file, key, context, verdict] of ledger.files) {
+      const name = ledger.contexts[context];
+      files.push([file, key, contexts.includes(name) ? contexts.indexOf(name) : contexts.push(name) - 1, verdict]);
+    }
+    merged.ledger = { contexts, files, omitted: ledgers.reduce((total, ledger) => total + (ledger.omitted ?? 0), 0) };
+  } else delete merged.ledger;
+  return merged;
+}
+
+/**
  * The refusal line for a pinned analysis that died on an uncaught exception, or null when its output holds no thrown error and stack frame.
  * Why: the pulled entry once reported only "returned no result", so a builder read main's tooling fault as their own red; the code names it [C7,P7].
  * It is injected into the gate entry's source, so it uses nothing outside itself.
@@ -159,6 +225,8 @@ const keepOutput = (name, output) => {
 };
 ${tapCaseErrors}
 ${proofShardPlan}
+${timedProofParts}
+${mergeProofPhases}
 ${FAILURE_DIAGNOSTICS_SOURCE}
 ${exitLines}
 ${specFailureFiles}
@@ -306,6 +374,27 @@ const checkoutState = () => {
   return head.status === 0 && tracked.status === 0 ? { head: head.stdout.trim(), tracked: tracked.stdout.trim() } : null;
 };
 /**
+ * Compose accepted main with the candidate in this checkout when the submit left composing to the runner (submit.composeOnRunner:
+ * a composition triple with no tree), and check the composition out detached, so the check and the proof judge the tree that would
+ * land and the receipt names it; a conflict is a refusal. Null when the ticket asks for no composition.
+ * Why: the gate said "on main" while it ran the item's head alone, so a red that main's newer commits bring surfaced only in review (GitHub #56).
+ */
+const composeMain = triple => {
+  const oid = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
+  if (!triple || triple.tree || !oid.test(String(triple.main)) || !oid.test(String(triple.head))) return null;
+  const identity = { GIT_AUTHOR_NAME: 'Pullboard runner', GIT_AUTHOR_EMAIL: 'runner@pullboard.invalid', GIT_COMMITTER_NAME: 'Pullboard runner', GIT_COMMITTER_EMAIL: 'runner@pullboard.invalid' };
+  const run = args => spawnSync('git', ['--no-replace-objects', ...args], { cwd: root, encoding: 'utf8', env: { ...identity, ...process.env } });
+  const refused = why => ({ refused: { part: 'composition', code: 'MAIN_NOT_COMPOSED', message: 'the runner could not compose main ' + triple.main.slice(0, 12) + ' with head ' + triple.head.slice(0, 12) + ' (' + why + '); merge main into the item branch, fix the conflict, and submit again' } });
+  // A conflicted merge-tree still prints a tree id but exits non-zero: only a clean exit is a composition.
+  const merged = run(['merge-tree', '--write-tree', '--no-messages', triple.main, triple.head]);
+  const tree = merged.status === 0 ? String(merged.stdout).split('\\n')[0].trim() : '';
+  if (!oid.test(tree)) return refused(merged.status === 1 ? 'they conflict' : 'Git could not compose them here');
+  const made = run(['commit-tree', tree, '-p', triple.main, '-p', triple.head, '-m', 'pullboard gate composition']);
+  const commit = made.status === 0 ? String(made.stdout).trim() : '';
+  if (!oid.test(commit) || run(['checkout', '-q', '--detach', commit]).status !== 0) return refused('the composed tree could not be checked out');
+  return { main: triple.main, head: triple.head, tree, commit };
+};
+/**
  * The result store a submit proof shares: one folder under the runner root, above the 'pull' folder of the slot checkout, which the runner prunes with its other test results.
  * Why: slot checkouts each held their own store, so a file another slot or gate had already proved ran again. Only a proof that owes a test account (\`selected\`) shares it, so a landing shard, which owes none, keeps its slot's own; a store or reuse setting already in the environment is never replaced [C7,#11114].
  */
@@ -314,7 +403,7 @@ const sharedResultStore = (role, selected, checkout, env) => {
   return role === 'proof' && selected?.length && at > 0 && !env.PULLBOARD_TEST_RESULT_STORE ? { PULLBOARD_TEST_RESULT_STORE: parts.slice(0, at).join('/') + '/test-results/pull-gate' } : {};
 };
 /** Run one phase; \`selected\` names the files a green proof must account for, when the plan has test tiers. */
-const runPhase = async (role, command, PATH, selected = null) => {
+const runPhase = async (role, command, PATH, selected = null, label = role) => {
   if (role === 'proof' && !pipefailShell && /(?:^|[^|])\\|(?:[^|]|$)/u.test(command)) return { role, status: 1, signal: null, tail: 'PIPEFAIL_UNAVAILABLE: the runner shell cannot enable pipefail; rewrite the gate without a pipe', exit: ['PIPEFAIL_UNAVAILABLE'] };
   // As on the controller: one timing id per run, the source it ran on, and stderr in line with stdout, so TAP's summary ends the account.
   // This runner is the job's whole execution host, so the run spreads its files over every core [P7,#5790].
@@ -335,11 +424,11 @@ const runPhase = async (role, command, PATH, selected = null) => {
     child.on('error', () => resolve({ status: null, signal: null, stdout: Buffer.concat(out), stderr: Buffer.concat(err) }));
     child.on('close', (status, signal) => resolve({ status, signal, stdout: Buffer.concat(out), stderr: Buffer.concat(err) }));
   });
-  receipt.steps[role] = Math.round(performance.now() - started);
+  receipt.steps[label] = Math.round(performance.now() - started);
   let testRuntimes = null;
   try { testRuntimes = capture?.finish() ?? null; } catch { testRuntimes = null; }
   const output = Buffer.concat([ran.stdout ?? Buffer.alloc(0), ran.stderr ?? Buffer.alloc(0)]);
-  const text = output.toString('utf8'), kept = keepOutput(role + '.log', output);
+  const text = output.toString('utf8'), kept = keepOutput(label + '.log', output);
   // A phase that wrote its timing profile beside its log in the checkout names it on its row, so the runner keeps it with the sanitized log [C7,#7301].
   const profileFile = join(root, role + '.log.profile.json'), profilePath = existsSync(profileFile) ? profileFile : null;
   const cases = ran.status !== 0 ? failingCases(ran.status, text, run) : null;
@@ -360,7 +449,7 @@ const runPhase = async (role, command, PATH, selected = null) => {
   // Every failing case is kept whole on the runner, so a receipt fitted to its cap still leads to each one [#5828].
   const errors = ran.status !== 0 ? tapCaseErrors(text, root, { errorBytes: 4000 }) : [];
   const unreported = ran.status === 0 && selected?.length ? unaccounted(selected, outcomes, text) : null;
-  const errorsKept = errors.length ? keepOutput(role + '.errors.json', Buffer.from(JSON.stringify(errors))) : null;
+  const errorsKept = errors.length ? keepOutput(label + '.errors.json', Buffer.from(JSON.stringify(errors))) : null;
   for (const row of errors) if (row.error.length > 600) row.error = row.error.slice(0, 600) + '…';
   // A red phase names each failing case with its error, and the lines that explain its exit, whether or not its TAP accounts for every failure.
   const counts = totals(text);
@@ -421,6 +510,10 @@ else {
   // A registered guard or submit invariant the candidate deleted refuses as the controller gate did, rather than silently leaving the proof [V4,C7,#7725].
   const lostGuard = !refusals.length ? [...(analysis.plan?.invariants ?? []).map(path => ['submitInvariants', path]), ...(analysis.plan?.registryGuards ?? []).map(path => ['registryGuards', path])].find(([, path]) => !existsSync(join(root, path))) : null;
   if (lostGuard) refusals.push({ part: 'proof', code: 'BAD_CONFIG', message: lostGuard[0] + ' file ' + lostGuard[1] + ' is missing or unreadable; restore it or update the list on accepted main' });
+  // The analysis judged the head it was sent; the check and the proof judge the head composed with main when the runner composes [C7,GH56].
+  const composition = !refusals.length && !receipt.analysis.infra ? composeMain(input.analysis.compositionTriple) : null;
+  if (composition?.refused) refusals.push(composition.refused);
+  else if (composition) receipt.composed = { main: composition.main, head: composition.head, tree: composition.tree };
   const unbrowsed = !refusals.length && analysis.plan?.proofCommand ? browserless(analysis.plan.proofFiles, analysis.plan.selection?.full === true) : [];
   if (unbrowsed.length) refusals.push({ part: 'proof', code: 'BROWSER_UNAVAILABLE', paths: unbrowsed.slice(0, 200), message: browserRefusal(unbrowsed) });
   if (!refusals.length && !receipt.analysis.infra) {
@@ -432,7 +525,8 @@ else {
     // Main's gate door names the proof files that declare a need for an exclusive runner; an older main or a throw declares none [#11961].
     let timing = [];
     try { if (typeof gate?.timingTestFiles === 'function' && Array.isArray(plan.proofFiles)) timing = gate.timingTestFiles(root, plan.proofFiles); } catch { timing = []; }
-    const shardPlan = input.shards === true && !receipt.analysis.ownership ? proofShardPlan(plan, cores, timing, selected) : null;
+    // Proof shards run the queued head on other runners, so a composed proof stays whole on this one.
+    const shardPlan = input.shards === true && !receipt.analysis.ownership && !receipt.composed ? proofShardPlan(plan, cores, timing, selected) : null;
     const shardable = shardPlan !== null;
     // The check and the proof are independent commands: they start together and their phases keep the check-then-proof order [C7].
     // A shardable proof waits for the check, since the board takes it as shard jobs only when the check passed.
@@ -440,13 +534,23 @@ else {
       if (input.check) receipt.phases.push(await runPhase('check', input.check, PATH));
       if (plan.proofCommand && receipt.phases.every(phase => phase.status === 0)) { receipt.proofPlan = shardPlan; receipt.proofPlan.needs = await proofNeeds(plan.proofFiles); }
       else if (plan.proofCommand) receipt.phases.push(await runPhase('proof', plan.proofCommand, PATH, selected));
-    } else receipt.phases.push(...await Promise.all([['check', input.check], ['proof', plan.proofCommand]].filter(([, command]) => command).map(([role, command]) => runPhase(role, command, PATH, role === 'proof' ? selected : null))));
+    } else {
+      // A composed proof never shards, so its timing files run after the rest, each alone, and their parts merge into one proof phase [C7,#13168].
+      const parts = receipt.composed && plan.proofCommand ? timedProofParts(plan, timing, selected) : null;
+      if (parts) {
+        const first = parts[0].timing ? null : parts[0];
+        const [check, rest] = await Promise.all([input.check ? runPhase('check', input.check, PATH) : null, first ? runPhase('proof', first.command, PATH, first.selected) : null]);
+        const ran = rest ? [rest] : [];
+        for (const part of parts.filter(part => part.timing)) ran.push(await runPhase('proof', part.command, PATH, part.selected, 'proof-timing-' + ran.length));
+        receipt.phases.push(...(check ? [check] : []), mergeProofPhases(ran));
+      } else receipt.phases.push(...await Promise.all([['check', input.check], ['proof', plan.proofCommand]].filter(([, command]) => command).map(([role, command]) => runPhase(role, command, PATH, role === 'proof' ? selected : null))));
+    }
     // A green proof that left a selected file unreported is red, as the controller gate refuses it [C7].
     for (const phase of receipt.phases) if (phase.unreported) refusals.push({ part: phase.role, code: 'TEST_SELECTION_UNVERIFIED', message: phase.unreported });
     // A gate that commits or edits a tracked file in this checkout no longer proves the candidate it was given, as the controller refused it [V16,C7].
     const after = checkoutState();
     if (before && JSON.stringify(after) !== JSON.stringify(before)) refusals.push({ part: 'gate', code: 'MOVED_DURING_GATE',
-      message: 'the gate left the checkout changed (' + (after?.head !== before.head ? 'a new commit ' + String(after?.head).slice(0, 12) : 'edited tracked files: ' + String(after?.tracked).split('\\n').slice(0, 5).join(', ')) + ') while checking ' + before.head.slice(0, 12) + '; next: leave the worktree alone until the gate finishes, then submit again' });
+      message: 'the gate left the checkout changed (' + (after?.head !== before.head ? 'a new commit ' + String(after?.head).slice(0, 12) : 'edited tracked files: ' + String(after?.tracked).split('\\n').slice(0, 5).join(', ')) + ') while checking ' + (receipt.composed ? receipt.composed.head.slice(0, 12) + ' composed with main ' + receipt.composed.main.slice(0, 12) : before.head.slice(0, 12)) + '; next: leave the worktree alone until the gate finishes, then submit again' });
   }
 }
 }
@@ -462,6 +566,8 @@ if (!shard && !receipt.green && !receipt.proofPlan && input.flakes?.rerun === tr
     if (pairs) receipt.pairs = pairs;
   } catch { /* a pair that cannot run leaves the red unclassified, never changed */ }
 }
+// The checkout goes back to the queued head once every phase and pair has run on the composition.
+if (receipt.composed) spawnSync('git', ['checkout', '-q', '--detach', receipt.composed.head], { cwd: root, stdio: 'ignore' });
 // Ledger rows give way first when the receipt nears its cap; each phase counts what it left out. Then the rest is fitted.
 for (let phase; Buffer.byteLength(JSON.stringify(receipt)) > ${RECEIPT_FIT_BYTES} && (phase = receipt.phases.findLast(row => row.ledger?.files.length));) {
   const drop = Math.ceil(phase.ledger.files.length / 4);
@@ -634,14 +740,15 @@ export function submitAckLines({ id, jobId, local, config, main, source }) {
  * @param {{ held: object, me: { id: string }, commit: string, trunk: { commit: string }, main: { commit: string, config: object },
  *   claimHead: string | null, files: string[], requireComposition: boolean, authorize: boolean, full: boolean,
  *   companion?: { version: number, source: string, sourceTree: string, commit: string, tree: string, digest: string } | null, infra?: object | null,
- *   composed?: { main: string, head: string, tree: string } | null }} submission - composed: set when the submitted commit is a submit.composeAsObject composition, so a runner recomputes its tree from main and head and refuses COMPOSITION_MISMATCH [U159]. files: what the
+ *   composed?: { main: string, head: string, tree: string } | null, composeOnRunner?: boolean }} submission - composed: set when the submitted commit is a submit.composeAsObject composition, so a runner recomputes its tree from main and head and refuses COMPOSITION_MISMATCH [U159].
+ *   composeOnRunner: the command merged nothing (submit.composeOnRunner), so the gate job composes main with the source and proves that tree [GH56]. files: what the
  *   item's commits changed since its claim, which the board records when the receipt submits the item. companion: the
  *   attached companions composed onto the builder head, or null. infra: the drafted infra note the receipt records with the submit.
  * @param {{ frozenCheck: Function, policyAt: Function, listItems: Function, pairPrefix?: Function }} ports - The sandbox and store reads the submit command
  *   already holds; pairPrefix names a paired rerun's runner when flakes.rerun is on; tableReplay is the move-table replay hook, which a test hands in its own.
  * @returns {Promise<number>} The exit code.
  */
-export async function offerSubmitGate(ctx, { held, me, commit, trunk, main, claimHead, files, requireComposition, authorize, full, companion = null, infra = null, composed = null }, { frozenCheck, policyAt, listItems, pairPrefix, tableReplay = submitTableReplay(ctx.info.root) }) {
+export async function offerSubmitGate(ctx, { held, me, commit, trunk, main, claimHead, files, requireComposition, authorize, full, companion = null, infra = null, composed = null, composeOnRunner = false }, { frozenCheck, policyAt, listItems, pairPrefix, tableReplay = submitTableReplay(ctx.info.root) }) {
   const { root } = ctx.info;
   const id = held.item_id;
   // With gate.tableReplay on, a submit whose files change a move table is held to what the board recorded before any job row is offered; off, nothing runs [C7,#8121].
@@ -671,7 +778,8 @@ export async function offerSubmitGate(ctx, { held, me, commit, trunk, main, clai
   const check = frozen ? mappedCheck(root, frozen, { commit: source }) : frozen;
   const request = gateJobRequest({ main: main.commit, source, trunk: trunk.commit, base: claimHead, check,
     criterion: JSON.parse(held.item_frozen ?? 'null')?.criterion ?? '', title: held.item_title ?? '', ...(held.item_needs?.length ? { needs: held.item_needs } : {}), composition: requireComposition ? commit : null,
-    ...(composed ? { compositionTriple: composed } : {}),
+    // A submit that left composing to the runner sends main and the source with no tree: the runner composes them and proves that tree [C7,GH56].
+    ...(composed ? { compositionTriple: composed } : composeOnRunner ? { compositionTriple: { main: main.commit, head: source } } : {}),
     config, crossRunTests: namedProofTests(root, held, source, { crossRunTests: crossRun.tests }), cutRows: withBoard(ctx, board => landedCutItemRows(board.db)),
     produceInventory: inventoryCommits(root, main.commit, source), doctrine, browserFreeChecks: browserFreeChecksEnabled(), checkTiming: frozenCheckTiming(held),
     authorization: authorize === true ? { item: { item_id: held.item_id, item_lane: held.item_lane, item_claim_head: held.item_claim_head, item_frozen: held.item_frozen, item_brief: held.item_brief, item_files: held.item_files } } : authorize || null });
@@ -724,26 +832,6 @@ export async function offerSubmitGate(ctx, { held, me, commit, trunk, main, clai
   return 0;
 }
 
-/** A gate-offer note offerSubmitGate orders: its job, its source, and the builder head companions were composed onto. */
-const OFFER_NOTE = /^Gate job (\S+) offered for ([0-9a-f]{12})(?: \(companions composed onto ([0-9a-f]{12})\))? on main /u;
-
-/**
- * Finish a pulled submit whose gate-offer note reached the relay but lost its reply: replay that exact note for its
- * original outcome and acknowledge the job it names. Why: the job is already offered, and a fresh submit recomputes
- * the note from a board that moved on (a stack base submitted since), which the relay refuses as a different move [C7,H16].
- *
- * @returns {Promise<number | null>} null when the held note is not this seat's offer of this item's pinned gate.
- */
-export async function recoverOfferedGate(ctx, id, recovered) {
-  const found = OFFER_NOTE.exec(recovered.args[1]?.text ?? '');
-  if (!found || recovered.args[1]?.agentId !== withBoard(ctx, board => whoAmI(ctx, board)).id) return null;
-  const [, gateJob, sourceShort, ontoShort] = found;
-  const pinned = pinnedOffer(ctx, id, sourceShort, ontoShort);
-  if (!pinned) return null;
-  await withBoard(ctx, board => ordered(ctx, board, 'appendFact', recovered.args));
-  return acknowledgeRecovered(ctx, id, { gateJob, ...pinned });
-}
-
 /** The gate source and builder head an offer names, as pinned in this checkout, or null when the pins do not match it. */
 function pinnedOffer(ctx, id, sourceShort, ontoShort) {
   let source, commit;
@@ -780,9 +868,9 @@ export function gateOfferFromJobRow(board, { me, id, source, file }) {
 }
 
 /**
- * With submit.recoverFromJobRow on and no held relay note, finish a pulled submit from the gate job row it offered: the
+ * With submit.recoverFromJobRow on, finish a pulled submit from the gate job row it offered: the
  * item's open gate job for its pinned source, offered by this seat. Why: the job row already names the job, source and
- * the head companions were composed onto, so a lost note is no reason to offer again [C7,#9825].
+ * the head companions were composed onto, so a lost reply is no reason to offer again [C7,#9825].
  *
  * @returns {Promise<number | null>} null when the setting is off, or no open job of this seat's offers the pinned gate.
  */

@@ -14,8 +14,6 @@ export const VIEW_RENDERER_COVERAGE = Object.freeze([
   { module: 'apps/view/src/logic/pipeline/model.js', names: ['replayItem', 'pipelineStage', 'pipelineSince', 'itemListFields', 'withdrawnFromStatus', 'itemStagePresentation', 'itemStageKey', 'stageSentence'], tests: ['apps/view/tests/logic/pipeline/model.test.js'] },
   { module: 'apps/view/src/logic/render/group.js', names: ['groupActivityModel', 'groupNeedsHtml', 'groupEventHtml'], tests: ['apps/view/tests/logic/render/group.test.js'] },
   { module: 'apps/view/src/logic/settings/render.js', names: ['settingsMarkup', 'settingsContentHtml'], tests: ['apps/view/tests/logic/hosted/render.test.js'] },
-  { module: 'apps/view/src/logic/render/star.js', names: ['starHtml'], tests: ['apps/view/tests/logic/hosted/render.test.js'] },
-  { module: 'apps/view/src/logic/hosted/render.js', names: ['hostedMarkup', 'hostedBrowser', 'hostedState'], tests: ['apps/view/tests/logic/hosted/render.test.js'] },
   { module: 'apps/view/src/logic/segmented.js', names: ['segmentedToggle'], tests: ['apps/view/tests/logic/segmented.test.js'] },
   { module: 'apps/view/src/logic/panel/model.js', names: ['agentsPanelModel', 'shoutsModel'], tests: ['apps/view/tests/logic/panel/model/pure.test.js'] },
   { module: 'apps/view/src/logic/panel/render.js', names: ['agentsPanelHtml', 'shoutsHtml'], tests: ['apps/view/tests/logic/panel/model/pure.test.js'] },

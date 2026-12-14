@@ -1,5 +1,5 @@
 {
-  "docs/shots/capture-browser.test.js": {
+  "packages/docs/tests/shots/capture-browser.test.js": {
     "sleep": 1
   },
   "apps/cli/journeys/baseline/check-part2.test.js": {
@@ -18,15 +18,6 @@
     "sleep": 2
   },
   "apps/cli/tests/fixtures/runner/deadline.js": {
-    "sleep": 1
-  },
-  "apps/relay/tests/approval-revoke.test.js": {
-    "sleep": 1
-  },
-  "apps/relay/tests/relay-browser-fixture.test.js": {
-    "sleep": 2
-  },
-  "apps/relay/tests/relay-client-fixture.test.js": {
     "sleep": 1
   },
   "apps/cli/journeys/fact/board/busy-labels.test.js": {
@@ -55,9 +46,6 @@
     "sleep": 1
   },
   "apps/cli/journeys/shout/fixture.test.js": {
-    "sleep": 1
-  },
-  "apps/cli/tests/fixtures/cockpit/journey/routes.js": {
     "sleep": 1
   },
   "apps/cli/tests/fixtures/cockpit/perf/run.mjs": {
@@ -94,15 +82,6 @@
   "packages/gate/tests/io/main/admission-loans.test.js": {
     "sleep": 5
   },
-  "apps/cli/tests/fixtures/hosted/browsers.js": {
-    "sleep": 1
-  },
-  "apps/cli/tests/fixtures/hosted/shapes.js": {
-    "sleep": 2
-  },
-  "apps/cli/tests/fixtures/cockpit/journey/every.js": {
-    "sleep": 1
-  },
   "packages/gate/tests/fixtures/watchdog/legacy.js": {
     "poll": 1
   },
@@ -124,33 +103,6 @@
   },
   "apps/cli/tests/fixtures/timeout.js": {
     "poll": 1
-  },
-  "apps/relay/tests/logic/browser/stream.test.js": {
-    "sleep": 2
-  },
-  "apps/cli/tests/fixtures/relay/client.js": {
-    "poll": 1
-  },
-  "apps/cli/tests/fixtures/relay/local-first.js": {
-    "sleep": 2
-  },
-  "apps/cli/journeys/relay/local/sender.test.js": {
-    "poll": 1
-  },
-  "apps/cli/journeys/relay/setup.test.js": {
-    "sleep": 2
-  },
-  "apps/cli/journeys/relay/ssh.test.js": {
-    "sleep": 2
-  },
-  "apps/cli/tests/fixtures/relay/studio.js": {
-    "sleep": 1
-  },
-  "apps/relay/tests/fixtures/study/browser.study.js": {
-    "sleep": 1
-  },
-  "packages/pages/tests/fixtures/study.js": {
-    "sleep": 1
   },
   "packages/gate/tests/fixtures/resources/verify.js": {
     "sleep": 1
@@ -210,9 +162,6 @@
     "poll": 2,
     "sleep": 3
   },
-  "apps/relay/tests/fixtures/relay-server-fixture.js": {
-    "sleep": 2
-  },
   "packages/gate/tests/fixtures/resource.js": {
     "sleep": 3
   },
@@ -222,12 +171,6 @@
   },
   "packages/runners/tests/io/run/tests/filexit.test.js": {
     "sleep": 3
-  },
-  "apps/relay/tests/fixtures/relay-phone-fixture.js": {
-    "sleep": 1
-  },
-  "apps/cli/journeys/relay/main-pairing-part2.test.js": {
-    "sleep": 2
   },
   "apps/cli/tests/fixtures/init/shards.js": {
     "poll": 1

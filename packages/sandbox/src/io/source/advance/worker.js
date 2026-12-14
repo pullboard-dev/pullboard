@@ -1,6 +1,6 @@
 import {
   frozenCheckTiming,
-} from '../../../../../items/light.js';
+} from '../../../../../items/browser.js';
 /** Finite autonomous main-merge work uses ordinary admission, native receipts and ordered writes [C7,V4,H16]. */
 import { fileSystemAdapter } from '../../../../../fs/index.js';
 import {

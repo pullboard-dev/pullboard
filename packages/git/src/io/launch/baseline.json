@@ -16,7 +16,6 @@
     "packages/items/src/io/sources.js": 1,
     "packages/landing/src/io/prune.js": 1,
     "packages/landing/src/io/shards.js": 1,
-    "packages/link/src/io/relay/config.js": 1,
     "packages/merge/src/io/mechanical.js": 2,
     "packages/merge/src/io/only/source.js": 1,
     "packages/merge/src/io/trunk.js": 3,

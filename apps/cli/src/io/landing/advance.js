@@ -17,7 +17,7 @@ import { replayChangedTables } from '../../../../../packages/gate/heavy.js';
 import { replayReport } from '../../../../../packages/moves/index.js';
 import { boardFilePath } from '../../../../../packages/store/index.js';
 import { repoInfo } from '../../../../../packages/git/index.js';
-import { withFileLock } from '../../../../../packages/outbox/index.js';
+import { withFileLock } from '../../../../../packages/fs/index.js';
 import { readMainAudit } from '../../../../../packages/gate/heavy.js';
 import { saveMainAudit } from '../../../../../packages/gate/heavy.js';
 import { SETTLED_FILE } from '../../../../../packages/gate/heavy.js';

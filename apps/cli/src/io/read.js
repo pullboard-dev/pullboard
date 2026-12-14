@@ -5,7 +5,7 @@ import {
   dependencyReferences,
   dependencyLabel,
   dependencyValues,
-} from '../../../../packages/items/light.js';
+} from '../../../../packages/items/browser.js';
 /**
  * What every command shares and a read needs: the checkout's context, the board opened around one piece of work,
  * argument parsing and the one-line item format. It loads no gate, relay or landing module, so a read command that
@@ -496,16 +496,12 @@ export function withOpenedBoard(ctx, work, board) {
  * @param {any} board
  * @returns {{ id: string, lane: string, route?: string, family: string | null, model: string | null, displayName: string, role?: string }}
  */
-export function identifyCaller(ctx, board, { environmentAgent, relayLinked }, readers = store) {
-  // A CI or cloud session works as the agent its environment token names, on that one board [E18].
-  // A seat joined over the served API acts as itself at the board root, which has no worktree of its own [P7].
-  const seat = environmentAgent(ctx.info.root, board) ?? (ctx.io.remoteAgent ? readers.agentById(board, ctx.io.remoteAgent) : null);
-  if (seat) return { id: seat.agent_id, lane: seat.agent_lane, route: sessionRoute(seat.agent_route, seat.agent_model, environmentAdapter().get('PULLBOARD_MODEL'), ctx.config.modelTiers), family: seatFamily(board, seat.agent_id), model: seat.agent_model ?? 'unknown', displayName: displayAgentName(seat, ctx.config.agents.names), ...(seat.agent_role ? { role: seat.agent_role } : {}) };
+export function identifyCaller(ctx, board, { sharedBoard = () => false } = {}, readers = store) {
   if (ctx.info.isMain) {
     ctx.io.caller?.('coordinator', ctx.info.root);
     const registered = readers.agentById(board, COORDINATOR);
-    const linked = relayLinked(ctx.info.root);
-    if (linked && !registered) throw new Refused('NO_AGENT', 'the linked snapshot has no coordinator; restore a consistent relay snapshot before acting');
+    const linked = sharedBoard(ctx.info.root);
+    if (linked && !registered) throw new Refused('NO_AGENT', 'the shared board has no coordinator; restore a consistent board before acting');
     const id = linked ? COORDINATOR : readers.ensureCoordinator(board, ctx.info.root);
     const agent = registered ?? readers.agentAt(board, ctx.info.root);
     return { id, lane: COORDINATOR, family: agent ? seatFamily(board, agent.agent_id) : null, model: agent?.agent_model ?? 'unknown', displayName: displayAgentName(agent ?? { agent_id: id }, ctx.config.agents.names), ...(agent?.agent_role ? { role: agent.agent_role } : {}) };

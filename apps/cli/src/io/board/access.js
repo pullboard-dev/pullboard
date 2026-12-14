@@ -1,3 +1,4 @@
+import { userInfo } from 'node:os';
 import { seatAt } from '../item/folder/identity.js';
 import { submitHandoffActor } from '../../../../../packages/sandbox/index.js';
 /** Shared board access every command uses: the caller's board, its person mode and its queue seat. Split from src/cli.js, which re-exports it [C7]. */
@@ -5,16 +6,13 @@ import { createQueuedItemLease } from '../../../../../packages/git/index.js';
 import { requirePersonChannel } from '../../../../../packages/person/index.js';
 import { barActorForCommand as commandBarActor } from '../../../../../packages/verify/index.js';
 import * as store from '../../../../../packages/store/index.js';
-import { personCommandContext } from '../context.js';
+import { context } from '../context.js';
 import { withBoard } from '../context.js';
 import { nativeBoardOpeners } from '../context.js';
 import { CHECKOUT_BOARD_ONLY } from '../main.js';
 import { CHECKOUT_LEASES } from '../main.js';
-import { main } from '../main.js';
 import { COORDINATOR } from '../../../../../packages/config/index.js';
 import { Refused } from '../../../../../packages/kernel/index.js';
-import { relayMachineOwner } from '../../../../../packages/link/index.js';
-import { relayMachineContext } from '../../../../../packages/link/index.js';
 import { ordered } from '../claim.js';
 import { whoAmI } from '../join.js';
 import { claimFreezer } from '../claim.js';
@@ -39,11 +37,22 @@ export function personMode(ctx, me, values) {
   }
   return true;
 }
+/**
+ * This machine's person as a login-shaped owner name for private board references: the OS account name, reduced to
+ * the letters, digits and hyphens a login holds, or null when nothing usable remains [E11].
+ */
+export function localPrivateOwner() {
+  let name = '';
+  try { name = userInfo().username; } catch { return null; }
+  const login = String(name).replace(/[^A-Za-z0-9-]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 39);
+  return /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/u.test(login) ? login : null;
+}
+
 /** Run board work for the caller's checkout, or select its device-local repo board for a private add; the github package loads only for that add [C7]. */
 export function actOn(io, work, { privateBoard = false } = {}) {
-  const ctx = personCommandContext(io, { main, ordered });
+  const ctx = context(io);
   if (privateBoard) return import('../../../../../packages/github/index.js').then(({ runPrivateBoard }) => runPrivateBoard(ctx, work, { withBoard, whoAmI,
-    checkoutLeases: CHECKOUT_LEASES, checkoutBoardOnly: CHECKOUT_BOARD_ONLY, relayMachineOwner, relayMachineContext, ...nativeBoardOpeners(io) }));
+    checkoutLeases: CHECKOUT_LEASES, checkoutBoardOnly: CHECKOUT_BOARD_ONLY, owner: localPrivateOwner(), ...nativeBoardOpeners(io) }));
   return withBoard(ctx, (board) => work(ctx, board, whoAmI(ctx, board)));
 }
 

@@ -14,7 +14,7 @@ import { Refused } from '../../../../kernel/browser.js';
  */
 export function remoteRepository(remote, { optional = false } = {}) {
   if (remote.status !== 0 && optional) return null;
-  if (remote.status !== 0) throw new Refused('RELAY_ORIGIN', 'add a GitHub origin remote before running pullboard relay on');
+  if (remote.status !== 0) throw new Refused('RELAY_ORIGIN', 'add a GitHub origin remote first');
   let repository;
   const ssh = /^git@github\.com:([^\s?#]+)$/.exec(remote.stdout);
   if (ssh) repository = ssh[1];
@@ -28,7 +28,7 @@ export function remoteRepository(remote, { optional = false } = {}) {
   repository = repository?.replace(/\.git$/, '');
   if (!repository || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || repository.split('/').some((part) => ['.', '..'].includes(part))) {
     if (optional) return null;
-    throw new Refused('RELAY_ORIGIN', 'origin must name a GitHub owner/repository using HTTPS or git SSH; fix origin and run pullboard relay on');
+    throw new Refused('RELAY_ORIGIN', 'origin must name a GitHub owner/repository using HTTPS or git SSH; fix origin and retry');
   }
   return repository;
 }

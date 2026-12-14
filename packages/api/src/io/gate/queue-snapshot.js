@@ -1,5 +1,5 @@
 /** The gate-queue snapshot a runner's pull claim records: the queued gate jobs, the leases, the runners seen and this serve process's start [C7]. */
-import { store } from './moves.js';
+import * as store from '../../../../store/index.js';
 
 /** When this serve process started: a restart shows in the gate-queue events as a new value. */
 const SERVE_STARTED_AT = Date.now();

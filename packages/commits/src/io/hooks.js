@@ -9,6 +9,7 @@ import {
   spawnSync,
 } from 'node:child_process';
 import { gitExecFileSync } from "../../../git/index.js";
+import { trunkRef } from "../../../git/light.js";
 import { gitBoardDataPush } from "../logic/board.js";
 import { rootTestRefusal } from './listing.js';
 import { hostname } from 'node:os';
@@ -34,6 +35,7 @@ import {
   DOCTRINE_FILE,
   LEGACY_DOCTRINE_FILE,
   loadConfig,
+  trunkRemote,
 } from "../../../config/index.js";
 import { Refused } from "../../../kernel/index.js";
 import { parseCommitMessage } from "../logic/message.js";
@@ -1124,20 +1126,101 @@ export function deletedRowProblems(root, paths) {
  * @param {string} refsText - What git writes on the hook's stdin: one ref update per line.
  * @returns {string[]}
  */
-export function prePushProblems(root, refsText) {
+export function prePushProblems(root, refsText, { published = publishedTrunk } = {}) {
   if (gitBoardDataPush(root, refsText)) return [];
+  // A release tag on the published trunk needs no checkout and no gate: what it names already passed publish (#60).
+  const trunk = memoOnce(() => published(root));
+  const updates = refUpdates(refsText).filter((update) => !ZERO_SHA.test(update.localSha));
+  const verdicts = new Map(updates.filter(isTagUpdate).map((update) => [update, releaseTagProblem(root, update, trunk)]));
+  const rest = updates.filter((update) => verdicts.get(update) !== null);
+  if (updates.length && !rest.length) return [];
   if (tryGit(root, ['diff', '--quiet', 'HEAD']).status !== 0) {
     return ['commit or stash your changes first; the gate must check what you push'];
   }
   const head = git(root, ['rev-parse', 'HEAD']);
   const problems = [];
-  for (const line of refsText.split('\n').filter((entry) => entry.trim())) {
-    const [localRef = '', localSha = ''] = line.split(' ');
-    if (ZERO_SHA.test(localSha)) continue;
-    const commit = git(root, ['rev-parse', `${localSha}^{commit}`]);
-    if (commit !== head) problems.push(`${localRef} is not checked out; switch to it and push from there`);
+  for (const update of rest) {
+    const commit = git(root, ['rev-parse', `${update.localSha}^{commit}`]);
+    // A tag that is no release tag keeps the old rule: it passes only as the checked-out commit, under the gate.
+    if (commit !== head) problems.push(verdicts.get(update) ?? `${update.localRef} is not checked out; switch to it and push from there`);
   }
   return problems;
+}
+
+/**
+ * Whether a push sends only release tags on the published trunk (deletions aside), so pre-push may skip the gate:
+ * the commit each tag names already passed publish's whole proof [C3,#60]. A push with any branch update says no.
+ *
+ * @param {string} root
+ * @param {string} refsText - What git writes on the pre-push hook's stdin.
+ * @param {{ published?: (root: string) => ReturnType<typeof publishedTrunk> }} [options]
+ * @returns {boolean}
+ */
+export function releaseTagsOnly(root, refsText, { published = publishedTrunk } = {}) {
+  const updates = refUpdates(refsText).filter((update) => !ZERO_SHA.test(update.localSha));
+  if (!updates.length || !updates.every(isTagUpdate)) return false;
+  const trunk = memoOnce(() => published(root));
+  return updates.every((update) => releaseTagProblem(root, update, trunk) === null);
+}
+
+/** Git's pre-push lines as updates: local ref and object, remote ref and object. */
+function refUpdates(refsText) {
+  return refsText.split('\n').filter((entry) => entry.trim()).map((line) => {
+    const [localRef = '', localSha = '', remoteRef = '', remoteSha = ''] = line.trim().split(/\s+/u);
+    return { localRef, localSha, remoteRef, remoteSha };
+  });
+}
+
+/** A tag sent to a tag: a tag pushed onto a branch name is a branch update and keeps every branch rule. */
+function isTagUpdate(update) {
+  return update.localRef.startsWith('refs/tags/') && update.remoteRef.startsWith('refs/tags/');
+}
+
+/** Call `read` at most once, on first use. */
+function memoOnce(read) {
+  let done = false, value;
+  return () => { if (!done) { value = read(); done = true; } return value; };
+}
+
+/**
+ * The trunk as the remote has it now: the remote publish pushes to (trunk.remote, else the trunk branch's remote, else
+ * origin), the trunk branch, and the commit the remote names for it, or null when the remote cannot be read [B3,#60].
+ *
+ * @param {string} root
+ * @returns {{ remote: string, branch: string | null, head: string | null }}
+ */
+export function publishedTrunk(root) {
+  const branch = (trunkRef(root) ?? mainCheckout(root)?.branch ?? '').replace(/^refs\/heads\//u, '') || null;
+  const remote = trunkRemote(root) || (branch && tryGit(root, ['config', '--get', `branch.${branch}.remote`]).stdout.trim()) || 'origin';
+  if (!branch) return { remote, branch, head: null };
+  const listed = tryGit(root, ['ls-remote', remote, `refs/heads/${branch}`]);
+  const head = listed.status === 0 ? listed.stdout.split(/\s+/u)[0] || null : null;
+  return { remote, branch, head };
+}
+
+/**
+ * Null when a tag update is a release tag: an annotated tag whose commit the published trunk already contains, so
+ * pushing it sends no unproven code. Otherwise the step that makes it one [C3,#60].
+ *
+ * @param {string} root
+ * @param {{ localRef: string, localSha: string }} update
+ * @param {() => { remote: string, branch: string | null, head: string | null }} trunk
+ * @returns {string | null}
+ */
+function releaseTagProblem(root, update, trunk) {
+  const name = update.localRef;
+  if (tryGit(root, ['cat-file', '-t', update.localSha]).stdout.trim() !== 'tag') {
+    return `${name} is a lightweight tag; tag a published commit with git tag -a <name> -m "<message>" <commit>, then push it`;
+  }
+  const commit = tryGit(root, ['rev-parse', '--verify', '--quiet', `${update.localSha}^{commit}`]).stdout.trim();
+  if (!commit) return `${name} does not tag a commit; tag a published commit with git tag -a`;
+  const { remote, branch, head } = trunk();
+  if (!branch) return `${name} cannot be checked: this repository has no trunk branch; return the main checkout to its trunk`;
+  if (!head) return `${name} cannot be checked: ${remote} has no ${branch} that git ls-remote can read; check the remote, then push the tag again`;
+  if (tryGit(root, ['merge-base', '--is-ancestor', commit, head]).status !== 0) {
+    return `${name} tags ${commit.slice(0, 12)}, which is not on the published ${branch} (${remote} at ${head.slice(0, 12)}); run pullboard publish (and git fetch ${remote}), then push the tag again`;
+  }
+  return null;
 }
 
 /** Whether Git's pre-push updates advance the configured trunk rather than another remote branch. */

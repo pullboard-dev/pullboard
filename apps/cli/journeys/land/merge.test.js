@@ -1,4 +1,4 @@
-/** @pullboard-test-input apps/cli/pullboard.js apps/cli/src/io/generated/docs.js apps/cli/tests/fixtures/move/registry/baseline.json docs/api.md docs/tools/update-docs.js */
+/** @pullboard-test-input apps/cli/pullboard.js apps/cli/src/io/generated/docs.js apps/cli/tests/fixtures/move/registry/baseline.json docs/api.md apps/cli/src/io/generated/update-docs.js */
 /** Real Git conflict inspection and landing share conservative mechanical resolutions [B3,R3,C7]. */
 import { execPath as nodeExecutable } from 'node:process';
 import assert from 'node:assert/strict';
@@ -153,10 +153,10 @@ test('cli.journeys-land-merge.a-valid-javascript-union-is-checked: a valid JavaS
 });
 
 test('cli.journeys-land-merge.a-generated-doc-is-classified-without: a generated doc is classified without executing item code and regenerated only by landing [B3,R3,C7]', () => {
-  // The lifecycle doc is no longer generated (#5309); docs/api.md is, by docs/tools/update-docs.js --print <path>.
+  // The lifecycle doc is no longer generated (#5309); docs/api.md is, by apps/cli/src/io/generated/update-docs.js --print <path>.
   const box = fixture('docs/api.md', generatedApi('old'), generatedApi('left'), generatedApi('right'), {
     'package.json': '{"type":"module"}\n',
-    'docs/tools/update-docs.js': "import {writeFileSync} from 'node:fs'; writeFileSync('executed', 'yes'); process.stdout.write('regenerated\\n');\n",
+    'apps/cli/src/io/generated/update-docs.js': "import {writeFileSync} from 'node:fs'; writeFileSync('executed', 'yes'); process.stdout.write('regenerated\\n');\n",
   });
   // A version-two receipt keeps its recorded meaning, which predates generated-doc resolution.
   inspect(box, [], ['docs/api.md']);

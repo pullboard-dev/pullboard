@@ -1,0 +1,36 @@
+{
+  "cli.io-submit-compose-gate.runner-proves-composed-tree": {
+    "proves": {
+      "specs": [
+        "C7"
+      ],
+      "claim": "With submit.composeOnRunner on, the pulled gate runs the proof on the head composed with main, so a red only the composition has is red at the gate; the receipt names main, head and the composed tree, and the green note says it ran the composition."
+    },
+    "why": "Without it a gate reports green on main while it ran the item's head alone, and the red surfaces only when the reviewer merges main (GitHub #56).",
+    "kind": "journey",
+    "inputs": [
+      "apps/cli/tests/io/submit/compose-gate.test.js",
+      "apps/cli/src/io/submit/pull.js",
+      "apps/cli/src/io/commands/submit.js",
+      "packages/api/src/io/gate.js",
+      "apps/cli/tests/fixtures/pull.js"
+    ]
+  },
+  "cli.io-submit-compose-gate.conflict-refused": {
+    "proves": {
+      "specs": [
+        "C7"
+      ],
+      "claim": "When main and the head conflict, the pulled gate refuses MAIN_NOT_COMPOSED naming both commits and the step to merge main into the item branch."
+    },
+    "why": "A composition that cannot be built must stop at the gate with the builder's next step, not run the head alone (GitHub #56).",
+    "kind": "journey",
+    "inputs": [
+      "apps/cli/tests/io/submit/compose-gate.test.js",
+      "apps/cli/src/io/submit/pull.js",
+      "apps/cli/src/io/commands/submit.js",
+      "packages/api/src/io/gate.js",
+      "apps/cli/tests/fixtures/pull.js"
+    ]
+  }
+}

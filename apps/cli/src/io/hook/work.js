@@ -11,9 +11,9 @@ async function heartbeat() {
 
 /** Dispatch one native CLI command under the worker's own process streams. */
 async function dispatch(args) {
-  const { cli$main: main, launchRelaySender } = await import('../../../index.js');
+  const { cli$main: main } = await import('../../../index.js');
   return main(args, { cwd: process.cwd(), nextActions: false,
-    loadNativeBoard: () => import('../../../../lib/index.js'), hookWorker: HOOK_WORKER, launchRelaySender,
+    loadNativeBoard: () => import('../../../../lib/index.js'), hookWorker: HOOK_WORKER,
     // Heartbeat is an internal observation, not part of the hook's context payload.
     stdout: args[0] === 'heartbeat' ? { write() {} } : process.stdout,
     stderr: process.stderr, stdin: process.stdin });

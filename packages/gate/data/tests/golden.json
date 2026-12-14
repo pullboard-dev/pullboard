@@ -200,22 +200,6 @@
       "msNote": "no recorded run yet"
     },
     {
-      "path": "relay-pair",
-      "file": "apps/cli/journeys/relay/main-pairing.test.js",
-      "specs": [
-        "H1",
-        "H5",
-        "H8",
-        "N26"
-      ],
-      "commands": [
-        "relay on"
-      ],
-      "ms": 93,
-      "msSource": "manifest",
-      "why": "relay on from an SSH shell pairs only after the person confirms in the browser; expiry, cancel and one-use tickets"
-    },
-    {
       "path": "view-open",
       "file": "apps/cli/journeys/view/e2e.test.js",
       "specs": [

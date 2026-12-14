@@ -17,10 +17,6 @@ import {
 import { mainCheckout } from '../../../../../git/index.js';
 import { tryGit } from '../../../../../git/index.js';
 import {
-  relayLinked,
-  relayOperation,
-} from '../../../../../link/index.js';
-import {
   BASELINE_RECEIPT,
   baselineReceiptDirectory,
 } from '../../../../../store/index.js';
@@ -75,15 +71,14 @@ function holdFlag(root, expected, baseline) {
   return missingCheckFiles(expected.command, file => onMain.has(file.replace(/^\.\//u, ''))).length === 0 ? { holdProvesNothing: true } : {};
 }
 
-/** Apply captured data through the same local or linked engine as the original add/edit. */
+/** Apply captured data through the board engine, as the original add/edit did. */
 async function complete(root, receipt, io, services) {
   const args = [receipt.id, { agentId: 'coordinator', expected: receipt.expected, baseline: receipt.baseline,
     ...holdFlag(root, receipt.expected, receipt.baseline) }];
-  return relayLinked(root) ? relayOperation(root, 'completeCheckBaseline', args, io)
-    : withBoard(root, (board) => store.completeCheckBaseline(board, ...args), services);
+  return withBoard(root, (board) => store.completeCheckBaseline(board, ...args), services);
 }
 
-/** Persist a completed observation before attempting relay delivery; retries never rerun its shell. */
+/** Persist a completed observation before delivering it; retries never rerun its shell. */
 function saveReceipt(root, receipt) {
   const directory = locations(root).receipts;
   fs.mkdir(directory, { recursive: true, mode: 0o700 });
@@ -221,18 +216,7 @@ export async function runCheckBaselineWorker(root, id, request, services) {
   const file = saveReceipt(root, receipt);
   const io = {
     openBoard: services.openBoard, nativeBoardPorts: services.nativeBoardPorts,
-    withOutboxGuard: services.withOutboxGuard,
-    replayConflictRecord: services.replayConflictRecord,
-    remoteBoardMissing: services.remoteBoardMissing,
-    uncertainUploadFailure: services.uncertainUploadFailure,
-    decideUncertainBaseline: services.decideUncertainBaseline,
-    checkpointPublisher: services.checkpointPublisher,
-    relayOrdering: services.relayOrdering,
-    checkpointInBackground: services.checkpointInBackground,
-    scheduleCheckpoint: services.scheduleCheckpoint,
-    requestCheckpointCheck: services.requestCheckpointCheck, checkpointWorker: services.checkpointWorker,
-    outboxPolicy: services.outboxPolicy, outboxFields: services.outboxFields, flushOutbox: services.flushOutbox, queueMove: services.queueMove, outboxHasPendingCreatedItem: services.outboxHasPendingCreatedItem,
-    /** Discard normal relay prose in the detached worker. */
+    /** Discard normal prose in the detached worker. */
     say() {},
     /** Retain delivery failures in the receipt rather than an abandoned terminal stream. */
     err() {},

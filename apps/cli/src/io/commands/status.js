@@ -1,6 +1,5 @@
-import { localDependencyIds } from '../../../../../packages/items/light.js';
-import { environmentAdapter } from '../../../../../packages/env/index.js';
-import { dependencyLabel } from '../../../../../packages/items/light.js';
+import { localDependencyIds } from '../../../../../packages/items/browser.js';
+import { dependencyLabel } from '../../../../../packages/items/browser.js';
 import { itemFileCollisions } from '../../../../../packages/items/light.js';
 import { allItemsNeedingRescope } from '../../../../../packages/store/light.js';
 import { readCapacity } from '../../../../../packages/stats/light.js';
@@ -14,7 +13,6 @@ import { lineSettings } from '../../../../../packages/state/light.js';
 import { routingCapacity } from '../../../../../packages/queue/light.js';
 import { foreignBlockers } from '../../../../../packages/items/light.js';
 import { readReceivedBoardState } from '../../../../../packages/store/light.js';
-import { relayMachineDirectory } from '../../../../../packages/store/light.js';
 import { submitHandoff } from '../../../../../packages/store/light.js';
 import { readThinCommands } from '../../../../../packages/config/light.js';
 import { withBoardRead } from '../board/read.js';
@@ -31,16 +29,11 @@ import { statusLines } from '../../logic/status/render.js';
 import { landWhy } from '../../../../../packages/landing/light.js';
 import { landingLine } from '../../../../../packages/landing/light.js';
 import { identifyCaller } from '../read.js';
-import { relayStateExists } from '../../../../../packages/store/light.js';
 import { fileURLToPath } from 'node:url';
 import {
   productLine,
   productSummaries,
 } from '../../../../../packages/spec/index.js';
-import { originRepository } from '../../../../../packages/seats/light.js';
-import {
-  signingLine,
-} from '../../../../../packages/person/light.js';
 import {
   context,
   span,
@@ -85,12 +78,8 @@ export async function run(io, { values }) {
   let thinStatus = null;
   if (readThinCommands()) await (await import('../status/thin.js')).thinStatusFacts({ cwd: ctx.info.root, clock: ctx.clock })
     .then(facts => { thinStatus = facts; });
-  const hasRelayState = relayStateExists(ctx.info.commonDir);
-  if (hasRelayState) await io.prepareProcessPorts?.();
-  const relay = hasRelayState ? (({ relayLinked, relayStatus }) => ({ relayLinked, relayStatus }))(await import('../../../../../packages/link/index.js')) : null;
-  const unlinkedRelayStatus = hasRelayState ? null : (await import('../../../../../packages/link/index.js')).unlinkedRelayStatus;
-  const environment = hasRelayState && environmentAdapter().has('PULLBOARD_RELAY_TOKEN')
-    ? (({ environmentAgent }) => ({ environmentAgent }))(await import('../../../../../packages/link/index.js')) : null;
+  // A board once linked to the relay keeps its link file; status says once that the relay is gone [P2].
+  const relayRemoved = fs.exists(store.relayLinkFile(ctx.info.commonDir));
   // One fallback reclaim pass before answering: a gate job stalled by a dead dispatcher moves one step (DJ15).
   const reclaim = await fallbackReclaim(ctx, 'status');
   let landing = null;
@@ -101,8 +90,7 @@ export async function run(io, { values }) {
   const adaptiveBatch = adaptiveBatchEnabled();
   const adaptiveBatchLine = adaptiveBatch ? (await import('../landing/adaptive.js')).adaptiveBatchLine : null;
   const summary = await withBoardRead(ctx, async (board, readers) => {
-    const me = identifyCaller(ctx, board, { environmentAgent: environment?.environmentAgent ?? (() => null),
-      relayLinked: relay?.relayLinked ?? (() => false) }, readers);
+    const me = identifyCaller(ctx, board, {}, readers);
     const mine = store.itemsInStatus(board, 'claimed', me.id);
     const agents = store.listAgents(board);
     const presenceCounts = { live: 0, idle: 0, gone: 0 };
@@ -119,21 +107,15 @@ export async function run(io, { values }) {
     const needsRescope = allItemsNeedingRescope(board);
     const { personNeedsSummary } = await import('../../../../view/needs.js');
     const approvalState = personNeedsSummary(ctx.info.root, { board, config: ctx.config, agents, doctrine: ctx.doctrine });
-    const person = board.db.prepare("SELECT 1 FROM event WHERE event_kind='person_signing' LIMIT 1").get()
-      ? { signed: (await import('../../../../../packages/person/index.js')).personSigning(board).signed } : { signed: false };
     landing = landWhy(board, ctx.clock.now());
     clock = statusClock(board, store.readBoardMeta);
     batchLine = adaptiveBatchLine?.(board, adaptiveBatch) ?? null;
     const capacity = readyBuffer(routingCapacity(board, agents, (blockedBoard, item) => statusForeignBlockers(blockedBoard, item, store.readReceivedBoardState), { ...store, localDependencyIds, dependencyLabel, itemFileCollisions, lineSettings }), store.withLocalSeatPresence(board, agents));
     const reviewQueue = { ...store.reviewQueue(board), ...store.reviewQueueBreakdown(board) };
     const capacityForecast = eligibleRecommendation(readCapacity(board, undefined, { currentProofCounters, proofCounter }), capacity.readyItems, reviewQueue.pending);
-    return { noRunnerGates: store.listItems(board).filter(item => item.item_gate_runner === 'none').map(item => item.item_id), stalledGates: stalledGates(board.db), needsRescope, me, mine, claimHealth: Object.fromEntries(claimHealthProjection(observedStaleState)), person, agents, presenceCounts, capacity, capacityForecast, usefulBuilders: thinStatus || statusShowUsefulBuilders() ? readMaxUsefulBuilders(board.db, ctx.clock.now()) : null, staleState, ruleCounts: ruleProofCounts(ctx.info.root, board, approvalState.spec), needs: approvalState.needs, specApprovalBaseline: approvalState.specApprovalBaseline, specApprovalEvidenceErrors: approvalState.specApprovalEvidenceErrors, stats: store.stats(board), reviewQueue, unread: store.unreadCount(board, me.id), relay: relay ? relay.relayStatus(ctx.info.root, io) : unlinkedRelayStatus(),
+    return { noRunnerGates: store.listItems(board).filter(item => item.item_gate_runner === 'none').map(item => item.item_id), stalledGates: stalledGates(board.db), needsRescope, me, mine, claimHealth: Object.fromEntries(claimHealthProjection(observedStaleState)), agents, presenceCounts, capacity, capacityForecast, usefulBuilders: thinStatus || statusShowUsefulBuilders() ? readMaxUsefulBuilders(board.db, ctx.clock.now()) : null, staleState, ruleCounts: ruleProofCounts(ctx.info.root, board, approvalState.spec), needs: approvalState.needs, specApprovalBaseline: approvalState.specApprovalBaseline, specApprovalEvidenceErrors: approvalState.specApprovalEvidenceErrors, stats: store.stats(board), reviewQueue, unread: store.unreadCount(board, me.id), ...(relayRemoved ? { relayRemoved } : {}),
       submitInvariantProposals: submitInvariantProposals(store.submitInvariantEvents(board, ctx.config), ctx.config) };
   });
-  if (!summary.relay.linked && fs.exists(relayMachineDirectory())) {
-    const exclusion = (await import('../../../../../packages/link/index.js')).relayExclusion(ctx.info.root);
-    if (exclusion) Object.assign(summary.relay, { excluded: true, exclusion });
-  }
   summary.reclaim = reclaim;
   summary.staffing = staffingSeats({ ready: summary.capacity.readyItems, maxUseful: summary.usefulBuilders?.max ?? null });
   summary.landingBatch = batchLine;
@@ -152,10 +134,8 @@ export async function run(io, { values }) {
     io.result(summary);
     return 0;
   }
-  if (!thinStatus && (hasRelayState || summary.relay.excluded)) for (const line of (await import('../../../../../packages/link/index.js')).briefLines(summary.relay, (({ describeMove, refusalLine }) => ({ describeMove, refusalLine }))(await import('../../../../../packages/outbox/index.js')))) io.say(line);
-  const originHint = !summary.relay.linked && !originRepository(ctx.info.root, { optional: true });
-  const format = { capacityLines, usefulBuilderLines, staffingLines, signingLine, staleStateLine: store.staleStateLine, runnerDeadlineLine, submitInvariantLine, diskLines };
-  const lines = statusLines(summary, { all: values.all, reviewQueue: reviewQueueLine(ctx, summary.reviewQueue, span), landing: landingLine(landing), originHint, format });
+  const format = { capacityLines, usefulBuilderLines, staffingLines, staleStateLine: store.staleStateLine, runnerDeadlineLine, submitInvariantLine, diskLines };
+  const lines = statusLines(summary, { all: values.all, reviewQueue: reviewQueueLine(ctx, summary.reviewQueue, span), landing: landingLine(landing), format });
   const thinSections = line => line.startsWith('board:') || line.startsWith('verdicts:')
     || line.startsWith('review queue:') || line.startsWith('landing:')
     || line.startsWith('ready buffer:') || line.startsWith('capacity:')

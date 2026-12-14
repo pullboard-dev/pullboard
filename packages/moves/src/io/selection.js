@@ -53,7 +53,6 @@ import { Refused } from '../../../kernel/index.js';
 import { nextReview } from '../../../verify/index.js';
 import { forcedLandedUnreviewed } from '../../../verify/index.js';
 import { ownSessionReviews } from '../../../verify/index.js';
-import { relayLinked } from '../../../link/index.js';
 import { criterionFreezer } from './freezer.js';
 
 /** The refusals next passes over, as it does a bar that cannot be built: the unbuildable codes, and a bar naming paths no lane owns, which claim by id still refuses [C7,#11862]. */
@@ -536,7 +535,7 @@ function nextPick(ctx, board, values, ports) {
     familyPolicy: ctx.config.verify.family, starveMinutes: ctx.config.review?.starveMinutes ?? 5, ratio: ctx.config.verify.reviewRatio, runnable: values.runnable, routes: values.routes,
     observeIdle: values.observeIdle, omitIds: values.omitIds ?? [], skipIds: ownSessionReviews(ctx.info, board, agentSessionDigest(), { listItems: store.listItems }), priority: mainRedReviewItems(ctx.info.root, board) });
   // One offer serves both checks: a mandatory first review is what the full offer returns first (#2978).
-  const found = relayLinked(ctx.info.root) ? store.withVerifierStanding(board, { root: true }, findOffer) : findOffer();
+  const found = findOffer();
   // laneMode off: this seat's lane is only its label, so every lane's items are its own and next never moves it [C7,#8906].
   const laneOff = ctx.config.laneMode === 'off' && !ctx.info.isMain;
   const ownClaim = items.find(item => item.item_status === 'claimed' && item.item_owner === me.id && !(values.omitIds ?? []).includes(item.item_id) && !awaitingGateOrReview(board, item)
@@ -572,7 +571,7 @@ function nextPick(ctx, board, values, ports) {
   const reworks = own.item ? [] : builderRework(board, items, agents, me);
   const otherLanes = laneNames(ctx.config).filter(lane => lane !== COORDINATOR && lane !== me.lane);
   // An item its own lane gave back for re-scope is left out of every move target, as it would be once the seat is there: a move to it ends with nothing to claim [C7,#12090].
-  const elsewhere = own.item || laneOff || ctx.info.isMain || ctx.io.personChannel === 'view' || ctx.io.personRequest ? null : store.nextFor(board, { ...selection,
+  const elsewhere = own.item || laneOff || ctx.info.isMain || ctx.io.personChannel === 'view' ? null : store.nextFor(board, { ...selection,
     omitIds: [...selection.omitIds, ...reworks.map(entry => entry.item_id), ...otherLanes.flatMap(lane => store.itemsNeedingRescope(board, lane, me.route).map(row => row.id))], lanes: otherLanes });
   const picked = elsewhere?.item ? elsewhere : own;
   const { item, reasons, shared, lightReserved } = picked;
@@ -585,7 +584,7 @@ function nextPick(ctx, board, values, ports) {
     policy: ctx.config.verify.policy, familyPolicy: ctx.config.verify.family, runnable: values.runnable, routes: values.routes,
     omitIds: values.omitIds ?? [], skipIds: ownSessionReviews(ctx.info, board, agentSessionDigest(), { listItems: store.listItems }), focusOnly: true });
   const focusedReview = focus && !held && !values.build
-    ? relayLinked(ctx.info.root) ? store.withVerifierStanding(board, { root: true }, findFocusedReview) : findFocusedReview() : null;
+    ? findFocusedReview() : null;
   const focusOffer = focusedReview?.item && focus.ids.has(focusedReview.item.item_id)
     ? { item: focusedReview.item, queue: store.reviewQueue(board), ratio: ctx.config.verify.reviewRatio } : null;
   const selectedOffer = focusOffer ?? offer;

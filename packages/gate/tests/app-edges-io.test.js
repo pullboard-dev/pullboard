@@ -22,14 +22,14 @@ test('gate.app-edges-io.ceiling-holds-packageapps-row-registry: clause 1: the ce
 
 test('gate.app-edges-io.cli-static-entry-owns-app: clause 1: the CLI static entry owns the app paths and the spec-check command it hands in [C7]', () => {
   const entry = read('apps/cli/src/io/static/checks.js');
-  for (const path of ['apps/cli/src/logic/help.js', 'apps/relay/src/io/deploy', 'apps/cli/index.js']) assert.ok(entry.includes(`'${path}'`), path);
+  for (const path of ['apps/cli/src/logic/help.js', 'apps/cli/index.js']) assert.ok(entry.includes(`'${path}'`), path);
   assert.match(entry, /specCheck: Object\.freeze\(\['apps\/cli\/pullboard\.js', 'spec', 'check'\]\)/u);
   assert.match(entry, /const scope = \{ changed: [^}]*apps: JSON\.parse/u);
   assert.match(entry, /runStaticTreeRegistry\(process\.argv\[1\], scope\)/u);
 });
 
 test('gate.app-edges-io.class-needs-app-paths-handed: clause 1: a class that needs app paths and is handed none fails loudly instead of passing [C7]', () => {
-  for (const name of ['relay-boundary', 'prose-commands']) {
+  for (const name of ['prose-commands']) {
     const check = STATIC_TREE_CHECKS.find(row => row.name === name);
     assert.match(check.run('/nowhere', [], { cache: () => ({}) })[0], /the caller passed no app paths/u, name);
   }

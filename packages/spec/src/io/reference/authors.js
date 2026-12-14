@@ -19,7 +19,7 @@ function newAcknowledgements(brief, previous = '') {
 /** Authorize public acknowledgement through the same authenticated person channels as outside approval. */
 export function referenceAuthority(ctx, actor, brief, previous = '', { requirePersonChannel } = {}) {
   if (!newAcknowledgements(brief, previous)) return undefined;
-  if (ctx.io.personRequest?.phase !== 'execute') requirePersonChannel(ctx.io.personChannel);
+  requirePersonChannel(ctx.io.personChannel);
   if (!ctx.info.isMain || actor !== 'coordinator') throw new Refused('B26_PERSON_CHANNEL', 'the person acknowledges an outside reference from the main checkout or its authenticated view; leave the reference unhandled for triage.');
   return 'person';
 }

@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
+import { releaseArchive } from '../../gate/tests/fixtures/release/archive.js';
 import { unpackRelease } from '../../gate/tests/fixtures/release/archive.js';
 
 const ROOT = resolve(import.meta.dirname, '../../..');
@@ -29,8 +30,10 @@ test('git.archive.early-tar-stop: an old release unpacks even when tar stops rea
   const tar = join(stub, 'tar');
   writeFileSync(tar, '#!/bin/sh\nhead -c 512 >/dev/null\nexit 0\n', { mode: 0o700 });
   chmodSync(tar, 0o700);
-  const archive = spawnSync('git', ['archive', 'v0.8.3'], { cwd: ROOT, maxBuffer: 32 * 1024 * 1024 });
-  assert.equal(archive.status, 0, archive.stderr?.toString());
+  // The committed release fixture, so a checkout with no tags or history still holds v0.8.3.
+  const archiveFile = join(directory, 'v0.8.3.tar');
+  releaseArchive('v0.8.3', archiveFile);
+  const archive = { stdout: readFileSync(archiveFile) };
   assert.ok(archive.stdout.length > 512, 'the release archive exceeds the stand-in tar read limit');
 
   const oldPipeline = spawnSync('tar', ['-x', '-C', early], {

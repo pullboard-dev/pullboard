@@ -20,6 +20,59 @@ function markBusy(file) {
   try { fs.writeFile(`${file}.busy`, ''); } catch { /* best-effort display cache */ }
 }
 
+/** SQLite's primary result code of a node:sqlite error (the low byte of its extended code), or null. */
+function sqlitePrimaryCode(error) {
+  return Number.isInteger(error?.errcode) ? error.errcode & 0xff : null;
+}
+
+/** Whether a sidecar error is lock contention, the one failure a presence read waits out with its last known rows. */
+function presenceBusy(error) {
+  return sqlitePrimaryCode(error) === 5 || error?.code === 'SQLITE_BUSY';
+}
+
+/** Whether a sidecar error is SQLITE_READONLY: on a read-only connection, a hot journal it may not roll back. */
+function presenceReadOnly(error) {
+  return sqlitePrimaryCode(error) === 8;
+}
+
+/**
+ * Roll back a hot journal on the presence sidecar: one read-write open that reads the schema, which is when SQLite
+ * replays the journal. Why: a writer killed mid-transaction leaves the journal, and a read-only connection cannot
+ * replay it (SQLITE_READONLY_ROLLBACK), so every read-only read failed until someone opened the file read-write
+ * [P7,#41]. The journal is never deleted, which would keep a half-written page; only the sidecar is opened
+ * read-write here, never the board.
+ */
+function recoverPresenceSidecar(file, busyTimeoutMs) {
+  const db = new DatabaseSync(file);
+  try {
+    db.exec(`PRAGMA busy_timeout=${busyTimeoutMs}`);
+    db.prepare('SELECT count(*) AS n FROM sqlite_master').get();
+  } finally { db.close(); }
+}
+
+/**
+ * Run `read` on a read-only connection to the presence sidecar at `file` and return its result. When the read meets
+ * a hot journal, roll it back once and read again; any other error, or a second refusal, is thrown [P7,#41].
+ * @template T
+ * @param {string} file - the board's `.presence.sqlite` sidecar; it must exist.
+ * @param {(db: DatabaseSync) => T} read
+ * @param {number} [busyTimeoutMs]
+ * @returns {T}
+ */
+export function readPresenceSidecar(file, read, busyTimeoutMs = PRESENCE_BUSY_TIMEOUT_MS) {
+  for (let attempt = 0; ; attempt += 1) {
+    let db;
+    try {
+      db = new DatabaseSync(file, { readOnly: true });
+      db.exec(`PRAGMA busy_timeout=${busyTimeoutMs}`);
+      return read(db);
+    } catch (error) {
+      if (attempt > 0 || !presenceReadOnly(error)) throw error;
+    } finally { db?.close(); }
+    recoverPresenceSidecar(file, busyTimeoutMs);
+  }
+}
+
 const LOCAL_TABLE = 'heartbeat';
 const IMPORTED_TABLE = 'imported_heartbeat';
 
@@ -58,16 +111,14 @@ function observationIsFresh(at, now) {
   return Number.isFinite(elapsed) && elapsed >= 0 && elapsed < HEARTBEAT_INTERVAL_MS;
 }
 
-/** Read one existing observation without opening a writer or creating any sidecar schema. */
+/** Read one existing observation without creating any sidecar schema; only a hot journal is rolled back [P7,#41]. */
 function persistedObservation(file, key) {
   if (!fs.exists(file)) return null;
-  const db = new DatabaseSync(file, { readOnly: true });
-  try {
-    db.exec('PRAGMA busy_timeout=250');
+  return readPresenceSidecar(file, db => {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='heartbeat'").get()) return null;
     const at = db.prepare('SELECT at FROM heartbeat WHERE seat=?').get(key)?.at ?? null;
     return validHeartbeatAt(at) ? at : null;
-  } finally { db.close(); }
+  });
 }
 
 /** Observe authenticated activity, persisting at most once per seat/minute, never as a shared move. */
@@ -97,7 +148,8 @@ export function heartbeatSeat(board, id) {
       return true;
     } finally { db.close(); }
   } catch (error) {
-    if ((Number.isInteger(error?.errcode) ? error.errcode & 0xff : null) !== 5 && error?.code !== 'SQLITE_BUSY') throw error;
+    // A sidecar that stays read-only after recovery (say, a file this user cannot write) is a cache miss, like a lock.
+    if (!presenceBusy(error) && !presenceReadOnly(error)) throw error;
     memory.busyUntil.set('write', Date.now() + PRESENCE_BUSY_BACKOFF_MS);
     markBusy(file);
     return true;
@@ -134,24 +186,21 @@ function observationRows(board, table, kind) {
   if (Date.now() < (cached.busyUntil.get(kind) ?? 0)) return cached[kind];
   if (!fs.exists(file)) { cached[kind] = new Map(); return cached[kind]; }
   if (busyRecently(file)) return busyRows(cached, kind);
-  let db;
   try {
-    db = new DatabaseSync(file, { readOnly: true });
-    db.exec(`PRAGMA busy_timeout=${PRESENCE_BUSY_TIMEOUT_MS}`);
-    const rows = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)
+    const rows = readPresenceSidecar(file, db => (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)
       ? new Map(db.prepare(`SELECT seat,at FROM ${table}`).all()
-        .filter(row => validHeartbeatAt(row.at)).map(row => [row.seat, row.at])) : new Map();
+        .filter(row => validHeartbeatAt(row.at)).map(row => [row.seat, row.at])) : new Map()));
     cached[kind] = rows;
     cached.warned.delete(kind);
     cached.busyUntil.delete(kind);
     fs.rm(`${file}.busy`, { force: true });
     return rows;
   } catch (error) {
-    const sqliteCode = Number.isInteger(error.errcode) ? error.errcode & 0xff : null;
-    if (sqliteCode !== 5 && error.code !== 'SQLITE_BUSY') throw error;
+    // A hot journal that could not be rolled back keeps the last known rows too, so no command fails on it [P7,#41].
+    if (!presenceBusy(error) && !presenceReadOnly(error)) throw error;
     markBusy(file);
     return busyRows(cached, kind);
-  } finally { db?.close(); }
+  }
 }
 
 /** Read only the machine-local heartbeat rows used for local activity and throttling. */

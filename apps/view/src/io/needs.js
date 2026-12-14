@@ -1,4 +1,3 @@
-import { verifiedPasskeyRowDecision } from '../../../../packages/person/index.js';
 import { resumeRigorCounters } from '../../../../packages/rigor/index.js';
 /** Read the existing shared board projection with current unapplied person decisions [N26,A9]. */
 import { join } from 'node:path';
@@ -21,14 +20,14 @@ import { recentBlocks } from '../logic/needs/summary.js';
 import { resumeNeedsWith } from '../logic/resume.js';
 export { recentBlocks } from '../logic/needs/summary.js';
 
-/** The status obligations with this machine's passkey decision bound in. */
+/** The status obligations. */
 export function personNeedsSummary(root, options) {
-  return personNeedsSummaryWith(root, options, verifiedPasskeyRowDecision);
+  return personNeedsSummaryWith(root, options);
 }
 
-/** Resume's obligations with this machine's passkey decision bound in. */
+/** Resume's obligations. */
 export function resumeNeeds(root, options) {
-  return resumeNeedsWith(root, options, verifiedPasskeyRowDecision);
+  return resumeNeedsWith(root, options);
 }
 import {
   projectSpecApprovals,
@@ -47,7 +46,7 @@ export function personNeedsState(root, { board: providedBoard = null, includeRig
   try {
     const decisions = store.rowDecisions(board);
     const config = loadConfig(root);
-    const state = projectSpecApprovals(projectFit(pendingFit(info.commonDir), projectRowDecisions(decisions, projectState(root, { board }))), specApprovalState(root, { board, config }, { store, verifiedPasskeyRowDecision }));
+    const state = projectSpecApprovals(projectFit(pendingFit(info.commonDir), projectRowDecisions(decisions, projectState(root, { board }))), specApprovalState(root, { board, config }, { store }));
     const rows = projectRowDecisions(decisions, { root, spec: loadSpec(root, config).rows, practice: loadDoctrine(root, config).rows });
     const drafts = store.rowDrafts(board);
     const rigorDrafts = rigorDraftNeeds(rows, drafts, decisions);

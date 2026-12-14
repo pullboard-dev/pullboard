@@ -123,7 +123,6 @@ export const NOT_MOVES = {
   SHORT_SLOT_FULL_SUITE: 'a short gate lease is reused only by nested work that names its test files',
   BROWSER_SLOT_REQUIRED: 'browser capacity must be held before a nested browser command can run',
   NO_AGENT: 'a linked coordinator must already be registered before an item move',
-  REMOTE_COORDINATOR_MODEL: 'a linked replica cannot redeclare the coordinator model; use the coordinator checkout',
   EVENT_LOG_VERSION: 'the local board format is checked before opening it for an item move',
   BOARD_BUSY: 'the board connection is opened or read before an item move can begin',
   NO_ELIGIBLE_REVIEWER: 'the submit command checks, before any item move, that some active seat could review a strict item; the move itself decides nothing new',
@@ -132,6 +131,4 @@ export const NOT_MOVES = {
   CHECKOUT_SESSION: 'the checkout-local session binding is readable before any item move',
   CHECKOUT_BUSY: 'a hook gives up waiting for a checkout another command holds, before any item move',
   UNMERGED_SCHEMA: 'shared-board schema compatibility checked before a command opens the database',
-  PERSON_SIGNED: 'a person-only move on a board that signs person moves needs a passkey; no item move is person-only',
-  PERSON_SIGNING_CORRUPT: 'the stored relay key is read when a command fetches the relay\'s authority, before any move; it is no item lifecycle rule',
 };

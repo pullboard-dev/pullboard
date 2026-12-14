@@ -80,13 +80,15 @@ export async function fixture(t, { enabled = true, result = 'green', companion =
   writeFileSync(script, [
     "const fs = require('node:fs'); const cp = require('node:child_process');",
     "const value = fs.existsSync('web/snapshot.txt') ? fs.readFileSync('web/snapshot.txt', 'utf8').trim() : 'base';",
+    // The executed commit and its parents: a runner that composes main with the head runs a composition whose last parent is that head.
+    "const checkedOut = () => ({ head: cp.execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(), parents: cp.execFileSync('git',['rev-parse','HEAD^@'],{encoding:'utf8'}).trim().split('\\n').filter(Boolean) });",
     `if (fs.existsSync(${JSON.stringify(armed)}) && value !== 'base') {`,
-    ` fs.appendFileSync(${JSON.stringify(started)}, JSON.stringify({value, head:cp.execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()})+'\\n');`,
+    ` fs.appendFileSync(${JSON.stringify(started)}, JSON.stringify({value, ...checkedOut()})+'\\n');`,
     ...(companion ? [" if (fs.readFileSync('api/companion.txt','utf8') !== 'required\\n') throw Error('required companion missing');"] : []),
     ' const deadline = Date.now() + 120000;',
     ` while (!fs.existsSync(${JSON.stringify(release)})) { if (Date.now() > deadline) throw Error('fixture release never arrived'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20); }`,
     " if (fs.readFileSync('web/snapshot.txt','utf8').trim() !== value) throw Error('captured source changed after builder moved');",
-    ` fs.appendFileSync(${JSON.stringify(finished)}, JSON.stringify({value, head:cp.execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()})+'\\n');`,
+    ` fs.appendFileSync(${JSON.stringify(finished)}, JSON.stringify({value, ...checkedOut()})+'\\n');`,
     " if (value === 'red') process.exitCode = 1;",
     '}',
   ].join('\n'));

@@ -1,13 +1,13 @@
-/** API v1's shared HTTP boundary; local and relay adapters supply the same board operations (A2). */
+/** API v1's shared HTTP boundary; the local adapter supplies the board operations (A2). */
 import { createHash } from 'node:crypto';
 import { fileSystemAdapter } from '../../../fs/index.js';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import { Refused } from '../../../kernel/index.js';
-import { relayStorage } from '../../../link/index.js';
 import { withGitFacts } from '../../../git/index.js';
-import { PAIR_PACKAGE_BODY_BYTES } from '../../../link/index.js';
+/** The largest request body any API call takes: one move or request, never a whole board. */
+const MAX_BODY_BYTES = 120_000_000;
 
 const fs = fileSystemAdapter();
 
@@ -20,8 +20,6 @@ function refusalFor(refusalDocument, error) {
   // The body stays generic, but whoever runs the service needs the cause: log the original message and stack before answering.
   if (!(error instanceof Refused)) process.stderr.write(`pullboard service error: ${error?.stack ?? String(error)}\n`);
   const document = refusalDocument(error instanceof Refused ? error : new Refused('SERVICE_ERROR', 'the board service could not complete the call; retry or check the service'));
-  const storage = error instanceof Refused && error.code === 'ACCOUNT_STORAGE_LIMIT' ? relayStorage(error.storage) : null;
-  if (storage) document.error.storage = storage;
   const size = error instanceof Refused && error.code === 'MOVE_TOO_LARGE' ? error.moveLimit : null;
   if (Number.isSafeInteger(size?.moveBytes) && Number.isSafeInteger(size?.limit) && size.limit > 0 && size.moveBytes > size.limit) {
     document.error.moveLimit = { moveBytes: size.moveBytes, limit: size.limit };
@@ -86,14 +84,12 @@ function acceptsGzip(header) {
 }
 
 /**
- * Read a bounded JSON object, draining oversize requests so a refusal reaches the caller. An upload (uploadRefusal)
- * answers an oversize body with the structured BAD_UPLOAD size refusal: the measured bytes and the stated limit, so the
- * machine can name the board instead of waiting on a plain BAD_REQUEST (#1196). A move (moveRefusal) answers an oversize
+ * Read a bounded JSON object, draining oversize requests so a refusal reaches the caller. A move (moveRefusal) answers an oversize
  * body with the structured MOVE_TOO_LARGE refusal: the move's measured bytes and the stated limit, so the sender can park
  * it and name the recovery instead of retrying a move that can never fit (#6696).
  */
-async function readBody(req, { maxBytes = BODY_BYTES, uploadRefusal = false, moveRefusal = false } = {}) {
-  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > PAIR_PACKAGE_BODY_BYTES) throw new TypeError('API body limit needs a positive safe integer within the shared request limit');
+async function readBody(req, { maxBytes = BODY_BYTES, moveRefusal = false } = {}) {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_BODY_BYTES) throw new TypeError('API body limit needs a positive safe integer within the shared request limit');
   if (!/^application\/json(?:\s*;|$)/i.test(String(req.headers['content-type'] ?? ''))) throw new Refused('BAD_REQUEST', 'send an application/json object as the request body');
   const chunks = [];
   let size = 0;
@@ -101,13 +97,8 @@ async function readBody(req, { maxBytes = BODY_BYTES, uploadRefusal = false, mov
     size += chunk.length;
     if (size <= maxBytes) chunks.push(chunk);
   }
-  if (size > maxBytes && uploadRefusal) {
-    const error = new Refused('BAD_UPLOAD', 'the upload body exceeds the relay limit; send a smaller snapshot');
-    error.snapshotLimit = { sealedBytes: size, limit: maxBytes };
-    throw error;
-  }
   if (size > maxBytes && moveRefusal) {
-    const error = new Refused('MOVE_TOO_LARGE', `this move is ${size} bytes, over the relay limit of ${maxBytes} bytes`);
+    const error = new Refused('MOVE_TOO_LARGE', `this move is ${size} bytes, over the board's move limit of ${maxBytes} bytes`);
     error.moveLimit = { moveBytes: size, limit: maxBytes };
     throw error;
   }
@@ -328,7 +319,7 @@ export function createApiHandler(adapter, { pollMs = 200, tagState = false, body
     try {
       let url;
       try { url = new URL(req.url ?? '/', 'http://127.0.0.1'); } catch { throw new Refused('BAD_REQUEST', 'use a valid path under /api/v1/boards'); }
-      const route = /^\/api\/v1\/boards\/([^/]+)\/(state|finished|summary|events|moves|requests|code|tokens|items|cost-analytics|jobs)$/.exec(url.pathname);
+      const route = /^\/api\/v1\/boards\/([^/]+)\/(state|finished|summary|events|moves|requests|code|items|cost-analytics|jobs)$/.exec(url.pathname);
       const shoutRoute = /^\/api\/v1\/boards\/([^/]+)\/shouts\/([^/]+)$/.exec(url.pathname);
       const proofRoute = /^\/api\/v1\/boards\/([^/]+)\/proofs\/([^/]+)$/.exec(url.pathname);
       const itemRoute = /^\/api\/v1\/boards\/([^/]+)\/items\/([^/]+)$/.exec(url.pathname);
@@ -430,19 +421,6 @@ export function createApiHandler(adapter, { pollMs = 200, tagState = false, body
         return json(res, 200, { shout: await adapter.shout(board, Number(rawId), who) });
       }
       if (shoutRoute) throw new Refused('BAD_REQUEST', 'read an addressed shout with GET; use a board move to create or answer shouts');
-      if (route[2] === 'tokens') {
-        if (typeof adapter.tokens !== 'function' || typeof adapter.revokeToken !== 'function') {
-          throw new Refused('TOKENS_NOT_AVAILABLE', "manage this board's agent tokens in its local view or signed-in relay account");
-        }
-        if (req.method === 'GET') return json(res, 200, { tokens: await adapter.tokens(board, who) });
-        if (req.method === 'POST') {
-          const body = await readBody(req);
-          if (Object.keys(body).some((key) => key !== 'id') || typeof body.id !== 'string') {
-            throw new Refused('BAD_REQUEST', "token revocation takes only the opaque id from this board's token list");
-          }
-          return json(res, 200, await adapter.revokeToken(board, body.id, who));
-        }
-      }
       if (req.method === 'GET' && route[2] === 'state') {
         const seen = url.searchParams.has('seen') ? seenCursor(url.searchParams.get('seen')) : null;
         const options = { detail: stateDetail(url.searchParams.get('detail')) };
@@ -556,13 +534,11 @@ export function applyStateDelta(state, delta) {
   return next;
 }
 
-/** Choose the same HTTP refusal class for local and sealed relay adapters. */
+/** Choose the HTTP refusal class for a board API refusal. */
 export function apiStatus(error) {
-  if (error instanceof Refused && error.code === 'ACCOUNT_STORAGE_LIMIT') return 507;
-  return { RELAY_BOARD_DELETED: 410, AUTH_REQUIRED: 401, DEVICE_REVOKED: 403, TOKEN_BOARD: 403, API_ORIGIN: 403, BAD_ORIGIN: 403, WRITE_REQUIRED: 403, HUMAN_REQUIRED: 403, NO_REPO_ACCESS: 403, NO_BOARD: 404, NO_SHOUT: 404, BOARD_NOT_LINKED: 404, NO_SNAPSHOT: 404, BASELINE_EXISTS: 412, SNAPSHOT_REQUIRED: 409, SEQUENCE_REPEAT: 409, SEQUENCE_GAP: 409, API_BUSY: 503, BOARD_BUSY: 503, JOB_WRITE_TIMEOUT: 503, API_WORKER_FAILED: 503, API_CALL_TIMEOUT: 503, API_CLOSED: 503, GITHUB_UNAVAILABLE: 503, GITHUB_RATE_LIMITED: 429 }[error.code] ?? (error instanceof Refused ? 400 : 500);
+  return { AUTH_REQUIRED: 401, API_ORIGIN: 403, BAD_ORIGIN: 403, WRITE_REQUIRED: 403, HUMAN_REQUIRED: 403, NO_REPO_ACCESS: 403, NO_BOARD: 404, NO_SHOUT: 404, BASELINE_EXISTS: 412, SNAPSHOT_REQUIRED: 409, API_BUSY: 503, BOARD_BUSY: 503, JOB_WRITE_TIMEOUT: 503, API_WORKER_FAILED: 503, API_CALL_TIMEOUT: 503, API_CLOSED: 503, GITHUB_UNAVAILABLE: 503, GITHUB_RATE_LIMITED: 429 }[error.code] ?? (error instanceof Refused ? 400 : 500);
 }
 
-// Relay-only snapshot/delete routes reuse the exact shared bounded-body and refusal boundary.
-/** The relay service renders its own refusals: the caller supplies the renderer, as every other caller does. */
+/** Render one refusal document: the caller supplies the renderer, as every other caller does. */
 export function apiRefusal(error, refusalDocument) { return refusalFor(refusalDocument, error); }
 export { json as apiJson, readBody as readApiBody };

@@ -7,7 +7,6 @@ import { rankInversionHistory } from './inversion.js';
 import { readWorkFreeReleases } from '../../../stats/light.js';
 import { landingFailureFindings } from './landing.js';
 import { noReviewerSupplyFindings } from './supply.js';
-import { credentialExpiryFindings } from './supply.js';
 import { capacityWorsenedFindings } from './capacity.js';
 import { firstRefusal } from '../../../store/index.js';
 import { compositionFamilyFallback } from '../../../verify/index.js';
@@ -40,6 +39,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { machineHome } from '../../../resources/index.js';
 import { runnerRecoveryStatus } from '../../../resources/index.js';
 import { missedJobFindings } from '../../../store/index.js';
+import { healthNoticeAwaitsAnswer } from '../../../store/index.js';
 import {
   COORDINATOR,
   durationMs,
@@ -74,8 +74,6 @@ import { localReleaseRank } from '../../../landing/light.js';
 import { workQueue } from '../../../items/index.js';
 import { trunkRef } from '../../../sandbox/index.js';
 import { routeWorkShortages } from '../../../seats/index.js';
-import { readRelayHealth } from '../../../link/index.js';
-import { relayMachineContext } from '../../../link/index.js';
 
 const fs = fileSystemAdapter();
 
@@ -142,25 +140,6 @@ export function healthReport({ db, root, config, now, dispatchHealth, machineSet
       owner: { role: 'coordinator', who: COORDINATOR }, detail: lowRoom,
     }));
   }
-  const canary = readRelayHealth(root);
-  if (typeof canary.alertSince === 'string' && Number.isFinite(Date.parse(canary.alertSince))) {
-    const step = typeof canary.step === 'string' ? canary.step : 'unknown';
-    const code = typeof canary.code === 'string' ? canary.code : 'RELAY_CANARY_FAILURE';
-    const slow = canary.p95Ms !== null && canary.p95Ms > 2000;
-    const why = slow ? `Ten-minute p95 is ${Math.round(canary.p95Ms)} ms`
-      : canary.consecutiveFailures >= 2 ? `The last canary probe failed during ${step} (${code})`
-        : `The relay canary alert remains active; the latest recorded step is ${step} (${code})`;
-    report.stuck.push(finding('RELAY_CANARY', null, {
-      subject: 'relay canary', key: 'RELAY_CANARY:relay', since: canary.alertSince, now: now.getTime(),
-      title: 'sealed round trips are degraded',
-      why,
-      next: 'inspect pullboard relay canary; keep working locally while queued moves await the relay',
-      owner: { role: 'coordinator', who: COORDINATOR }, detail: { step, code, roundTripMs: canary.roundTripMs, p95Ms: canary.p95Ms },
-    }));
-  }
-  let machineLink = null;
-  try { machineLink = relayMachineContext(root); } catch { /* no readable link: no credential to warn about */ }
-  report.stuck.push(...credentialExpiryFindings(machineLink, now.getTime(), finding));
   const settings = machineSettings;
   if (settings?.gate?.loadAwareDispatch === true) {
     const fresh = (settings.runners ?? []).filter(runner => {
@@ -876,8 +855,10 @@ function ageText(minutes) {
 }
 
 /**
- * One finding per seat shout to the coordinator that nobody answered within the stuck threshold. Why: a builder's own
- * free-text blocker matches none of the sentinel phrasings the next footer counts, so it was never escalated [C7].
+ * One finding per seat shout to the coordinator that asks a decision and that nobody answered within the stuck
+ * threshold. Why: a builder's question matches none of the sentinel phrasings the next footer counts, so it was never
+ * escalated [C7]. A shout that asks no decision (a notice, a digest, a sentinel Stuck or Resolved) is never reported:
+ * no command can answer it, so its findings only piled up (GitHub #65, #13124).
  *
  * @param {any} db An open board connection.
  * @param {number} limitMs The health.stuck threshold in milliseconds.
@@ -887,9 +868,14 @@ function ageText(minutes) {
  */
 function unansweredShoutFindings(db, limitMs, now, make) {
   const rows = db.prepare(`SELECT shout_id, shout_from, shout_text, shout_at, shout_evidence_item FROM shout
-    WHERE shout_to = ? AND shout_from NOT IN (?, ?) AND shout_answers IS NULL AND shout_decision = 0
+    WHERE shout_to = ? AND shout_from NOT IN (?, ?) AND shout_answers IS NULL AND shout_decision = 1
       AND NOT EXISTS (SELECT 1 FROM shout reply WHERE reply.shout_answers = shout.shout_id) ORDER BY shout_id`).all(COORDINATOR, COORDINATOR, PERSON);
-  return rows.filter(row => now.getTime() - Date.parse(row.shout_at) >= limitMs).map(row => make('SHOUT_UNANSWERED', row.shout_evidence_item === null ? null : { item_id: row.shout_evidence_item }, {
+  // The sentinel's own health notices close with their findings, so they never pile up as unanswered shouts (#45).
+  const last = rows.some(row => row.shout_from === 'sentinel')
+    ? db.prepare("SELECT event_detail FROM event WHERE event_kind = 'health-scan' ORDER BY event_id DESC LIMIT 1").get() : undefined;
+  const active = last ? JSON.parse(last.event_detail).active ?? [] : [];
+  const awaits = row => row.shout_from !== 'sentinel' || healthNoticeAwaitsAnswer(row.shout_text, active) !== false;
+  return rows.filter(row => now.getTime() - Date.parse(row.shout_at) >= limitMs && awaits(row)).map(row => make('SHOUT_UNANSWERED', row.shout_evidence_item === null ? null : { item_id: row.shout_evidence_item }, {
     subject: `shout #${row.shout_id} from ${row.shout_from}${row.shout_evidence_item === null ? '' : ` about #${row.shout_evidence_item}`}`, key: `SHOUT_UNANSWERED:shout:${row.shout_id}`, since: row.shout_at, now: now.getTime(),
     title: 'unanswered shout to the coordinator',
     why: `${row.shout_from} shouted to the coordinator and nobody has answered: ${capText(row.shout_text).slice(0, 200)}`,

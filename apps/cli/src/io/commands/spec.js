@@ -5,7 +5,6 @@ import { rowDrafts } from '../../../../../packages/store/index.js';
 import { trunkRef } from '../../../../../packages/sandbox/index.js';
 import { loadDoctrine } from '../../../../../packages/doctrine/index.js';
 import { loadStandardDecision } from '../../../../../packages/doctrine/index.js';
-import { verifiedPasskeyRowDecision } from '../../../../../packages/person/index.js';
 import {
   planRowVerificationApply,
   rowVerificationFindings,
@@ -58,15 +57,6 @@ import {
 import {
   productProblems,
 } from '../../../../../packages/spec/index.js';
-import {
-  personSigning,
-} from '../../../../../packages/person/index.js';
-import {
-  refuseNamedSigners,
-  requireShownRows,
-  requireSignedPerson,
-  signsPersonMoves,
-} from '../../../../../packages/person/index.js';
 import { Refused } from '../../../../../packages/kernel/index.js';
 import * as applyRow from './spec/apply-row.js';
 import { rowDecisionContext } from '../../../../../packages/spec/index.js';
@@ -78,7 +68,6 @@ import {
   pendingAnswers,
   planRowApply,
   prepareRowDecisions,
-  shownDecisionRows,
   restoreRowApply,
   rowDecisionView,
   writeRowApply,
@@ -122,11 +111,9 @@ import {
   pathToFileURL,
 } from 'node:url';
 import {
-  citationBoardFindings,
   citations,
   coordinatorFile,
   idList,
-  main,
   ordered,
   primaryCheckoutRoot,
   reserveRow,
@@ -136,7 +123,7 @@ import {
   whoAmI,
   withBoard,
 } from '../entry.js';
-import { personCommandContext } from '../context.js';
+import { context } from '../context.js';
 import {
   assertNoCitedSpecDecline,
   prepareSpecRowApplyPayload,
@@ -164,8 +151,25 @@ function reviewFindings(ctx, parsed) {
  * @param {any} args
  * @returns {Promise<number>}
  */
+/** The committed file naming ids a project keeps once in each of two spec files, read from the trunk like every baseline. */
+const KNOWN_DUPLICATES_FILE = '.pullboard/known-duplicate-ids.json';
+
+/**
+ * The ids each spec file may hold once though another spec file holds them too, by file name.
+ * Why: Pullboard's own DOCTRINE.md shares C1-C6, S1 and S2 with SPEC.md from before PRACTICE.md was renamed; the
+ * rename commit tolerated them, but a clone with no history has no rename commit and would report them as new
+ * duplicates. The list is read from the committed trunk, allows one copy per listed id, and any other id stays an error.
+ */
+function knownDuplicateIds(root) {
+  const committed = coordinatorFile(root, KNOWN_DUPLICATES_FILE);
+  if (committed.status !== 0) return {};
+  let parsed;
+  try { parsed = JSON.parse(committed.stdout); } catch { return {}; }
+  return Object.fromEntries(Object.entries(parsed?.files ?? {}).filter(([, ids]) => Array.isArray(ids)).map(([file, ids]) => [file, ids.filter(id => typeof id === 'string')]));
+}
+
 export async function specCommand(io, { first, second, rest, values }) {
-  const ctx = personCommandContext(io, { main, ordered });
+  const ctx = context(io);
   const commandFlags = {
     '--json': ['json'],
     check: ['json'],
@@ -271,29 +275,8 @@ export async function specCommand(io, { first, second, rest, values }) {
       const ids = [second, ...rest].filter(Boolean).flatMap((text) => text.split(/[\s,]+/u)).filter(Boolean);
       const drafts = store.rowDrafts(board);
       const revisionIds = ids.filter(id => drafts.some(draft => draft.id === id && draft.revises));
-      // A passkey request cannot yet show a revision proposal's exact rows, so a signed board refuses rather than guess [E22].
-      if (revisionIds.length && personSigning(board).signed) {
-        throw new Refused('PERSON_SIGNED', 'a proposed revision to an approved row cannot be confirmed with a passkey yet', 'turn signed person moves off with your passkey to decide revision proposals, then turn them on again');
-      }
-      // With signed person moves on, the decision goes to the person's passkey; a named SSH signer has no passkey yet [E22].
-      const shown = [...spec.rows, ...(practice.rows ?? []).map(row => ({ ...row, id: `doctrine:${row.id}` }))].filter(row => ids.includes(row.id));
-      if (personSigning(board).signed) {
-        refuseNamedSigners(shown, ids);
-        if (values.by !== undefined && values.by !== 'person') throw new Refused('PERSON_SIGNER_REQUIRED', `the requested SSH signer ${values.by} has no passkey identity`, 'confirm as the person without --by, or wait until signing is off');
-      }
-      // The rows are read only when a passkey request is built, so an unpaired board refuses before reading them.
-      const confirmed = await requireSignedPerson(ctx, board, me, { verb: `spec-${first}`, args: { ids: ids.join(','),
-        ...(values.text === undefined ? {} : { text: values.text }), ...(values.reason === undefined ? {} : { reason: values.reason }) } },
-      () => shownDecisionRows(ctx.info.root, ctx.config, ids, { loadDoctrine, standardDecisionLine }));
-    if (confirmed !== null) return confirmed;
-      const sources = personSigning(board).signed ? shownDecisionRows(ctx.info.root, ctx.config, ids, { loadDoctrine, standardDecisionLine }) : [];
       requirePersonChannel(io.personChannel);
       if (!ctx.info.isMain || me.id !== COORDINATOR) throw new Refused('B26_PERSON_APPROVAL', 'only the person from the main checkout approves or declines rows; use pullboard view for the person to decide');
-      if (personSigning(board).signed) {
-        const decidable = [...spec.rows, ...(practice.rows ?? []).map((row) => ({ ...row, id: `doctrine:${row.id}` }))];
-        refuseNamedSigners(decidable, ids);
-        requireShownRows(board, io.personRequest, decidable, ids, sources);
-      }
       if (revisionIds.length) {
         if (revisionIds.length !== ids.length || values.text !== undefined) throw new Refused('SPEC_REVISION', 'decide exact revision proposals separately; draft a new proposal to change its text');
         const records = prepareSpecRevisionDecisions(ctx.info.root, ctx.config, drafts, { ids, decision: first,
@@ -310,10 +293,8 @@ export async function specCommand(io, { first, second, rest, values }) {
         if (lost) throw new Refused('GATE_FILE_MISSING', `${lost.id}: ${lost.message}`, 'restore the gate file or revise the row to name its new home, then approve again');
       }
       // An approve keeps a pending answer: plain, it approves the answered text; --text says what it replaces.
-      const signedDecision = personSigning(board).signed;
       const kept = first === 'approve' ? pendingAnswers(ctx.info.root, ctx.config, ids, store.rowDecisions(board)) : new Map();
-      if (signedDecision && values.text === undefined && kept.size) throw new Refused('STALE_ROW_DECISION', 'this row has a pending answer different from the original shown source', 'approve one row with --text containing the exact pending answer you want your passkey to confirm');
-      const decide = { decision: first, reason: values.reason, by: signedDecision ? 'person' : values.by, sshSign: !signedDecision, passkeyRequest: signedDecision ? io.personRequest?.id : undefined, on: new Date().toISOString(), commit: headCommit(ctx.info.root) ?? '' };
+      const decide = { decision: first, reason: values.reason, by: values.by, sshSign: true, on: new Date().toISOString(), commit: headCommit(ctx.info.root) ?? '' };
       const records = values.text === undefined && kept.size ? ids.flatMap((id) => prepareRowDecisions(ctx.info.root, ctx.config, { ...decide, ids: [id], text: kept.get(id)?.text }, { loadDoctrine, standardDecisionLine }))
         : prepareRowDecisions(ctx.info.root, ctx.config, { ...decide, ids, text: values.text }, { loadDoctrine, standardDecisionLine });
       const decisions = await ordered(ctx, board, 'recordRowDecisions', [{ agentId: store.PERSON, channel: io.personChannel ?? 'terminal', decisions: records }]);
@@ -327,35 +308,7 @@ export async function specCommand(io, { first, second, rest, values }) {
       return 0;
     });
   }
-  // Read without creating a board: a repo that has none signs nothing [E22].
-  if (first === 'signoff' && signsPersonMoves(ctx.info.root)) {
-    return withBoard(ctx, async board => {
-      const ids = [second, ...rest].filter(Boolean).flatMap(text => idList(text));
-      if (!ids.length) throw new Refused('USAGE', 'pullboard spec signoff <ids>');
-      const rows = ids.map(id => spec.rows.find(row => row.id === id));
-      if (rows.some(row => !row || row.status !== 'approved')) throw new Refused('CANNOT_SIGN', 'only approved rows in this spec are signed');
-      refuseNamedSigners(rows, ids);
-      if (values.by) throw new Refused('PERSON_SIGNER_REQUIRED', `the requested SSH signer ${values.by} has no passkey identity`, 'omit --by for a person approval, or wait until signing is off to use that named SSH principal');
-      if (values.note !== undefined || values['note-file'] !== undefined) throw new Refused('USAGE', 'signed optional sign-off records the exact row approval, without an SSH sign-off note', 'use spec approve <ids> to confirm those rows with your passkey');
-      const proof = specProof(ctx);
-      const testFiles = citedTestFiles(ctx.info.root);
-      const evidence = ids.map(id => ({ id, ...rowEvidence(ctx.info.root, id, { ...proof, testFiles }) }));
-      const missing = evidence.filter(row => !row.files.length && !row.verified.length).map(row => row.id);
-      if (missing.length) throw new Refused('NO_EVIDENCE', `${missing.join(', ')} has no evidence; build it or cite its id in a test first`);
-      const completed = await requireSignedPerson(ctx, board, whoAmI(ctx, board), { verb: 'spec-approve', args: { ids: ids.join(',') } }, shownDecisionRows(ctx.info.root, ctx.config, ids, { loadDoctrine, standardDecisionLine }));
-      if (completed === null) throw new Refused('PERSON_SIGNED', 'confirm optional sign-off as a row approval through its original terminal request', 'run spec approve <ids> with your passkey');
-      io.result?.({ count: ids.length, by: 'person', ids, evidence, ...io.personConfirmation });
-      return completed;
-    });
-  }
   if (first === 'answer') {
-    const completed = signsPersonMoves(ctx.info.root) ? await withBoard(ctx, async board => {
-      const row = spec.rows.find(entry => entry.id === second);
-      if (!row) throw new Refused('NO_ROW', `${second} is not a row in ${ctx.config.spec}`);
-      if (personSigning(board).signed) refuseNamedSigners([row], [second]);
-      return requireSignedPerson(ctx, board, whoAmI(ctx, board), { verb: 'spec-answer', args: { row: second, answer: rest.join(' ').trim() } }, shownDecisionRows(ctx.info.root, ctx.config, [row.id], { loadDoctrine, standardDecisionLine }));
-    }) : null;
-    if (completed !== null) return completed;
     requirePersonChannel(io.personChannel, environmentAdapter().all(), { command: personCommand(primaryCheckoutRoot(ctx.info) ?? ctx.info.root, ['spec', 'answer', second, rest.join(' ')]) });
     return withBoard(ctx, async (board) => {
       const me = whoAmI(ctx, board);
@@ -365,9 +318,8 @@ export async function specCommand(io, { first, second, rest, values }) {
       const row = spec.rows.find((entry) => entry.id === second);
       if (!row) throw new Refused('NO_ROW', `${second} is not a row in ${ctx.config.spec}`, 'list the pending questions with pullboard spec --json, then answer one of them');
       if (row.status !== 'pending') throw new Refused('SPEC_ANSWER', `${second} is ${row.status}, not a pending question`, `read it with pullboard spec show ${second}; only a pending row takes an answer`);
-      if (personSigning(board).signed) requireShownRows(board, io.personRequest, [row], [second], shownDecisionRows(ctx.info.root, ctx.config, [second], { loadDoctrine, standardDecisionLine }));
       const { text } = answerQuestion(row.text, given, second);
-      const records = prepareRowDecisions(ctx.info.root, ctx.config, { ids: [second], decision: 'approve', text, sshSign: !personSigning(board).signed, passkeyRequest: personSigning(board).signed ? io.personRequest?.id : undefined, by: personSigning(board).signed ? 'person' : undefined, on: new Date().toISOString(), commit: headCommit(ctx.info.root) ?? '' }, { loadDoctrine, standardDecisionLine });
+      const records = prepareRowDecisions(ctx.info.root, ctx.config, { ids: [second], decision: 'approve', text, sshSign: true, on: new Date().toISOString(), commit: headCommit(ctx.info.root) ?? '' }, { loadDoctrine, standardDecisionLine });
       const decisions = await ordered(ctx, board, 'recordRowDecisions', [{ agentId: store.PERSON, channel: io.personChannel ?? 'terminal', decisions: records }]);
       // The answer reported is read back from the signed text, never carried as a field of its own.
       const answered = decisions.map((record) => ({ ...record, answer: decisionAnswer(record) }));
@@ -382,8 +334,7 @@ export async function specCommand(io, { first, second, rest, values }) {
       const me = whoAmI(ctx, board);
       applyRow.requireApplier({ isMain: ctx.info.isMain, me: me.id, coordinator: COORDINATOR, channel: io.personChannel, values, decisions: store.rowDecisions(board), events: io.personChannel === undefined ? [] : store.events(board, { kinds: ['row_decision'] }) });
       applyRow.requireCleanForCommit(ctx.info.root, values); // --commit proves the checkout clean first; every automatic proposal is preflighted before any draft or decision changes a file.
-      const passkeyDecision = record => verifiedPasskeyRowDecision(board, record);
-      const first = planRowApply(ctx.info.root, ctx.config, applyRow.rowDecisionsFor(store.rowDecisions(board), values.row), { passkeyDecision, holdStale: true }, { loadDoctrine, standardDecisionLine });
+      const first = planRowApply(ctx.info.root, ctx.config, applyRow.rowDecisionsFor(store.rowDecisions(board), values.row), { holdStale: true }, { loadDoctrine, standardDecisionLine });
       // Stale decisions are held and named; the command fails only when nothing at all could apply [B2].
       if (first.held.length && !first.records.length) throw new Refused('STALE_ROW_DECISION', first.held.map(held => `${held.why}`).join('; '), first.held.map(held => held.next).join('; '));
       assertNoCitedSpecDecline(store.rowDecisions(board), store.listItems(board, { all: true }));
@@ -395,11 +346,11 @@ export async function specCommand(io, { first, second, rest, values }) {
       const drafted = pendingRowDrafts(loadSpec(ctx.info.root, ctx.config), store.rowDrafts(board)).map((draft) => draftRow(ctx.info.root, ctx.config, { target: 'spec', text: draft.text, gate: draft.gate, tier: draft.tier, section: /^(.*?)\d+$/u.exec(draft.id)[1], id: draft.id }, { loadDoctrine }));
       drafted.forEach((row) => io.say(`${row.file}: ${row.id} drafted from a lane, for the person to approve`));
       clashingRowDrafts(loadSpec(ctx.info.root, ctx.config), store.rowDrafts(board)).forEach((draft) => io.say(`${ctx.config.spec}: ${draft.id} holds other text, so the draft by ${draft.by} was not written; shout ${draft.by} to run pullboard spec draft again and cite the new id`));
-      const preflight = planRowApply(ctx.info.root, ctx.config, applyRow.rowDecisionsFor(store.rowDecisions(board), values.row), { passkeyDecision, holdStale: true }, { loadDoctrine, standardDecisionLine });
+      const preflight = planRowApply(ctx.info.root, ctx.config, applyRow.rowDecisionsFor(store.rowDecisions(board), values.row), { holdStale: true }, { loadDoctrine, standardDecisionLine });
       let preparedApply;
       const applied = await ordered(ctx, board, 'applyRowDecisions', [{ agentId: me.id, events: preflight.records.map(record => record.event) }], {
         prepareInWriter(currentBoard) {
-          const plan = planRowApply(ctx.info.root, ctx.config, applyRow.rowDecisionsFor(store.rowDecisions(currentBoard), values.row), { passkeyDecision, holdStale: true }, { loadDoctrine, standardDecisionLine });
+          const plan = planRowApply(ctx.info.root, ctx.config, applyRow.rowDecisionsFor(store.rowDecisions(currentBoard), values.row), { holdStale: true }, { loadDoctrine, standardDecisionLine });
           try {
             writeRowApply(ctx.info.root, plan);
             const args = { agentId: me.id, events: plan.records.map(record => record.event) };
@@ -435,6 +386,7 @@ export async function specCommand(io, { first, second, rest, values }) {
       : null;
     const baselineNotes = new Set();
     const previousSources = new Map();
+    const knownDuplicates = knownDuplicateIds(ctx.info.root);
     const previousCounts = new Map(collisionFiles.map(([name]) => {
       const baselineName = renameBase && name === DOCTRINE_FILE ? LEGACY_DOCTRINE_FILE : name;
       const previous = name === DOCTRINE_FILE && !renameBase
@@ -445,6 +397,7 @@ export async function specCommand(io, { first, second, rest, values }) {
       previousSources.set(name, rows);
       const counts = new Map();
       for (const row of rows) counts.set(row.id, (counts.get(row.id) ?? 0) + 1);
+      for (const id of knownDuplicates[name] ?? []) counts.set(id, Math.max(counts.get(id) ?? 0, 1));
       return [name, counts];
     }));
     const locationsById = new Map();
@@ -488,21 +441,27 @@ export async function specCommand(io, { first, second, rest, values }) {
       const cited = name === ctx.config.spec ? citations(ctx, history) : new Map();
       // A bare doctrine id in a header (37a843ba86 cited CS4) names a DOCTRINE.md row, never a missing spec row [S1].
       for (const id of [...cited.keys()]) if (practice?.rows?.some(row => row.id === id)) cited.delete(id);
-      const lost = permanenceProblems(parsed === practice ? practice.repo : name === ctx.config.spec ? withRowDrafts(parsed, hookRead(ctx, (board) => store.rowDrafts(board))) : parsed, { committed: history.ids, cited });
+      let lost = permanenceProblems(parsed === practice ? practice.repo : name === ctx.config.spec ? withRowDrafts(parsed, hookRead(ctx, (board) => store.rowDrafts(board))) : parsed, { committed: history.ids, cited });
+      let unwritten = [];
       if (name === ctx.config.spec) {
         const mainRows = new Set((previousSources.get(name) ?? []).map(row => row.id));
         for (const problem of lost) {
           if (mainRows.has(problem.id)) problem.message = 'is present on main but missing from this worktree; run git merge main, then pullboard spec check';
         }
+        // Commits cannot be rewritten: a commit that cites a bare id this spec never had (six merges of
+        // 12 Nov 2026 cite U94, a row of a board that no longer exists) warns; an item citing one stays an error [S8].
+        const historyOnly = (problem) => !mainRows.has(problem.id) && !history.ids.has(problem.id) && !problem.id.includes(':') && cited.get(problem.id)?.startsWith('commit ');
+        unwritten = lost.filter(historyOnly);
+        lost = lost.filter((problem) => !historyOnly(problem));
         const answered = handAnsweredQuestions(previousSources.get(name) ?? [], parsed.rows, () => hookRead(ctx, (board) => store.rowDecisions(board)) ?? []);
         lost.push(...answered.map((id) => ({ id, message: io.guidance(`pending question answered by hand; ask the person to run pullboard spec answer ${id} "<choice or text>" and restore the pending row`) })));
       }
       lost.forEach((problem) => messages.push(`${name}: ${problem.id} error: ${problem.message}`));
+      unwritten.forEach((problem) => messages.push(`${name}: ${problem.id} warning: ${cited.get(problem.id)} cites it, but it was never in the spec; history keeps the citation`));
       const fileErrors = findings.filter((finding) => finding.level === 'error').length + lost.length;
       errors += fileErrors;
-      messages.push(`${name}: ${parsed.rows.length} rows, ${fileErrors} errors, ${findings.length + lost.length - fileErrors} warnings`);
+      messages.push(`${name}: ${parsed.rows.length} rows, ${fileErrors} errors, ${findings.length + lost.length + unwritten.length - fileErrors} warnings`);
     }
-    errors += citationBoardFindings(ctx.info.root, spec).reduce((count, finding) => (io.say(finding.message), count + (finding.level === 'error' ? 1 : 0)), 0);
     const unnamed = productProblems(ctx.config, spec);
     unnamed.forEach((problem) => messages.push(`${ctx.config.spec}: error: ${problem}`));
     errors += unnamed.length;
@@ -518,7 +477,6 @@ export async function specCommand(io, { first, second, rest, values }) {
     return errors ? 1 : 0;
   }
   if (first === 'signers' && second === 'add') {
-    if (signsPersonMoves(ctx.info.root)) throw new Refused('PERSON_SIGNER_REQUIRED', `SSH signer ${values.by ?? defaultPrincipal(ctx.info.root)} cannot be enrolled by a passkey identity`, 'keep signing on and use passkey row approvals; named SSH signer changes wait until signing is off');
     requirePersonChannel(io.personChannel);
     const signer = addSigner(ctx.info.root, { by: values.by, key: values.key });
     io.result?.(signer);

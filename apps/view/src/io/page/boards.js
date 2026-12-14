@@ -12,7 +12,7 @@ import { withReadySplit } from "../../logic/counts.js";
  * @returns {{loading: false, error: string}|{sequence: number, loading: boolean, error: string|null, model: any}} The private-history status or cached entry.
  */
 function readCostHistory(project, switching = false) {
-  if (!privateCost || snapshot || hosted.local || readOnly || data.group) return { loading: false, error: 'Cost is available in the private local view only.' };
+  if (!privateCost || snapshot || readOnly || data.group) return { loading: false, error: 'Cost is available in the private local view only.' };
   project.costPrices = localCostPrices;
   const root = view.root;
   const sequence = Number(project.sequence ?? project.events?.[0]?.event_id ?? 0);
@@ -75,7 +75,7 @@ function readCostHistory(project, switching = false) {
 }
 
 /**
- * Part 3 of the hosted page's script, verbatim from apps/cli/src/io/cockpit.js lines 1310-1690 (#745): its
+ * Part 3 of the page's script, verbatim from apps/cli/src/io/cockpit.js lines 1310-1690 (#745): its
  * text is what the page served before the split, with the values its ${} expressions read passed in as scope.
  *
  * @param {Record<string, any>} scope - The values cockpitPage passes for the names this part interpolates.
@@ -96,76 +96,6 @@ function costPaneHtml(history, project) {
 }` : '';
 return `${privateCostSource}
 const modelLabelRules = ${JSON.stringify(modelLabelRules())};
-
-/** Whether a selected project is backed by the read-only relay transport. */
-function relayProject(root = view.root) {
-  const board = data?.projects.find((entry) => entry.root === root && entry.ok);
-  return boardSources.get(board?.id)?.kind === 'relay';
-}
-
-/** Send only literal person intent; the transport seals it and generic API writes stay refused. */
-async function sendPersonRequest(root, move) {
-  if (!requests || snapshot || !readOnly) throw new Error('This view cannot send person requests.');
-  if (!relayProject(root)) throw new Error('Person requests through the relay require a linked relay board.');
-  if (!['add', 'shout', 'answer', 'hold', 'spec-approve', 'spec-decline', 'spec-answer', 'sentinel-approve', 'sentinel-decline'].includes(move.verb)) throw new Error('Choose a person action from the view controls.');
-  if (!transport) throw transportLoadError || new Error('The browser transport is still loading.');
-  return transport.request(boardPath(root) + '/moves', move);
-}
-
-/** Name a person request using its public literal intent, without exposing its sealed document. */
-function requestLabel(request) {
-  const move = request.move;
-  const args = move?.args || {};
-  if (move?.verb === 'add') return 'New item: ' + (args.title || 'Untitled');
-  if (move?.verb === 'shout') return 'Shout to ' + (args.to || 'coordinator') + ': ' + (args.text || '');
-  if (move?.verb === 'answer') return 'Answer #' + move.item + ': ' + (args.text || '');
-  if (move?.verb === 'hold') return (args.off ? 'Release ' : 'Hold ') + (args.lane || '') + ' lane' + (!args.off && args.reason ? ': ' + args.reason : '');
-  if (move?.verb === 'spec-approve') return 'Approve row ' + (args.ids || '');
-  if (move?.verb === 'spec-decline') return 'Decline row ' + (args.ids || '');
-  if (move?.verb === 'spec-answer') return 'Answer row ' + (args.row || '') + ': ' + (args.answer || '');
-  if (move?.verb === 'sentinel-approve') return 'Approve sentinel ' + (args.name || '');
-  if (move?.verb === 'sentinel-decline') return 'Decline sentinel ' + (args.name || '') + (args.reason ? ': ' + args.reason : '');
-  return 'Person request';
-}
-
-/** Retain the native request status and the CLI's complete refusal guidance beside an action. */
-function requestNotice(request) {
-  const label = { waiting: 'Waiting', done: 'Done', refused: 'Refused' }[request.status] || 'Unknown status';
-  const error = request.status === 'refused' && request.error;
-  return label + ' · ' + requestLabel(request) + (error ? '\\n' + (error.code ? '[' + error.code + '] ' : '') + (error.message || '') + (error.next ? '\\n' + error.next : '') : '');
-}
-
-/** Show the public request receipts on every board tab and update the latest action's status; returns how far the panel grew above the viewport. */
-function renderPersonRequests(project) {
-  const entries = project?.personRequests || [];
-  const panel = $('person-requests');
-  // A panel above the viewport (hidden counts: it opens at the page top) is measured before and after, so render can
-  // move its page-scroll mark by the growth and a new receipt never shoves what the person reads [H12,H5].
-  const above = typeof window !== 'undefined' && window.scrollY > 0 && (panel.hidden || panel.getBoundingClientRect().bottom <= 0);
-  const heightBefore = above && !panel.hidden ? panel.getBoundingClientRect().height : 0;
-  panel.hidden = !entries.length;
-  panel.innerHTML = entries.length ? '<h2>Your requests</h2><ul class="request-list">' + [...entries].sort((a, b) => b.sequence - a.sequence).map((request) => {
-    const status = { waiting: 'Waiting', done: 'Done', refused: 'Refused' }[request.status] || 'Unknown status';
-    const error = request.status === 'refused' && request.error;
-    const reason = error ? '<p class="request-error">' + (error.code ? '<b>' + esc(error.code) + '</b> ' : '') + esc(error.message || '') + '</p>' + (error.next ? '<p class="request-next">' + esc(error.next) + '</p>' : '') : '';
-    return '<li data-person-request="' + esc(request.id) + '"><span class="request-label">' + esc(requestLabel(request)) + '</span><span class="chip request-status ' + (request.status === 'done' ? 'ok' : request.status === 'refused' ? 'no' : 'warn') + '">' + status + '</span>' + reason + '</li>';
-  }).join('') + '</ul>' : '';
-  const grew = above ? (entries.length ? panel.getBoundingClientRect().height : 0) - heightBefore : 0;
-  const active = view.request;
-  const current = active && active.root === view.root && active.run === view.acting && entries.find((request) => request.id === active.id);
-  if (current && !$('console').hidden) {
-    $('console').className = 'console' + (current.status === 'done' ? ' ok' : current.status === 'refused' ? ' no' : '');
-    $('console').textContent = requestNotice(current);
-  }
-  const feedback = view.specFeedback;
-  const rowRequest = feedback?.root === view.root && feedback.requestId && entries.find((request) => request.id === feedback.requestId);
-  if (rowRequest) {
-    feedback.status = rowRequest.status;
-    feedback.tone = rowRequest.status === 'done' ? 'ok' : rowRequest.status === 'refused' ? 'no' : '';
-    feedback.text = requestNotice(rowRequest);
-  }
-  return grew;
-}
 
 /**
  * An opened board's sidebar row: the same counts a listed board's summary carries (U94), from the full state the
@@ -388,7 +318,7 @@ const expandItemSummaries = (${expandItemSummaries.toString()});
 /**
  * Read one board's summary state. A local board the page read before asks only what changed since the state it holds
  * (#552) and applies that delta as sent; it loads a fresh snapshot only when the answer resets, as when the server no
- * longer keeps that base or the format changed (#555). Relay boards and snapshots have no deltas.
+ * longer keeps that base or the format changed (#555). Snapshots have no deltas.
  */
 async function boardRead(board, seen) {
   const path = '/api/v1/boards/' + encodeURIComponent(board.id) + '/state', mark = seen === null ? '' : 'seen=' + encodeURIComponent(seen);
@@ -425,7 +355,7 @@ const withReadySplit = (${withReadySplit.toString()});
 const projectSummary = (${projectSummary.toString()});
 /**
  * Read a listed board that is not opened as its summary: counts, rulings and last change, under 2 KB (U94). A local
- * board whose listing row offers summaryVersion 1 serves it at /summary; a relay board, a snapshot, or an API that
+ * board whose listing row offers summaryVersion 1 serves it at /summary; a snapshot, or an API that
  * offers none gives its state, which the page reduces to the same summary. Asking only when offered keeps an older
  * API from answering a 404 the browser would log.
  */
@@ -591,7 +521,7 @@ function renderCredentials() {
 
 /** Load this board's public metadata on demand, without granting any person authority. */
 async function loadCredentials(root = view.root) {
-  if (snapshot || relayProject(root) || (!hosted.local && pageReadOnly)) return;
+  if (snapshot || pageReadOnly) return;
   const state = credentials.get(root) || { tokens: [], message: '', busy: false };
   credentials.set(root, state);
   state.message = 'Loading agent credentials…';
@@ -606,7 +536,7 @@ async function loadCredentials(root = view.root) {
 
 /** Revoke a listed id through the existing one-tap phone grant, then reread its public metadata. */
 async function revokeCredential(id) {
-  if (snapshot || relayProject(view.root) || (!hosted.local && pageReadOnly)) return;
+  if (snapshot || pageReadOnly) return;
   const root = view.root, state = credentials.get(root);
   if (!state || state.busy || !state.tokens.some((row) => row.id === id && !row.revoked)) return;
   state.busy = true;

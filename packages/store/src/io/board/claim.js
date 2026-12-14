@@ -72,6 +72,9 @@ import { CLAIM_RETURNS_ENGINE } from "../../../../state/index.js";
 import { claimProblem } from "../../../../seats/index.js";
 import { randomUUID } from 'node:crypto';
 import { claimDecision } from "./claim-table.js";
+import { neverAdmitted } from "./sprint-pace.js";
+import { withAdmittedPace } from "./sprint-pace.js";
+import { itemPace } from "./sprint-pace.js";
 import { cellOfPath } from "../cells.js";
 import { heldCells } from "../cells.js";
 import { availableParallelism } from 'node:os';
@@ -296,9 +299,17 @@ function claimPlan(board, id, { agentId, lane, leaseMs, freeze, head = null, rev
       },
       rowsInForce: (found) => {
         // Declared: checked only where the criterion freezes, so a renewal or a reclaim keeps its bar.
-        if (found.item_frozen_digest !== null && !adopts && !refreshes) return null;
+        // A first claim of a bar frozen before any claim (an edit or a refreeze) admits the board's pace now, not the earlier freeze's [V2,#38].
+        const admits = found.item_frozen_digest !== null && found.item_frozen !== null && !isRenewal(found) && neverAdmitted(board, id);
+        if (found.item_frozen_digest !== null && !adopts && !refreshes && !admits) return null;
         try {
-          if (!prepared) { frozen = freeze(found); prepared = true; }
+          if (!prepared) {
+            frozen = found.item_frozen_digest === null || adopts || refreshes ? freeze(found) : null;
+            // Only the pace is taken from a freeze made as at a first claim; the rest of the bar stays as frozen.
+            if (admits) frozen = withAdmittedPace(frozen ?? { text: found.item_frozen, digest: found.item_frozen_digest },
+              itemPace({ item_frozen: freeze({ ...found, item_frozen: null, item_frozen_digest: null }).text })) ?? frozen;
+            prepared = true;
+          }
           policyRefreeze = frozen?.policyRefreeze ?? null;
           return null;
         } catch (error) {

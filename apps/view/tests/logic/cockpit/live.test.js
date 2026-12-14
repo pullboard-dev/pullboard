@@ -71,7 +71,7 @@ test('view.cockpit-live.an-incomplete-history-shows-the-peak-as: an incomplete h
 });
 
 /** The generated page's stream listener and status line, run as the page runs them, against one fetch answer. */
-async function listenAfter(status, { localSession = null, localReadBase = '' } = {}) {
+async function listenAfter(status) {
   const live = cockpitLive({ pageScriptPart1: () => '', pageScope: {}, pageScriptPart2: () => '', pageScriptPart3: () => '' });
   const from = live.indexOf('function liveLine()');
   const to = live.indexOf('/** Stop following', from);
@@ -79,12 +79,12 @@ async function listenAfter(status, { localSession = null, localReadBase = '' } =
   const listenTo = live.indexOf('/**', listenFrom);
   assert.ok(from >= 0 && to > from && listenFrom >= 0 && listenTo > listenFrom, 'the generated page contains its status line and its stream listener');
   const text = { textContent: "" };
-  const calls = { expired: 0, timers: 0 };
+  const calls = { timers: 0 };
   const entry = { boards: [{ id: 'b', root: '/r', shown: 0 }], cursor: '', status: 'up', offline: false, failures: 0 };
   const context = {
-    stateWorkerStopped: false, FALLBACK_MS: 30000, localSession, localReadBase, localReadHeaders: {}, stream: entry, entry,
+    stateWorkerStopped: false, FALLBACK_MS: 30000, localReadBase: '', localReadHeaders: {}, stream: entry, entry,
     canStream: () => true, AbortController, TypeError, encodeURIComponent, setTimeout: () => { calls.timers += 1; return 1; },
-    fetch: async () => ({ status, ok: false, body: null }), localExpired: () => { calls.expired += 1; },
+    fetch: async () => ({ status, ok: false, body: null }),
     $: () => text, streamRefusal: () => '', catchRoots: new Set(), catchUp: () => {},
   };
   const page = runInNewContext(live.slice(from, to) + live.slice(listenFrom, listenTo) + '; ({ listen, liveLine })', context);
@@ -97,15 +97,6 @@ test('view.cockpit-live.refused-shows-link-line: a local view that refuses its o
     const { line, calls, entry } = await listenAfter(status);
     assert.equal(line, 'this view refused the page: open the link pullboard view printed again');
     assert.equal(calls.timers, 0, 'no retry is queued');
-    assert.equal(calls.expired, 0, 'the hosted path is not taken');
     assert.equal(entry.refused, true);
   }
-});
-
-test('view.cockpit-live.hosted-refusal-unchanged: a hosted page with a local session still goes round again and shows no refusal line [N26]', async () => {
-  const origin = 'http://127.0.0.1:1';
-  const { line, calls } = await listenAfter(403, { localSession: { origin }, localReadBase: origin });
-  assert.equal(calls.expired, 1, 'the hosted page asks for a new session');
-  assert.equal(calls.timers, 0);
-  assert.equal(line, '');
 });

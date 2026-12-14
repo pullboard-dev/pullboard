@@ -7,6 +7,8 @@ import {
 } from '../../../gate/heavy.js';
 import { Refused } from '../../../kernel/index.js';
 import { fileSystemAdapter } from '../../../fs/index.js';
+import { dirname } from 'node:path';
+import { join } from 'node:path';
 
 const fs = fileSystemAdapter();
 
@@ -18,6 +20,15 @@ export function publishStateFile(root) {
 /** Record publish's verdict beside the other private Git state; this module owns the store, so every writer comes here. */
 export function writePublishState(root, state) {
   fs.writeFile(publishStateFile(root), JSON.stringify(state) + '\n');
+}
+
+/**
+ * Keep a red publish run's whole output beside publish.json and return its path, or null when it cannot be written.
+ * Why: the run's own log lives in the private worktree publish removes, so a red naming no test left nothing to read (GitHub #59).
+ */
+export function writePublishLog(root, output) {
+  const file = join(dirname(publishStateFile(root)), 'publish-red.log');
+  try { fs.writeFile(file, output); return file; } catch { return null; }
 }
 
 /** Absence is the normal pre-publish state; malformed recorded evidence must remain visible. */

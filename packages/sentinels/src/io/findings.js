@@ -13,6 +13,7 @@ import { agentCpuFindings } from "./cpu.js";
 import { hostname } from "node:os";
 import { scratchMemoryFindings } from "../logic/memory.js";
 import {
+  cappedHealthFindings,
   healthFindingIdentity,
   normalizedHealthFindings,
 } from "../../../store/index.js";
@@ -25,9 +26,10 @@ const fs = fileSystemAdapter();
  * A missing board or an explicitly disabled sentinel has no observation to publish. `gateDrives(db, now)` adds the
  * findings for gate drives that renew their lease with no step (the drive cell's own detector, which this cell may
  * not import); the CLI's sentinel command passes it, so the production loop shouts each one as Stuck [C7].
+ * `onCapped(count)` hears how many findings past HEALTH_FINDINGS_CAP the scan left out (#45).
  * `memory()` reads process sizes and swap for the scratch-memory warning; it is off unless the sentinel command passes it [C7].
  */
-export function scanHealthSentinel(file, { root, config, now, cpu = agentCpuFindings, tooling = observeDirtyRunnerTooling, gateDrives = () => [], memory = () => null, returnRejected = false }) {
+export function scanHealthSentinel(file, { root, config, now, cpu = agentCpuFindings, tooling = observeDirtyRunnerTooling, gateDrives = () => [], memory = () => null, returnRejected = false, onCapped = () => {} }) {
   if (!healthSentinelEnabled(config) || !fs.exists(file)) return null;
   const db = openBoardReadOnly(file);
   try {
@@ -43,6 +45,10 @@ export function scanHealthSentinel(file, { root, config, now, cpu = agentCpuFind
     report.stuck.push(...scratchMemoryFindings({ ...(memory() ?? {}), host: hostname(), now, since: key => priorActive.find(finding => finding.key === key)?.since ?? null }));
     const processes = cpu(db);
     report.stuck.push(...(processes ?? (last ? JSON.parse(last.event_detail).active : []).filter(finding => finding.cause === 'AGENT_CPU').map(finding => ({ ...finding, owner: { who: finding.owner } }))));
+    // Past the finding cap the scan records the first findings and says how many it left out, never refusing the run (#45).
+    const { findings: kept, capped } = cappedHealthFindings(report.stuck);
+    report.stuck = kept;
+    if (capped) onCapped(capped);
     const before = (last ? JSON.parse(last.event_detail).active : []).map(healthFindingIdentity).sort();
     const after = normalizedHealthFindings(report.stuck).map(healthFindingIdentity).sort();
     const priorDispatch = last ? JSON.parse(last.event_detail).dispatch ?? [] : [];

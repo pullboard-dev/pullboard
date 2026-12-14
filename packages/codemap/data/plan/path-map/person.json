@@ -1,20 +1,6 @@
 {
-  "src/pairing.js": "packages/person/src/io/pairing.js",
-  "src/person-attested.js": "packages/person/src/logic/attested.js",
-  "src/person-bar-cli.js": "packages/person/src/io/bar.js",
-  "src/person-bar-effect.js": "packages/person/src/logic/effect.js",
-  "src/person-confirmation.js": "packages/person/src/io/confirmation.js",
-  "src/person-credential-vault.js": "packages/person/src/logic/vault.js",
-  "src/person-enrollment.js": "packages/person/src/logic/enrollment.js",
-  "src/person-presence.js": "packages/person/src/io/presence.js",
   "src/person-request.js": "packages/person/src/logic/request.js",
-  "src/person-row-proof.js": "packages/person/src/io/proof.js",
-  "src/person-signing-cli.js": "packages/person/src/io/signing/cli.js",
-  "src/person-signing-presentation.js": "packages/person/src/logic/signing/presentation.js",
-  "src/person-signing-words.js": "packages/person/src/logic/signing/words.js",
-  "src/person-signing.js": "packages/person/src/io/signing.js",
   "src/person.js": "packages/person/src/io/main.js",
-  "src/qr.js": "packages/person/src/logic/qr.js",
   "test/add-lanes.test.js": "apps/cli/journeys/add/lanes.test.js",
   "test/agent-session.test.js": "apps/cli/tests/io/claim/session.test.js",
   "test/approved-row-changes.test.js": "apps/cli/journeys/spec/changes.test.js",
@@ -30,7 +16,5 @@
   "test/relay-upload-status.test.js": "apps/cli/journeys/relay/upload/status.test.js",
   "test/row-decisions.test.js": "apps/cli/journeys/decisions/row.test.js",
   "test/sealed-pages.test.js": "packages/person/tests/logic/sealed-pages.test.js",
-  "test/stale-frozen-items.test.js": "apps/cli/journeys/doctor/frozen.test.js",
-  "src/person-pairing-limit.js": "packages/person/src/io/pairing/limit.js",
-  "src/person-request-digest.js": "packages/person/src/io/digest.js"
+  "test/stale-frozen-items.test.js": "apps/cli/journeys/doctor/frozen.test.js"
 }

@@ -10,7 +10,6 @@ import { shellWord } from './context.js';
 import { uncommittedSetup } from './context.js';
 import { CONFIG_FILE } from '../../../../packages/config/index.js';
 import { loadConfig } from '../../../../packages/config/index.js';
-import { onlyNamedBoardChanged } from '../../../../packages/link/index.js';
 import { differFromHead } from '../../../../packages/git/index.js';
 import { headCommit } from '../../../../packages/git/index.js';
 import { mainCheckout } from '../../../../packages/git/index.js';
@@ -63,8 +62,7 @@ export function uncommittedPolicySetup(info) {
  */
 export function refuseUncommittedSetup(mainRoot, config) {
   const hasCommit = headCommit(mainRoot) !== null;
-  const differ = differFromHead(mainRoot, setupFiles(mainRoot, config))
-    .filter(({ path, how }) => !(path === CONFIG_FILE && how === 'changed' && onlyNamedBoardChanged(mainRoot)));
+  const differ = differFromHead(mainRoot, setupFiles(mainRoot, config));
   if (hasCommit && !differ.length) return;
   const why = hasCommit
     ? `a new worktree starts from the last commit, and these differ from it here: ${differ.map(({ path, how }) => `${path} (${how})`).join(', ')}`

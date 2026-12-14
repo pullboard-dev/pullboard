@@ -28,9 +28,26 @@ export function hasPendingDispatchNotices(board) {
   return Boolean(last && JSON.parse(last.event_detail).pendingDispatch?.length);
 }
 
+/** The most findings one sentinel scan records (#45). */
+export const HEALTH_FINDINGS_CAP = 10_000;
+
+/**
+ * Keep at most HEALTH_FINDINGS_CAP findings and count the rest, so an oversized scan is recorded capped instead of refused (#45).
+ * Why: a refused scan stopped every due sentinel, backups included. Unanswered shouts go last, so the problems they report survive the cap.
+ *
+ * @param {any[]} findings
+ * @returns {{ findings: any[], capped: number }}
+ */
+export function cappedHealthFindings(findings) {
+  if (!Array.isArray(findings) || findings.length <= HEALTH_FINDINGS_CAP) return { findings, capped: 0 };
+  const shout = finding => finding?.cause === 'SHOUT_UNANSWERED';
+  const ordered = [...findings.filter(finding => !shout(finding)), ...findings.filter(shout)];
+  return { findings: ordered.slice(0, HEALTH_FINDINGS_CAP), capped: findings.length - HEALTH_FINDINGS_CAP };
+}
+
 /** Validate and retain only the fields needed to identify and explain a health finding. */
 export function normalizedHealthFindings(findings, { ownerRole = false } = {}) {
-  if (!Array.isArray(findings) || findings.length > 10_000) {
+  if (!Array.isArray(findings) || findings.length > HEALTH_FINDINGS_CAP) {
     throw new Refused('HEALTH_FINDINGS', 'a sentinel scan needs at most 10000 health findings; run pullboard health and retry the scan');
   }
   const seen = new Set();
@@ -60,6 +77,24 @@ export function healthFindingIdentity(finding) {
 /** Keep a whole owner address and the original cause and next step in each feed notice. */
 export function healthFindingNotice(finding, resolved = false) {
   return `${resolved ? 'Resolved' : 'Stuck'}: ${finding.subject} ${finding.title} [${finding.cause}], since ${finding.since}. ${finding.why}. ${finding.owner ? `Owner: ${finding.owner}. ` : ''}Next: ${finding.next}.`;
+}
+
+/**
+ * Whether a sentinel shout still waits for an answer, given the last recorded active findings; null when the text is no health notice,
+ * so the caller keeps its own rule. Resolved notices, held-back counts and digest lines need none. A Stuck notice waits only while
+ * the finding it names is still active, and never when that finding is itself an unanswered shout, so notices never pile up on notices (#45).
+ *
+ * @param {string} text The shout text.
+ * @param {{ cause: string, subject: string, title: string, since: string }[]} active The last health scan's active findings.
+ * @returns {boolean|null}
+ */
+export function healthNoticeAwaitsAnswer(text, active) {
+  const notice = /^(Stuck|Resolved): .* \[[A-Z][A-Z0-9_]*\], since /u.exec(String(text));
+  if (/^Health: \d+ more notices from this run were held back/u.test(text) || /^Digest: \d+ routine findings since /u.test(text)) return false;
+  if (!notice) return null;
+  if (notice[1] === 'Resolved') return false;
+  return active.some(finding => finding.cause !== 'SHOUT_UNANSWERED'
+    && text.startsWith(`Stuck: ${finding.subject} ${finding.title} [${finding.cause}], since ${finding.since}.`));
 }
 
 /** A finding that clears and returns inside this many milliseconds is the same episode and is not shouted again [C7,#1479]. */

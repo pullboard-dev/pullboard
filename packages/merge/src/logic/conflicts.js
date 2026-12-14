@@ -9,6 +9,8 @@ const REGIONS = {
 
 /** The fixed output allowlist is shared by landing and its data-only conflict policy. */
 export const GENERATED_DOC_PATHS = ['docs/formats.md', 'docs/api.md', 'apps/cli/src/logic/help/additions.js'];
+/** The script that writes those outputs, run from the root of the tree being landed. */
+export const GENERATED_DOC_GENERATOR = 'apps/cli/src/io/generated/update-docs.js';
 
 /** Normalize only the table in each unique region, retaining every authored surrounding byte. */
 function prose(path, source) {
@@ -37,5 +39,5 @@ export function generatedDocResolution(path, base, ours, theirs) {
 /** Name only source-owned outputs; arbitrary documentation is never run as a generator. */
 export function generatedDocCommand(path) {
   return Object.hasOwn(REGIONS, path) || path === 'apps/cli/src/logic/help/additions.js'
-    ? ['docs/tools/update-docs.js', '--print', path] : null;
+    ? [GENERATED_DOC_GENERATOR, '--print', path] : null;
 }

@@ -92,9 +92,6 @@
   "apps/cli/journeys/runner/runners/isolation.test.js": {
     "launch": 1
   },
-  "apps/cli/journeys/relay/person/scroll.test.js": {
-    "launch": 1
-  },
   "apps/cli/tests/io/resume/tour.test.js": {
     "launch": 2
   },
@@ -108,12 +105,6 @@
     "launch": 4
   },
   "packages/gate/tests/io/changed/scripts/static.test.js": {
-    "launch": 2
-  },
-  "apps/cli/journeys/relay/sealed/store.test.js": {
-    "launch": 2
-  },
-  "apps/cli/journeys/relay/sealed/recovery-collision.test.js": {
     "launch": 2
   },
   "apps/cli/journeys/runner/deploy.test.js": {
@@ -147,9 +138,6 @@
     "launch": 1
   },
   "apps/cli/journeys/verify/compare/checkout.test.js": {
-    "launch": 1
-  },
-  "apps/cli/journeys/relay/setup.test.js": {
     "launch": 1
   },
   "apps/cli/journeys/resume/coordinator.test.js": {
@@ -200,9 +188,6 @@
   "apps/cli/journeys/digest/main.test.js": {
     "launch": 1
   },
-  "apps/cli/journeys/relay/person/approval.test.js": {
-    "launch": 1
-  },
   "apps/cli/journeys/gate/main.test.js": {
     "launch": 4
   },
@@ -218,17 +203,11 @@
   "apps/cli/journeys/hooks/drafts.test.js": {
     "launch": 3
   },
-  "apps/cli/journeys/relay/canary/ack.test.js": {
-    "launch": 1
-  },
   "apps/cli/journeys/milestone/order.test.js": {
     "launch": 9
   },
   "apps/cli/journeys/runner/on.test.js": {
     "launch": 2
-  },
-  "apps/cli/journeys/relay/transport.test.js": {
-    "launch": 1
   },
   "apps/cli/journeys/fact/wake.test.js": {
     "launch": 1
@@ -244,9 +223,6 @@
   },
   "packages/gate/tests/io/check/scripts/baseline/failover.test.js": {
     "launch": 2
-  },
-  "apps/cli/journeys/relay/person/credential.test.js": {
-    "launch": 1
   },
   "apps/cli/journeys/shout/layout/status.test.js": {
     "launch": 12
@@ -281,9 +257,6 @@
   "apps/cli/journeys/test/warning.test.js": {
     "launch": 2
   },
-  "apps/cli/journeys/export/team/board.test.js": {
-    "launch": 3
-  },
   "apps/cli/journeys/mcp/main.test.js": {
     "launch": 1
   },
@@ -313,9 +286,6 @@
   },
   "apps/cli/journeys/verify/walk.test.js": {
     "launch": 5
-  },
-  "apps/cli/tests/fixtures/relay/local-first.js": {
-    "launch": 2
   },
   "packages/gate/tests/io/journal/preload/fixture.test.js": {
     "launch": 7
@@ -352,9 +322,6 @@
   },
   "apps/cli/journeys/cells/backlog.test.js": {
     "launch": 3
-  },
-  "apps/cli/journeys/relay/person/page.test.js": {
-    "launch": 1
   },
   "packages/gate/tests/io/test/action/memo.test.js": {
     "launch": 1
@@ -446,9 +413,6 @@
   "packages/gate/tests/io/test/scripts/tiers.test.js": {
     "launch": 1
   },
-  "apps/cli/journeys/relay/setup/once.test.js": {
-    "launch": 1
-  },
   "apps/cli/journeys/show/usage/offpath.test.js": {
     "launch": 3
   },
@@ -512,19 +476,7 @@
   "apps/cli/journeys/fact/verdict/quarantine.test.js": {
     "launch": 1
   },
-  "packages/link/tests/logic/relay/poll.test.js": {
-    "launch": 1
-  },
-  "apps/relay/tests/io/retention.test.js": {
-    "launch": 1
-  },
-  "apps/cli/journeys/relay/snapshot/size/phone.test.js": {
-    "launch": 1
-  },
   "apps/cli/journeys/submit/wire.test.js": {
-    "launch": 1
-  },
-  "apps/cli/journeys/relay/hosted/boards.test.js": {
     "launch": 1
   },
   "apps/cli/journeys/spec/cockpit/shared.test.js": {
@@ -605,9 +557,6 @@
   "apps/cli/journeys/spec/person.test.js": {
     "launch": 1
   },
-  "apps/cli/journeys/relay/agent.test.js": {
-    "launch": 2
-  },
   "packages/runners/tests/lints-baseline.test.js": {
     "launch": 5
   },
@@ -631,9 +580,6 @@
   },
   "apps/cli/journeys/queue/busy.test.js": {
     "launch": 3
-  },
-  "packages/kernel/tests/logic/seal.test.js": {
-    "launch": 1
   },
   "apps/cli/journeys/runner/policy.test.js": {
     "launch": 1
@@ -661,9 +607,6 @@
   },
   "packages/gate/tests/io/main/audit/state.test.js": {
     "launch": 1
-  },
-  "packages/link/tests/io/relay/lock.test.js": {
-    "launch": 2
   },
   "apps/cli/journeys/runner/tooling.test.js": {
     "launch": 3
@@ -758,17 +701,8 @@
   "apps/cli/journeys/check-baseline/warn.test.js": {
     "launch": 4
   },
-  "apps/relay/tests/io/journal.test.js": {
-    "launch": 1
-  },
   "apps/cli/journeys/submit/rename.test.js": {
     "launch": 1
-  },
-  "apps/cli/journeys/relay/local/first/key.test.js": {
-    "launch": 2
-  },
-  "apps/cli/journeys/relay/sealed/recovery-skip.test.js": {
-    "launch": 4
   },
   "apps/cli/journeys/fact/tests/cpu.test.js": {
     "launch": 1
@@ -826,9 +760,6 @@
   },
   "apps/cli/journeys/init/tools.test.js": {
     "launch": 6
-  },
-  "apps/cli/journeys/relay/approval.test.js": {
-    "launch": 1
   },
   "apps/cli/journeys/capacity/main.test.js": {
     "launch": 2
@@ -920,9 +851,6 @@
   "packages/runners/tests/logic/diagnostics/overflow.test.js": {
     "launch": 2
   },
-  "apps/cli/journeys/relay/team/access.test.js": {
-    "launch": 1
-  },
   "apps/cli/journeys/submit/infra.test.js": {
     "launch": 1
   },
@@ -955,9 +883,6 @@
   },
   "apps/cli/journeys/gate/rotates.test.js": {
     "launch": 1
-  },
-  "apps/cli/journeys/relay/heartbeat.test.js": {
-    "launch": 3
   },
   "apps/cli/journeys/init/geometry.test.js": {
     "launch": 1
@@ -1000,9 +925,6 @@
   },
   "apps/cli/journeys/runner/deadline.test.js": {
     "launch": 1
-  },
-  "apps/cli/journeys/relay/upload.test.js": {
-    "launch": 22
   },
   "packages/resources/tests/once.test.js": {
     "launch": 1
@@ -1063,9 +985,6 @@
   },
   "apps/cli/journeys/submit/pull.test.js": {
     "launch": 1
-  },
-  "apps/cli/journeys/relay/browser.test.js": {
-    "launch": 3
   },
   "apps/cli/journeys/fact/board/boundary.test.js": {
     "launch": 1
@@ -1133,12 +1052,6 @@
   "apps/cli/journeys/release/stale.test.js": {
     "launch": 1
   },
-  "apps/cli/journeys/relay/local/first/verdict.test.js": {
-    "launch": 2
-  },
-  "apps/cli/journeys/relay/cockpit.test.js": {
-    "launch": 9
-  },
   "packages/landing/tests/io/shards/nested.test.js": {
     "launch": 1
   },
@@ -1176,9 +1089,6 @@
     "launch": 1
   },
   "packages/landing/tests/io/main/red/refresh/flight.test.js": {
-    "launch": 2
-  },
-  "apps/cli/journeys/relay/person/recovery.test.js": {
     "launch": 2
   },
   "apps/cli/journeys/shout/activity/journey.test.js": {
@@ -1313,12 +1223,6 @@
   "apps/cli/journeys/spec/changes.test.js": {
     "launch": 2
   },
-  "apps/cli/journeys/relay/sealed.test.js": {
-    "launch": 1
-  },
-  "apps/cli/journeys/relay/deploy.test.js": {
-    "launch": 2
-  },
   "apps/cli/journeys/speed/spawns.test.js": {
     "launch": 6
   },
@@ -1373,9 +1277,6 @@
   "packages/seats/tests/io/checkout.test.js": {
     "launch": 1
   },
-  "apps/cli/journeys/relay/person/requests.test.js": {
-    "launch": 1
-  },
   "apps/cli/tests/io/commands/release/model-tour.test.js": {
     "launch": 1
   },
@@ -1398,9 +1299,6 @@
     "launch": 2
   },
   "apps/cli/journeys/flakes/history.test.js": {
-    "launch": 1
-  },
-  "apps/relay/journeys/server/stays.test.js": {
     "launch": 1
   },
   "apps/cli/tests/io/commands/fact/main-cache.test.js": {
@@ -1487,9 +1385,6 @@
   "apps/lib/tests/rebuild/producer.test.js": {
     "launch": 1
   },
-  "apps/cli/journeys/relay/sync.test.js": {
-    "launch": 2
-  },
   "apps/cli/journeys/ship/command.test.js": {
     "launch": 2
   },
@@ -1543,9 +1438,6 @@
   },
   "apps/cli/journeys/runner/controller/orphan.test.js": {
     "launch": 3
-  },
-  "apps/cli/journeys/relay/checkpoint.test.js": {
-    "launch": 1
   },
   "packages/resources/tests/io/heartbeat/blocked.test.js": {
     "launch": 1
@@ -1612,5 +1504,11 @@
   },
   "apps/cli/journeys/fact/board/busy-migration.test.js": {
     "launch": 3
+  },
+  "apps/cli/journeys/docs/readme-badges.test.js": {
+    "launch": 9
+  },
+  "packages/docs/tests/shots/capture-browser.test.js": {
+    "launch": 1
   }
 }

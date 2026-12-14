@@ -47,7 +47,7 @@ export function fileMarkerForPath(path) {
  * @returns {(board: { root: string, id: string }, id: number) => any} The item's detail, or null when the board has no such item.
  */
 export function itemDetailReader({ withReadBoard, projectItemState, isMain, boardOpeners, onItemBuild, cells }) {
-  const { fitFile, loadConfig, localDependencyIds, SUMMARY_KEYS, verifiedPasskeyRowDecision, projectItemSpecApprovals, specApprovalState, verdictProjector, typedFieldsEnabled, hunkFreshnessEnabled } = cells;
+  const { fitFile, loadConfig, localDependencyIds, SUMMARY_KEYS, projectItemSpecApprovals, specApprovalState, verdictProjector, typedFieldsEnabled, hunkFreshnessEnabled } = cells;
   // Each board's item details by item id, and each board's spec-approval view (#1040).
   const detailCache = new Map();
   const approvalCache = new Map();
@@ -62,7 +62,7 @@ export function itemDetailReader({ withReadBoard, projectItemState, isMain, boar
     const cacheId = JSON.stringify([info.commonDir, root]);
     const cached = approvalCache.get(cacheId);
     if (cached?.key === key) return cached.approval;
-    const approval = specApprovalState(root, { board: currentBoard, config }, { store, verifiedPasskeyRowDecision });
+    const approval = specApprovalState(root, { board: currentBoard, config }, { store });
     approvalCache.delete(cacheId);
     approvalCache.set(cacheId, { key, approval });
     while (approvalCache.size > 32) approvalCache.delete(approvalCache.keys().next().value);

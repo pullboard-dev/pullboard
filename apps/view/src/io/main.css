@@ -49,7 +49,7 @@
   --tint-green: light-dark(#e6f4ec, #10231c); --tint-violet: light-dark(#f1ecfb, #1e1934); --tint-violet-ink: light-dark(#6a4fb6, #ab9cf2); --tint-slate: light-dark(#eceef0, #232b31);
   --tint-red: light-dark(#fbe9e7, #271613); --tint-sand: light-dark(#faf1e0, #241d10); --tint-red-fill: light-dark(#f3d3cf, #3a2220);
   --mark-idle: #8a8a8a; --mark-gold: #ecd37e; --gate-solid: #1f2933;
-  --top: 56px; --side-w: 236px; --agents-w: clamp(240px, 30%, 306px);
+  --top: 56px; --side-w: 236px; --agents-w: clamp(240px, 30%, 306px); --page-w: 1200px;
 }
 /* @shared-view-css src/view/item-panel.css */
 :root[data-theme="light"] { color-scheme: light; }
@@ -166,6 +166,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 
 main { padding: var(--space-5) var(--space-6) var(--space-9); }
+/* Every page shares one frame: at most --page-w wide, centered, so tabs line up with each other on any screen. */
+main > [data-pane] { width: 100%; max-width: var(--page-w); margin-inline: auto; }
 /* The opaque status surface keeps scrolling text out of the person's status line. */
 .status { --status-bg: var(--surface); --status-ink: var(--ink-muted); --status-strong: var(--ink); --status-hover: color-mix(in srgb, var(--ink) 7%, transparent); -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3); position: fixed; left: 0; right: 0; bottom: 0; z-index: 12; display: flex; align-items: stretch; height: 28px; padding: 0 var(--space-2); background: var(--status-bg); color: var(--status-ink); font-size: var(--text-xs); white-space: nowrap; overflow: hidden; }
 .status.snap { --status-bg: var(--violet-soft); --status-ink: var(--violet); --status-strong: var(--violet); }
@@ -204,100 +206,13 @@ main { padding: var(--space-5) var(--space-6) var(--space-9); }
 a { color: var(--accent-strong); text-underline-offset: 2px; }
 a.go, a.ghost { display: inline-flex; align-items: center; text-decoration: none; }
 a.ghost { color: var(--ink); }
-.proj small .src { color: var(--ink-muted); }
 .proj .pname .owner { color: var(--ink-faint); font-weight: 400; }
-/* Opening your board at app.pullboard.dev (#764): one screen at a time stands alone on the page, centred, with the
- * theme toggle in its own header; the sidebar, tabs and status line wait until there is a board to list. A note over
- * a list is one quiet card. Every big button, command box and "or" box is 60 px tall; the GitHub button is dark. */
-.open-board .shell, .hosted-page.boardless .shell { display: block; }
-/* A request waiting for the person on this device (apps/relay/src/io/deploy/browser-devices.js #phone-approvals) is never hidden behind a screen. */
-.open-board .side, .open-board .top, .open-board .status, .open-board main > :not(#local-note):not(#phone-approvals), .hosted-page.boardless .side { display: none !important; }
-.open-board main { padding: 0; }
-.open-board #local-note { display: grid; grid-template-rows: auto 1fr; min-height: 100vh; min-height: 100dvh; }
-.ob-top { display: flex; justify-content: flex-end; padding: var(--space-4) var(--space-5) 0; }
-.ob-panel { align-self: center; justify-self: center; box-sizing: border-box; width: 100%; max-width: 520px; padding: var(--space-7) var(--space-6) 64px; text-align: center; font-size: var(--text-lg); }
-#local-note.wide .ob-panel { max-width: 900px; }
-.ob-mark { display: inline-flex; align-items: center; gap: var(--space-4); font-weight: 700; font-size: var(--text-xl); }
-.ob-mark svg { width: 28px; height: 28px; }
-.ob-panel h1 { margin: var(--space-7) 0 0; font-size: var(--text-3xl); line-height: var(--leading-tight); letter-spacing: var(--tracking-tight); text-wrap: balance; }
-.ob-say { margin: var(--space-4) auto 0; max-width: 440px; color: var(--ink-muted); font-size: var(--text-xl); text-wrap: balance; }
-.ob-act { margin: var(--space-8) auto 0; max-width: 400px; text-align: left; }
-.ob-big { display: flex; align-items: center; justify-content: center; gap: var(--space-4); box-sizing: border-box; width: 100%; height: 60px; border-radius: var(--radius-card); font-weight: 600; font-size: var(--text-xl); text-decoration: none; cursor: pointer; }
-.ob-big svg { width: 22px; height: 22px; }
-.ob-gh, .ob-gh:hover { background: var(--github); color: var(--on-solid); }
-:root[data-scheme="dark"] .ob-gh { border: var(--border-strong); }
-.ob-go, .ob-go:hover { background: var(--accent); color: var(--on-accent); }
-.ob-cmd, .ob-agent { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); box-sizing: border-box; height: 60px; padding: 0 0 0 var(--space-5); border: var(--border); border-radius: var(--radius-card); background: var(--surface); }
-.ob-cmd code { overflow: hidden; color: var(--ink); font: 600 var(--text-xl) var(--mono); white-space: nowrap; text-overflow: ellipsis; }
-.ob-p { margin-right: var(--space-3); color: var(--ink-faint); }
-.ob-agent > span { flex: 1; min-width: 0; font-weight: 600; line-height: var(--leading-snug); }
-.ob-agent small { display: block; color: var(--ink-muted); font-weight: 400; font-size: var(--text-sm); }
-.ob-agent svg, .ob-help svg { flex: none; width: 22px; height: 22px; color: var(--accent); }
-/* Inside a 60 px box the Copy button takes the box's own right edge, so box and button are both 60 px. */
-.ob-cmd button, .ob-agent button, .ob-help button { flex: none; box-sizing: border-box; height: 60px; padding: 0 var(--space-6); border: var(--border); border-radius: var(--radius-card); background: var(--surface-2); color: var(--ink); font-weight: 600; font-size: var(--text-lg); cursor: pointer; }
-.ob-cmd button, .ob-agent button { margin: -1px -1px -1px 0; border-radius: 0 var(--radius-card) var(--radius-card) 0; }
-.ob-cmd button:hover, .ob-agent button:hover, .ob-help button:hover { background: var(--accent-soft); }
-.ob-or { display: flex; align-items: center; gap: var(--space-4); margin: var(--space-5) 0; color: var(--ink-faint); font-size: var(--text-sm); }
-.ob-or::before, .ob-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
-.ob-small { margin: var(--space-4) auto 0; max-width: 400px; color: var(--ink-muted); font-size: var(--text-md); text-wrap: balance; }
-.ob-live { display: inline-flex; align-items: center; gap: var(--space-4); margin: var(--space-7) 0 0; padding: var(--space-3) var(--space-5); border: var(--border); border-radius: var(--radius-chip); background: var(--surface); color: var(--ink-muted); font-size: var(--text-md); }
-.ob-live i { width: 9px; height: 9px; border-radius: var(--radius-dot); background: var(--accent); animation: ob-pulse 1.4s ease-in-out infinite; }
-@keyframes ob-pulse { 50% { opacity: .25; transform: scale(.8); } }
-/* The spinner is a ring with one dot going round it, so no edge of any box takes the accent colour. */
-.ob-spin { position: relative; width: 36px; height: 36px; margin: var(--space-8) auto 0; box-sizing: border-box; border-radius: var(--radius-dot); border: var(--border-spin); animation: ob-turn .9s linear infinite; }
-.ob-spin::after { content: ""; position: absolute; top: -5.5px; left: 50%; width: 8px; height: 8px; margin-left: calc(var(--space-1) * -1); border-radius: var(--radius-dot); background: var(--accent); }
-@keyframes ob-turn { to { transform: rotate(1turn); } }
-@media (prefers-reduced-motion: reduce) { .ob-live i, .ob-spin { animation: none; } }
-.ob-help { display: flex; align-items: center; gap: var(--space-4); max-width: 500px; margin: var(--space-7) auto 0; padding: var(--space-4) var(--space-4) var(--space-4) var(--space-5); border: var(--border-dashed-strong); border-radius: var(--radius-card); text-align: left; color: var(--ink-muted); font-size: var(--text-md); }
-.ob-help > span { flex: 1; min-width: 0; }
-.ob-help small { display: block; color: var(--ink); font-size: var(--text-lg); font-weight: 600; }
-/* The help strip's Copy is the mockup's 40 px button, so on a computer its sentence keeps to one line. */
-.ob-help button { height: 40px; padding: 0 var(--space-5); border-radius: var(--radius-xs); font-size: var(--text-md); }
-/* On a computer the sentence keeps to one line whatever fonts are installed (#829): the strip keeps the mockup's
-   width and grows only as far as a wider font needs, centred, into the panel's own padding. Linux's DejaVu needs
-   513px for the longest sentence where the panel's box gives 520px. */
-@media (width >= 760px) { .ob-help { position: relative; left: 50%; transform: translateX(-50%); width: max-content; min-width: min(500px, 100%); max-width: calc(100vw - 32px); margin: var(--space-7) 0 0; } .ob-help small { white-space: nowrap; } }
-/* The browser's own permission prompt, drawn so people know what to click. */
-.ob-ask { position: relative; margin: var(--space-8) auto 0; max-width: 380px; padding: var(--space-5) var(--space-6); border: var(--border); border-radius: var(--radius-card); background: var(--surface); text-align: left; }
-.ob-ask .t { font-weight: 600; }
-.ob-ask .d { margin-top: var(--space-1); color: var(--ink-muted); font-size: var(--text-md); }
-.ob-ask .b { display: flex; justify-content: flex-end; gap: var(--space-3); margin-top: var(--space-5); }
-.ob-ask .b span { padding: var(--space-3) var(--space-5); border: var(--border); border-radius: var(--radius-chip); font-size: var(--text-md); }
-.ob-ask .b .yes { border-color: var(--focus-blue); background: var(--focus-blue); color: var(--on-solid); outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 3px; }
-.ob-ask .arrow { position: absolute; right: 4px; bottom: -30px; color: var(--accent-strong); font-weight: 700; font-size: var(--text-md); }
-.ob-steps { margin: var(--space-7) auto 0; max-width: 420px; padding: 0; list-style: none; text-align: left; counter-reset: ob-step; }
-.ob-steps li { counter-increment: ob-step; display: grid; grid-template-columns: 32px 1fr; gap: var(--space-4); align-items: start; padding: var(--space-4) 0; border-top: var(--border); color: var(--ink-muted); }
-.ob-steps li:first-child { border-top: 0; }
-.ob-steps li::before { content: counter(ob-step); display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--radius-dot); background: var(--accent-soft); color: var(--accent-strong); font: 600 var(--text-sm) var(--mono); }
-.ob-steps b { color: var(--ink); font-weight: 600; }
-/* The one place two paths exist: two equal cards that say plainly how they differ. */
-.ob-two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-6); margin-top: var(--space-8); text-align: left; }
-.ob-card { display: grid; grid-template-rows: auto auto 1fr auto auto; gap: var(--space-3); padding: var(--space-7); border: var(--border); border-radius: var(--radius-card); background: var(--surface); }
-.ob-k { color: var(--accent-strong); font: 700 var(--text-xs) var(--mono); letter-spacing: var(--tracking-label); text-transform: uppercase; }
-.ob-card h2 { margin: 0; font-size: var(--text-2xl); letter-spacing: var(--tracking-tight); }
-.ob-card p { margin: 0; color: var(--ink-muted); }
-.ob-card .ob-act { margin: var(--space-4) 0 0; max-width: none; }
-.ob-card .ob-small { margin: var(--space-4) 0 0; max-width: none; text-align: left; }
-.ob-two.signed-in { grid-template-columns: minmax(0, 440px); justify-content: center; }
-.ob-two.signed-in .ob-card + .ob-card { display: none; }
-@media (width < 760px) { .ob-two { grid-template-columns: 1fr; } .ob-cmd code { font-size: var(--text-lg); } }
-#local-note[data-kind="note"] { display: grid; gap: var(--space-1); margin: 0 0 var(--space-5); padding: var(--space-5) var(--space-5); border: var(--border); border-radius: var(--radius-card); background: var(--surface); }
-#local-note[data-kind="note"] .ob-top, #local-note[data-kind="note"] .ob-mark { display: none; }
-#local-note[data-kind="note"] .ob-panel { max-width: none; padding: 0; text-align: left; font-size: var(--text-md); }
-#local-note[data-kind="note"] h1 { margin: 0; font-size: var(--text-lg); }
-#local-note[data-kind="note"] .ob-say { margin: var(--space-0) 0 0; max-width: none; font-size: var(--text-md); }
-/* The relay's banner, filled by its client: the same quiet card. */
-#relay-notice { display: grid; gap: var(--space-2); margin: 0 0 var(--space-5); padding: var(--space-5) var(--space-5); }
-#relay-notice p { margin: 0; color: var(--ink-muted); }
-#relay-notice a { justify-self: start; font-weight: 600; }
-.loading #relay-notice, .boardless #relay-notice { max-width: 560px; margin: 10vh auto var(--space-5); }
-#pairing-storage-notice { margin: 0 0 var(--space-5); padding: var(--space-4) var(--space-5); color: var(--ink-muted); }
 .two { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 42%, 600px); gap: var(--space-5); align-items: start; }
 .two.narrow { grid-template-columns: minmax(0, 1fr) var(--agents-w); }
 .roadmap-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(260px, 30%, 360px); gap: var(--space-5); align-items: start; }
 .roadmap-layout:not(:has(.roadmap-panel)) { grid-template-columns: minmax(0, 1fr); }
 .roadmap-layout:not(:has(.roadmap-panel)) .roadmap-list { grid-row: 1; }
-.roadmap-list { grid-column: 1; grid-row: 1; display: grid; gap: var(--space-4); max-width: 900px; min-width: 0; align-content: start; }
+.roadmap-list { grid-column: 1; grid-row: 1; display: grid; gap: var(--space-4); min-width: 0; align-content: start; }
 .roadmap-panel { grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--top) + 16px); max-height: calc(100vh - var(--top) - 32px); min-width: 0; overflow-y: auto; padding: var(--space-5); display: grid; gap: var(--space-6); align-content: start; }
 .roadmap-panel h2 { margin: 0 0 var(--space-3); font-size: var(--text-lg); }
 .roadmap-release-index { min-width: 0; }
@@ -436,11 +351,6 @@ a.ghost { color: var(--ink); }
    20px less and scrolls inside; it says the same and the first item stays above the fold (#871). */
 /* Keep the phone notice secondary to the first work item; complete notes remain scrollable. */
 @media (width < 600px) { .upgrade-note { max-height: min(17vh, calc(var(--space-9) * 3)); } }
-.release-note { padding: 0 var(--space-0) var(--space-4); }
-.release-note p { margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--ink-muted); overflow-wrap: anywhere; }
-.release-note code { font: var(--text-xs) var(--mono); color: var(--ink); white-space: nowrap; }
-.release-note a { color: var(--ink); margin-left: var(--space-1); white-space: nowrap; }
-.release-note button { margin-left: var(--space-2); min-height: var(--tap); padding: var(--space-0) var(--space-4); font-size: var(--text-xs); }
 /* The Items toolbar keeps its view, filters, and creation action together on one line. */
 .toolbar { display: flex; flex-wrap: nowrap; gap: var(--space-2); align-items: center; min-width: 0; padding: var(--space-4); }
 .toolbar .go { flex: none; margin-left: auto; }
@@ -807,17 +717,7 @@ code.inline.long { white-space: break-spaces; overflow-wrap: anywhere; }
 .snapshot-controls output { box-sizing: border-box; inline-size: 24ch; min-width: 0; flex: none; padding: 0 var(--space-2); overflow: hidden; color: var(--status-ink); font: var(--text-2xs) var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 @media (width < 480px) { .status.snap { grid-template-columns: max-content minmax(0, 1fr); } .snapshot .status-board { display: none; } .snapshot-controls { grid-column: 2; width: 100%; } .snapshot-controls output { width: auto; flex: 1; } }
 .snapshot #new-item, .snapshot form, .snapshot [data-new], .snapshot [data-release], .snapshot [data-shout], .snapshot [data-go^="decide:"] { display: none !important; }
-.read-only:not(.requests) #new-item, .read-only:not(.requests) form, .read-only:not(.requests) [data-new], .read-only:not(.requests) [data-release], .read-only:not(.requests) [data-shout], .read-only:not(.requests) [data-go^="decide:"] { display: none !important; }
-.person-requests { margin-bottom: var(--space-4); padding: var(--space-4); min-width: 0; }
-.person-requests h2 { margin: 0 0 var(--space-3); font-size: var(--text-md); }
-.request-list { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow-y: auto; }
-.request-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-4); padding: var(--space-3) 0; border-top: var(--border); }
-.request-list li:first-child { border-top: 0; }
-.request-label { min-width: 0; overflow-wrap: anywhere; font-size: var(--text-sm); }
-.request-status { align-self: start; font-size: var(--text-xs); }
-.request-error, .request-next { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; font-size: var(--text-xs); }
-.request-error { color: var(--reject); }
-.request-next { color: var(--ink-muted); }
+.read-only #new-item, .read-only form, .read-only [data-new], .read-only [data-release], .read-only [data-shout], .read-only [data-go^="decide:"] { display: none !important; }
 
 /* Where a finger taps, under a coarse pointer or in a window under 900px, every action keeps a 44px target, a
  * reference inside running text excepted, as WCAG 2.5.8 exempts inline targets; a reference standing alone is a target
@@ -901,8 +801,6 @@ code.inline.long { white-space: break-spaces; overflow-wrap: anywhere; }
 .list-card { display: grid; gap: var(--space-0); padding: var(--space-2); }
 .list-card > .chain { padding: 0; }
 /* Items draws only the rows near the screen (#6676), so every row is one fixed height and the list's whole height is known. */
-/* Items opens on its list alone: the sign-in and share notes live in the account menu, never above the rows (#6648). */
-:root[data-tab="items"] #local-note[data-kind="note"], :root[data-tab="items"] #share-note, :root[data-tab="items"] #relay-notice { display: none; }
 #chain { --item-row-h: 55px; overflow-anchor: none; } #chain > li.row { height: var(--item-row-h); box-sizing: border-box; overflow: hidden; content-visibility: visible; }
 .needs { display: grid; gap: var(--space-0); margin: 0 0 var(--space-1); padding: 0 0 var(--space-1); list-style: none; border-bottom: var(--border); }
 .needs[hidden] { display: none; }
@@ -968,15 +866,6 @@ code.inline.long { white-space: break-spaces; overflow-wrap: anywhere; }
 
 .milestone-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* The hosted page's one star line (#727): a quiet sentence under the board, with a small way to dismiss it. */
-.star-line { display: flex; align-items: center; justify-content: center; gap: var(--space-1); margin: var(--space-6) 0 0; color: var(--ink-faint); font-size: var(--text-xs); }
-.star-line[hidden] { display: none; }
-.star-line a { color: var(--ink-muted); text-decoration: none; }
-.star-line a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
-.star-dismiss { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: var(--ink-faint); font: inherit; font-size: var(--text-lg); cursor: pointer; }
-.star-dismiss:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
-.star-dismiss:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-@media (pointer: coarse) { .star-dismiss { width: 44px; height: 44px; } }
 
 .milestone-targetline { margin: 0 var(--space-5) var(--space-4); color: var(--ink-muted); font-size: var(--text-sm); }
 .roadmap-shipped-commit { flex: none; color: var(--ink-muted); font: var(--text-2xs) var(--mono); }
@@ -1048,39 +937,8 @@ code.inline.long { white-space: break-spaces; overflow-wrap: anywhere; }
 .roadmap-arrow { color: var(--ink-faint); }
 .roadmap-items { display: inline-flex; align-items: center; gap: var(--space-2); margin-top: var(--space-3); font-size: var(--text-xs); }
 
-/* Prototype (18 Oct): the link-to-pullboard.dev invitation as a calm, closable card. */
-.share-card { display: flex; align-items: center; gap: var(--space-4); background: var(--surface); border: var(--border); border-radius: var(--radius-card); padding: var(--space-4) var(--space-4) var(--space-4) var(--space-5); margin: 0 0 var(--space-5); }
-.share-card[hidden], .share-again[hidden] { display: none; }
-.share-ic { width: 30px; height: 30px; border-radius: var(--radius-lg); background: var(--accent-soft); color: var(--accent-strong); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.share-txt { flex: 1; min-width: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--ink-muted); }
-.share-txt b { display: block; color: var(--ink); font-weight: 600; font-size: var(--text-sm); }
-.share-gh { display: inline-flex; align-items: center; gap: var(--space-3); font-size: var(--text-xs); padding: var(--space-3) var(--space-4); border-radius: var(--radius-xs); white-space: nowrap; border: 0; cursor: pointer; }
-.share-x { width: 28px; height: 28px; border: 0; background: none; color: var(--ink-faint); border-radius: var(--radius-md); cursor: pointer; font-size: var(--text-xl); line-height: 1; flex-shrink: 0; }
-.share-x:hover { background: var(--shade); color: var(--ink); }
-.share-again { display: block; margin: var(--space-4) var(--space-4) 0; padding: var(--space-2) var(--space-3); border: 0; background: none; color: var(--accent-strong); font-size: var(--text-xs); cursor: pointer; text-align: left; border-radius: var(--radius-md); }
-.share-again:hover { background: var(--shade); }
-
-/* Keep the approved invitation readable and its controls reachable at phone widths. */
-.share-gh, .share-again { min-height: var(--tap); }
-.share-x { min-width: var(--tap); min-height: var(--tap); }
-@media (pointer: coarse) { .share-txt a { display: inline-flex; align-items: center; min-height: var(--tap); } }
-@media (width < 600px) {
-  .share-card { display: grid; grid-template-columns: 30px minmax(0, 1fr) var(--tap); align-items: start; }
-  .share-ic { margin-top: var(--space-1); }
-  .share-txt { grid-column: 2; }
-  .share-txt a { display: flex; align-items: center; width: fit-content; min-height: var(--tap); }
-  .share-x { grid-column: 3; grid-row: 1; }
-  .share-gh { grid-column: 2 / 4; justify-self: start; }
-}
-
-/* The hosted page paints only its neutral mark until its script knows which screen applies (#932). */
-.hosted-mark { display: none; }
-/* :root outranks the navigation strip's own :root[data-nav] .shell display, which loads after this sheet. */
-:root .hosted-page.loading .shell { display: none; }
 /* @private-view-css src/view/cost.css */
 
-.hosted-page.loading .hosted-mark { display: grid; place-items: center; min-height: 100vh; color: var(--ink-muted); }
-.hosted-page.loading .hosted-mark svg { width: 56px; height: 56px; }
 
 /* Settings are literal API data: readable on narrow screens, with no editable fields. */
 
@@ -1300,7 +1158,6 @@ code.inline.long { white-space: break-spaces; overflow-wrap: anywhere; }
 @media (width < 900px) { .side-footer { display: none; } .side.open .side-footer { display: flex; } }
 
 /* Every scope remains a full touch target when the Settings pane narrows. */
-body:has(#settings-pane:not([hidden])) #share-note { display: none; }
 
 /* Shouts conversations share one bounded feed column and one compact state column [N26]. */
 #shouts-pane > *, .shouts-card > *, .shout-main { min-width: 0; max-width: 100%; }
@@ -1523,8 +1380,6 @@ body:has(#settings-pane:not([hidden])) #share-note { display: none; }
 @media (max-width: 1100px) { .first-run-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 1000px) { .first-run-two { grid-template-columns: 1fr; padding: 20px; } .first-run-how { border-right: 0; padding: 0 0 20px; border-bottom: var(--border-row); } .first-run-start { padding: 20px 0 0; } }
 @media (max-width: 700px) { .first-run-checks li { flex-wrap: wrap; } .first-run-checks li small.hint { margin-left: 30px; flex-basis: 100%; } .first-run-line { flex-wrap: wrap; } }
-/* Phone setup lives in the checklist's last line while the first-run page shows, so the sign-in banner steps aside. */
-body:has(#dashboard:not([hidden]) .first-run) #share-note { display: none; }
 .focus-batch { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: grid; gap: var(--space-4); }
 .focus-batch p { margin: var(--space-1) 0; overflow-wrap: anywhere; }
 .focus-batch small { color: var(--muted, inherit); }

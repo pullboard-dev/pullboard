@@ -28,15 +28,13 @@ export function isOwnMachineRequest(request = {}) {
 }
 
 /**
- * The no-link page: fixed words and the hosted address only, so it reveals nothing from the board. On the owner's
+ * The no-link page: fixed words only, so it reveals nothing from the board. On the owner's
  * own machine it names the one action that prints the private link; anywhere else it keeps the shared-board wording.
  *
- * @param {string} hostedOrigin
  * @param {{ remoteAddress?: string, host?: string }} [request]
  * @returns {string}
  */
-export function noLinkPage(hostedOrigin, request) {
-  const host = new URL(hostedOrigin).host;
+export function noLinkPage(request) {
   const guidance = isOwnMachineRequest(request)
     ? '<p>Run <code>pullboard view</code> in a terminal on this machine to print this board\'s private link, then open it.</p>'
     : '<p>Ask the person who shared this board to send you its link.</p>';
@@ -46,6 +44,5 @@ export function noLinkPage(hostedOrigin, request) {
     + '<h1>This board needs its private link</h1>'
     + '<p>This address opens only with the private link it was shared with.</p>'
     + guidance
-    + '<p class="no-link-own">To open your own boards, go to <a href="' + hostedOrigin + '">' + host + '</a>.</p>'
     + '</main></html>';
 }

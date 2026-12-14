@@ -12,8 +12,6 @@
   ["src/literal-shell-words.js","packages/kernel/src/logic/words.js","seed"],
   ["src/refused.js","packages/kernel/src/logic/refused.js","seed"],
   ["src/registry-guards.js","packages/kernel/src/logic/registry.js","seed"],
-  ["test/seal.test.js","packages/kernel/tests/logic/seal.test.js","seed"],
-  ["src/seal.js","packages/kernel/src/logic/seal.js","seed"],
   ["src/process-census.js","packages/kernel/src/logic/census.js","seed"],
   ["src/pipeline-cause.js","packages/kernel/src/logic/cause.js","rule"]
  ],

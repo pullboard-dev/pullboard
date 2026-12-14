@@ -4,7 +4,7 @@
  * route a brief must name its files and its test, because a lighter model works from the brief alone.
  */
 
-import { briefSections } from "../../../spec/light.js";
+import { briefSections } from "../../../spec/browser.js";
 
 /** Remove closed parenthetical notes while leaving an unmatched note visible to path checks.
  *
@@ -65,4 +65,20 @@ function parseBriefFiles(brief, options) {
     .filter((token) => !/^[\d.]+$/.test(token)
       && !/^[a-z]+:\/\//i.test(token)
       && (token.includes('/') || /\.[a-z0-9]+(?:\.[a-z0-9]+)*$/i.test(token)));
+}
+
+/**
+ * Whether a Files token is a slash-joined phrase rather than a path: it has a slash, no trailing slash, no file extension,
+ * and its first segment is no known root of the repo. Why: prose such as "create/reorder/delete" in a brief was read as a
+ * path no lane owns and refused BRIEF_LANE (#61).
+ *
+ * @param {string} token A briefFiles token.
+ * @param {(segment: string) => boolean} isRoot Whether the repo has a top-level entry, or a lane path, starting with this segment.
+ * @returns {boolean}
+ */
+export function proseSlashWord(token, isRoot) {
+  if (!token.includes('/') || token.endsWith('/') || /^(?:\.{0,2}\/)/u.test(token)) return false;
+  const segments = token.split('/');
+  if (/\.[a-z0-9]+$/iu.test(segments.at(-1))) return false;
+  return !isRoot(segments[0]);
 }

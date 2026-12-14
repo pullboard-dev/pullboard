@@ -6,14 +6,15 @@ import { reusePlanDigest } from '../logic/gate/reuse-plan.js';
 import { randomUUID } from 'node:crypto';
 import { fileSystemAdapter } from '../../../fs/index.js';
 import { join } from 'node:path';
-import { store } from './gate/moves.js';
+import * as store from '../../../store/index.js';
 import { redLocationLine } from './gate/where.js';
 import { missingReceiptPart } from './gate/where.js';
 import { redShard } from './gate/where.js';
+import { shardLogLines } from './gate/where.js';
+import { composedOn } from './gate/where.js';
 import { recordGateSettled } from './gate/settled.js';
 import { recordGateQueue } from './gate/queue-snapshot.js';
 import { settleWindow } from './gate/settled.js';
-import { orderedReceiptMoves } from './gate/moves.js';
 import { sameTimingRed } from '../logic/gate/timing-reds.js';
 import { phaseReceiptId } from '../../../jobs/index.js';
 import { releaseBackoffMs } from '../../../jobs/index.js';
@@ -38,6 +39,7 @@ import { landingRetries } from './landing.js';
 import { LAND_PUSH_RETRIES } from './landing.js';
 import { withLandingPermit } from './permit.js';
 import { startReceiptScreen } from './gate/screen-start.js';
+import { rescreenAfterTrunkMoved } from './gate/screen-start.js';
 import { applyPostLandReceipt } from './gate/post-land-main-test.js';
 import { postLandJob } from './gate/post-land-main-test.js';
 import { queuePostLandMainTest } from './gate/post-land-main-test.js';
@@ -505,12 +507,6 @@ export function settleDoneShardGates(board, ports = {}, { now = Date.now() } = {
   return settled;
 }
 
-/** Where each red shard of a phase keeps its full log, one line per shard. */
-function shardLogLines(phase) {
-  return (Array.isArray(phase?.shardReds) ? phase.shardReds : [])
-    .map(red => `${phase.role} shard ${red.job} log: ${red.log ? `${red.log} on runner ${red.runner ?? 'unknown'}` : `none kept on runner ${red.runner ?? 'unknown'}`}`);
-}
-
 /** One line per part that failed: analysis refusals, each failing case of a red phase (the lines that explain its exit when it names none), or the job's own error. */
 export function failingParts(receipt, { receiptMissingCause = false } = {}) {
   const gate = receipt?.gate ?? {};
@@ -732,10 +728,20 @@ function titleTicksAt(board, main) {
  * ticked by a file the gate did not run.
  */
 function recordClauseInspection(board, { id, receipt, head, agentId, green, folderTicks = false, titleTicks = false }) {
+  const { gateFiles, outcomes } = gateRunOf(receipt);
+  store.clauseInspectionNotes(board, id, { gateFiles, outcomes, head, green, folderTicks, titleTicks }, text => store.appendFact(board, id, { agentId, kind: 'note', text }));
+}
+
+/** What a settled pulled gate ran: the case outcomes of its green phases, and its proof files plus every file an outcome names. */
+function gateRunOf(receipt) {
   const outcomes = (receipt?.gate?.phases ?? []).filter(phase => phase.status === 0).flatMap(phase => Array.isArray(phase.testOutcomes) ? phase.testOutcomes : [])
     .filter(row => row && typeof row.file === 'string' && typeof row.name === 'string');
-  const gateFiles = new Set([...pulledProofFiles(receipt), ...outcomes.map(row => row.file)].filter(file => PROJECT_FILE.test(file)));
-  store.clauseInspectionNotes(board, id, { gateFiles, outcomes, head, green, folderTicks, titleTicks }, text => store.appendFact(board, id, { agentId, kind: 'note', text }));
+  return { outcomes, gateFiles: new Set([...pulledProofFiles(receipt), ...outcomes.map(row => row.file)].filter(file => PROJECT_FILE.test(file))) };
+}
+
+/** Tick the [test] clauses a green gate proved before its submission is checked, so the submit's inspection reads them (#62) [C7,V4]. */
+export function tickGateProvedClauses(board, { id, receipt, head, agentId, folderTicks = false, titleTicks = false }) {
+  store.gateTickNotes(board, id, { ...gateRunOf(receipt), head, folderTicks, titleTicks }, text => store.appendFact(board, id, { agentId, kind: 'note', text }));
 }
 
 /** Budget: how many times a pulled gate's submission is prepared again after another board write overtook it. */
@@ -908,6 +914,8 @@ function applyGateReceiptReads(board, { job, receipt }, { compareWithMain = null
       if (submit.companion && !proved) phaseReceipts = recordPhaseReceipts(board, { job, receipt, id, candidate, main, submit, check: offered.check });
       const companion = submit.companion ? { ...submit.companion, receiptIds: phaseReceipts.map(row => row.id),
         phases: phaseReceipts.map(({ role, command }) => ({ role, command })) } : null;
+      const inspects = inspectsClauses(board, main); // the gate's own run ticks what it proved before the submit is checked (#62)
+      if (inspects && gateGreen) tickGateProvedClauses(board, { id, receipt, head: companion?.source ?? candidate, agentId: submit.agentId, folderTicks: folderTicksAt(board, main), titleTicks: titleTicksAt(board, main) });
       submitOvertaken(board, id, { agentId: submit.agentId, commit: companion?.source ?? candidate, tree: submit.tree, files: submit.files ?? [], policyCommit: main, gateGreen, ...(submit.tooling ? { tooling: submit.tooling } : {}), ...(submit.infra ? { infra: submit.infra } : {}),
         ...(deferred && typeof receipt.gate.deferNote === 'string' ? { note: receipt.gate.deferNote.replace(/[\r\n\u2028\u2029]/gu, ' ') } : {}),
         ...(companion ? { companion, pulledPlan: { phases: companion.phases, proofFiles: files, full: receipt.gate?.full === true, deferred, deferredFiles } } : {}),
@@ -921,8 +929,8 @@ function applyGateReceiptReads(board, { job, receipt }, { compareWithMain = null
         const lines = owners.failures.map(row => `main-owned ${row.file} (${row.name}): ${owner(row) ? `open repair #${owner(row)}${filed?.includes(owner(row)) ? ' (filed by this submit)' : ''}` : owners.unowned.some(red => red.file === row.file) ? 'no open Main red item; the coordinator is asked to own it' : `several candidate owners: ${candidates(row).map(item => `#${item}`).join(', ')}`}`);
         store.appendFact(board, id, { agentId: submit.agentId, kind: 'measurement', text: `Gate job ${job} red at ${candidate.slice(0, 12)} only in cases that also fail on main ${String(main).slice(0, 12)} (not this item's; accepted):\n${[...caseLines(compared), ...lines, ...caseReworkLines(board, main, compared, { accepted: true })].join('\n')}\nReviewers: these main reds are listed, not blocking; no new failure is accepted.` });
       }
-      store.appendFact(board, id, { agentId: submit.agentId, kind: 'note', text: `Gate job ${job} ${green ? 'green' : owners ? `green over main-owned ${owners.checkOnly ? 'frozen check' : 'test'} cases` : waived ? 'waived, not green,' : mainRedFiles ? `red only in files red on main at the same inputs (${mainRedFiles.map(row => row.file).join(', ').slice(0, 600)})` : `red only in quarantined cases (${excused.map(row => `${row.file} :: ${row.name}, repair #${row.item}`).join('; ').slice(0, 600)})`} at ${candidate.slice(0, 12)} on main ${String(main).slice(0, 12)}; submitted for review.` });
-      if (inspectsClauses(board, main)) recordClauseInspection(board, { id, receipt, head: submit.companion?.source ?? candidate, agentId: submit.agentId, green: gateGreen, folderTicks: folderTicksAt(board, main), titleTicks: titleTicksAt(board, main) });
+      store.appendFact(board, id, { agentId: submit.agentId, kind: 'note', text: `Gate job ${job} ${green ? 'green' : owners ? `green over main-owned ${owners.checkOnly ? 'frozen check' : 'test'} cases` : waived ? 'waived, not green,' : mainRedFiles ? `red only in files red on main at the same inputs (${mainRedFiles.map(row => row.file).join(', ').slice(0, 600)})` : `red only in quarantined cases (${excused.map(row => `${row.file} :: ${row.name}, repair #${row.item}`).join('; ').slice(0, 600)})`} at ${candidate.slice(0, 12)} ${composedOn(receipt, main)}; submitted for review.` });
+      if (inspects) recordClauseInspection(board, { id, receipt, head: submit.companion?.source ?? candidate, agentId: submit.agentId, green: gateGreen, folderTicks: folderTicksAt(board, main), titleTicks: titleTicksAt(board, main) });
       if (board.gitRoot && SHA.test(String(main)) && edgeFollowUpsAt(board, main)) try {
         const base = store.getItem(board, id)?.item_claim_head, head = submit.companion?.source ?? candidate;
         const edges = base ? board.enginePorts.sandboxPolicyReads.submitImportEdges(board.gitRoot, { submit: { edgeFollowUps: true } }, { base, commit: head }) : [];
@@ -1124,17 +1132,15 @@ export function provideMainComparison(lookup) {
  *
  * @param {any} board - The open board, gitRoot set to the board host's repository.
  * @param {Record<string, any>} body
- * @param {Parameters<typeof jobQueueCall>[2] & { compareWithMain?: Parameters<typeof compareGateWithMain>[3], landingKey?: () => string | null, ordered?: { operation: string, args: any[] }[] | null, endStale?: boolean, receiptMissingCause?: boolean, redLocation?: boolean, settleOnMainReceipt?: boolean, retryNewRedsOnce?: boolean, reofferTrunkBusy?: boolean }} options - retryNewRedsOnce: a gate red only in new cases reruns just those files once before it applies (#11712); endStale: gate.endStaleJobs, ends a landed item's open gate jobs (#8816);
+ * @param {Parameters<typeof jobQueueCall>[2] & { compareWithMain?: Parameters<typeof compareGateWithMain>[3], landingKey?: () => string | null, endStale?: boolean, receiptMissingCause?: boolean, redLocation?: boolean, settleOnMainReceipt?: boolean, retryNewRedsOnce?: boolean, reofferTrunkBusy?: boolean }} options - retryNewRedsOnce: a gate red only in new cases reruns just those files once before it applies (#11712); endStale: gate.endStaleJobs, ends a landed item's open gate jobs (#8816);
  *   reofferTrunkBusy: landing.reofferTrunkBusy, offers a trunk-busy land job again after a backoff (#9102);
  *   settleOnMainReceipt: gate.settleOnMainReceipt, settles sharded gates left unknown when main's receipt records (#9057); compareWithMain:
  *   main's receipt lookup for a red gate's cases; the one provided to this process by default. landingKey: the board's
  *   landing key, which signs a land job's permit for the trunk guard (#5848); the board host's key file by default.
- *   ordered: on a relay-linked board, the list a receipt's engine moves go onto instead of this replica's store, for
- *   the caller to order through the relay (#7562); null applies them here, as on a local board.
  */
-export function boardJobQueueCall(board, body, { compareWithMain = mainComparison, landingKey = () => landingGuardKey(board.gitRoot), ordered = null, endStale = false, receiptMissingCause = false, redLocation = false, settleOnMainReceipt = false, retryNewRedsOnce = false, reofferTrunkBusy = false, failFastShards = false, exactTreeCheck = false, seedWideMainTests: seedWide = false, excuseMainRedFiles = false, ...options }) {
+export function boardJobQueueCall(board, body, { compareWithMain = mainComparison, landingKey = () => landingGuardKey(board.gitRoot), endStale = false, receiptMissingCause = false, redLocation = false, settleOnMainReceipt = false, retryNewRedsOnce = false, reofferTrunkBusy = false, failFastShards = false, exactTreeCheck = false, seedWideMainTests: seedWide = false, excuseMainRedFiles = false, ...options }) {
   // Queued main-test jobs are offered before each claim, so a free runner takes one in the same call (#6063).
-  const ports = { shardRecoveryMode: options.mode, trunk: options.trunk, compareWithMain, ordered, endStale, receiptMissingCause, redLocation, settleOnMainReceipt, retryNewRedsOnce, reofferTrunkBusy, failFastShards, exactTreeCheck, excuseMainRedFiles, receiptNow: options.now };
+  const ports = { shardRecoveryMode: options.mode, trunk: options.trunk, compareWithMain, endStale, receiptMissingCause, redLocation, settleOnMainReceipt, retryNewRedsOnce, reofferTrunkBusy, failFastShards, exactTreeCheck, excuseMainRedFiles, receiptNow: options.now };
   if (body?.action === 'claim' && options.mode === 'pull') {
     // With gate.seedWideMainTests on, wide-failing files get main's receipt queued once per board root and main sha (#12094).
     if (seedWide === true) seedWideMainTestsAtMain(board, { now: options.now });
@@ -1228,15 +1234,9 @@ export function applyQueuedReceipt(board, queue, { job, attempt, receipt }, port
 }
 
 /**
- * Apply one newly recorded receipt by its job's kind; kinds with no board effect only stay recorded. With ports.ordered
- * (a relay-linked board), the engine moves the apply makes are taken back and pushed onto it for the relay [C7,H16].
+ * Apply one newly recorded receipt by its job's kind; kinds with no board effect only stay recorded [C7].
  */
 export function applyJobReceipt(board, posted, ports = {}) {
-  if (Array.isArray(ports.ordered)) {
-    const { result, moves } = orderedReceiptMoves(board, () => applyJobReceipt(board, posted, { ...ports, ordered: null }));
-    ports.ordered.push(...moves);
-    return result;
-  }
   // With runs_store on the job lives in the runs file, so its kind is the board run row's [B2,P7].
   const kind = ports.queue ? boardRun(board.db, posted.job)?.run_kind : board.db.prepare('SELECT job_kind FROM job WHERE job_id = ?').get(posted.job)?.job_kind;
   if (kind === 'gate' || kind === SHARD_JOB_KIND) recordReceiptLedger(board, posted, kind === 'gate' ? 'pulled' : 'shard');
@@ -1481,5 +1481,7 @@ function applyLandingOutcome(board, { job, receipt }, ports) {
   exact.landed(merged);
   // A landing of sprint items queues one main-wide test job on the landed tip [V2,M1,#12182] and each landed sprint item's review job [C7,#12503].
   if (moved.length) { queuePostLandMainTest(board, { job, trunk: receipt.trunk, items: moved.map(id => rows.get(id)), queue: ports.queue ?? null }); queueLandedReviews(board, { items: moved.map(id => rows.get(id)) }); }
+  // The trunk moved, so every other submitted sprint item's screen is on an older tip: each is screened again on the new one [V2,V16,#42].
+  if (moved.length) rescreenAfterTrunkMoved(board, receipt.trunk, merged, id => startReceiptLanding(board, id, `land job for #${id} not offered after its green screen`));
   return { applied: merged.length > 0 || returned.length > 0, outcome: 'landed', merged, returned };
 }

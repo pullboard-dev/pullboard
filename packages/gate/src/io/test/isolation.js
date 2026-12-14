@@ -18,7 +18,7 @@ import { RUNNER_PRELOAD_ENV } from '../../../../kernel/index.js';
 import { declareKnownNodeOption } from '../../../../kernel/index.js';
 import { declareNodeOptionProofs } from '../../../../kernel/index.js';
 import { foreignNodeOptions as classifyNodeOptions } from '../../../../kernel/index.js';
-import { gateRuntimeCaptureSource } from '../preload.js';
+import { gateRuntimeCaptureSources } from '../preload.js';
 import { PULLED_JOB_ENV } from './concurrency.js';
 import { JOB_WORKERS_ENV } from '../../../../drive/light.js';
 import { childJournalPreloadSource } from '../journal/source.js';
@@ -58,7 +58,7 @@ function runtimePreload(token) {
   try {
     const file = declared.startsWith('"') ? JSON.parse(declared) : declared;
     return typeof file === 'string' && file.endsWith('/test-runtime-preload.cjs')
-      && readFileSync(file, 'utf8') === gateRuntimeCaptureSource(dirname(file));
+      && gateRuntimeCaptureSources(dirname(file)).includes(readFileSync(file, 'utf8'));
   } catch { return false; /* A missing or different recorder remains foreign and retains conservative admission. */ }
 }
 

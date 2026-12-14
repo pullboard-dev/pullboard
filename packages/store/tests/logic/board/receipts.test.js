@@ -7,6 +7,11 @@ import { test } from 'node:test';
 import { deliverHealthNotices } from '../../../src/logic/board/receipts.js';
 import { healthTargets } from '../../../src/logic/board/receipts.js';
 import { healthDigestPlan } from '../../../src/logic/board/receipts.js';
+import { healthNoticeAwaitsAnswer } from '../../../src/logic/board/receipts.js';
+import { healthFindingNotice } from '../../../src/logic/board/receipts.js';
+import { cappedHealthFindings } from '../../../src/logic/board/receipts.js';
+import { normalizedHealthFindings } from '../../../src/logic/board/receipts.js';
+import { HEALTH_FINDINGS_CAP } from '../../../src/logic/board/receipts.js';
 import { HEALTH_QUIET_ENGINE } from '../../../../state/light.js';
 import { HEALTH_EPISODE_ENGINE } from '../../../../state/light.js';
 
@@ -196,4 +201,36 @@ test('store.logic-board-receipts.recorded-day-replay: clause 1: replayed shout c
   assert.equal(replay.originalKeys.size, 258, 'all unique recorded finding keys are present');
   assert.deepEqual([...replay.replayedKeys].sort(), [...replay.originalKeys].sort(), 'every original finding key is still logged');
   t.diagnostic(`2026-10-27 replay: original=${replay.originalShouts}, new=${replay.newShouts}, ratio=${ratio.toFixed(2)}x; finding keys=${replay.originalKeys.size}, logged=${replay.replayedKeys.size}, KEYS_IDENTICAL`);
+});
+
+test('store.logic-board-receipts.resolved-notice-needs-no-answer: clause 1: a Resolved health notice, a held-back count and a digest line need no answer; other text is left to the caller [A6,H16,#45]', () => {
+  const found = finding('a');
+  assert.equal(healthNoticeAwaitsAnswer(healthFindingNotice(found, true), [found]), false, 'a Resolved notice needs no answer even while its key is active');
+  assert.equal(healthNoticeAwaitsAnswer('Health: 12 more notices from this run were held back, so one run never floods a feed; pullboard health lists every finding.', []), false);
+  assert.equal(healthNoticeAwaitsAnswer('Digest: 3 routine findings since 2026-11-19T10:00:00.000Z: #7. pullboard health lists each with its next step.', []), false);
+  assert.equal(healthNoticeAwaitsAnswer('#7 held after two releases: no progress', []), null, 'a sentinel blocker is no health notice');
+  assert.equal(healthNoticeAwaitsAnswer('Stuck: review cover. core has 3 green items waiting for review', []), null, 'a review-cover shout is no health notice');
+});
+
+test('store.logic-board-receipts.stuck-notice-closes-with-its-finding: clause 2: a Stuck health notice waits for an answer only while its finding is active, and never for an unanswered-shout finding [A6,H16,#45]', () => {
+  const found = finding('a');
+  const text = healthFindingNotice(found);
+  assert.equal(healthNoticeAwaitsAnswer(text, [found]), true, 'open while its finding is active');
+  assert.equal(healthNoticeAwaitsAnswer(text, []), false, 'closed once its finding resolves');
+  assert.equal(healthNoticeAwaitsAnswer(text, [{ ...found, since: '2026-11-19T00:00:00Z' }]), false, 'a later episode of the key does not keep the old notice open');
+  const shout = { ...finding('SHOUT_UNANSWERED:shout:4'), cause: 'SHOUT_UNANSWERED', subject: 'shout #4 from core-1' };
+  assert.equal(healthNoticeAwaitsAnswer(healthFindingNotice(shout), [shout]), false, 'a notice about an unanswered shout never needs its own answer');
+});
+
+test('store.logic-board-receipts.over-cap-scan-still-runs-sentinels: clause 3: past the cap a scan keeps the first 10000 findings, unanswered shouts last, and counts the rest instead of refusing [A6,H16,#45]', () => {
+  const many = Array.from({ length: HEALTH_FINDINGS_CAP + 5 }, (_, index) => ({ ...finding(`k${index}`),
+    ...(index < 10 ? { cause: 'SHOUT_UNANSWERED' } : {}) }));
+  assert.throws(() => normalizedHealthFindings(many), /HEALTH_FINDINGS|10000/u, 'the uncapped list is still refused');
+  const { findings, capped } = cappedHealthFindings(many);
+  assert.equal(capped, 5);
+  assert.equal(findings.length, HEALTH_FINDINGS_CAP);
+  assert.equal(findings.filter(row => row.cause === 'SHOUT_UNANSWERED').length, 5, 'the dropped findings are unanswered shouts');
+  assert.equal(normalizedHealthFindings(findings).length, HEALTH_FINDINGS_CAP, 'the capped list records');
+  const few = [finding('x')];
+  assert.deepEqual(cappedHealthFindings(few), { findings: few, capped: 0 }, 'under the cap nothing changes');
 });

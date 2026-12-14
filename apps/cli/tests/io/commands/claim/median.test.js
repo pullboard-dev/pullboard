@@ -1,3 +1,4 @@
+// @pullboard-test-timing
 /**
  * The claim median on the 2,500-item board is measured in process through the production dispatch and held under its
  * bar [C7,#5331]. The board is seeded with about 2,500 items and 58,000 shouts; five claims are timed, each previous

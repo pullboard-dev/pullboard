@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import * as nativeBoard from '../../../lib/index.js';
 import * as store from '../../../../packages/store/index.js';
-import * as outbox from '../../../../packages/outbox/index.js';
 import { repoInfo } from '../../../../packages/git/index.js';
 import { landAfterAcceptance } from '../../index.js';
 import { reviveFixtureLocalRunner } from './runner/local-start.js';
@@ -16,10 +15,8 @@ function observe(read) {
   const board = nativeBoard.openBoard(join(repoInfo(root).commonDir, 'pullboard', 'board.sqlite'));
   try { return read(board); } finally { store.closeBoard(board); }
 }
-const io = { ...outbox, cwd: root, nativeBoard, stdout: process.stdout, stderr: process.stderr,
-  clock: { now: () => new Date() }, replayConflictRecord: outbox.replay,
-  outboxPolicy: () => ({ acknowledgedOperations: outbox.ACKNOWLEDGED_OPERATIONS, outboxQueueable: outbox.outboxQueueable }),
-  say() {}, err: console.error };
+const io = { cwd: root, nativeBoard, stdout: process.stdout, stderr: process.stderr,
+  clock: { now: () => new Date() }, say() {}, err: console.error };
 reviveFixtureLocalRunner(root, process.env, { entry: CLI_ENTRY });
 const offered = await landAfterAcceptance({ info: repoInfo(root), io });
 assert.ok(offered, 'the acceptance offers its land job');

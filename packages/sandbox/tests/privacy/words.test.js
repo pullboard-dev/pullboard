@@ -1,4 +1,4 @@
-/** @pullboard-test-input docs/privacy.test.js packages/sandbox/src/io/verify.js packages/sandbox/tests/privacy/guard.test.js */
+/** @pullboard-test-input packages/docs/tests/privacy.test.js packages/sandbox/src/io/verify.js packages/sandbox/tests/privacy/guard.test.js */
 /**
  * Tracked files and pushed commit bodies never quote the owner or name private infrastructure (#895): the owner's
  * machines by name, this machine's host name, its private network addresses, or this user's home folder. Published
@@ -53,7 +53,7 @@ import {
 
 const ROOT = resolve(import.meta.dirname, '../../../..');
 /** The files that hold these patterns to test them; every other tracked file is scanned. */
-const PATTERN_HOLDERS = new Set(['packages/sandbox/tests/privacy/words.test.js', 'docs/privacy.test.js', 'packages/sandbox/tests/privacy/guard.test.js']);
+const PATTERN_HOLDERS = new Set(['packages/sandbox/tests/privacy/words.test.js', 'packages/docs/tests/privacy.test.js', 'packages/sandbox/tests/privacy/guard.test.js']);
 /** Placeholder home folders that tests plant on purpose to prove redaction (/home/r, /Users/fixture); only the whole name, so /Users/fixture-owner is still a home. */
 const PLACEHOLDER_HOMES = new Set(['private', 'example', 'person', 'user', 'me', 'you', 'name', 'fixture', 'r', 'u']);
 /** The one exact container-home declaration that is not a host user's home path. */

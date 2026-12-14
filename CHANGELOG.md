@@ -4,7 +4,64 @@ Notable changes to Pullboard, for people using it. The format follows [Keep a Ch
 
 ## Thanks
 
-Pullboard is better for the people who reported bugs and suggested changes: @anhtahaylove, @bens27, @edkog, @edward1987, @Herklos, @inverted-capital, @klartext79, @mattes3, @McHersheys, @mlnj, @purbakusuma and @TechMechanik. Each release below names the reports it fixed.
+Pullboard is better for the people who reported bugs and suggested changes: @anhtahaylove, @bens27, @edkog, @edward1987, @Herklos, @inverted-capital, @klartext79, @mattes3, @McHersheys, @mlnj, @purbakusuma, @TechMechanik and @tomheller. Each release below names the reports it fixed.
+
+## [0.9.6] - 2026-12-13
+
+**Local-only: the relay is gone, and Pullboard runs on your own machines and your own network.**
+
+The relay was a convenient idea, but running it means keeping up with security and paying for a free public service, and I don't have the resources for either. Pullboard is a personal project, not a business, so from 0.9.6 it is local-only. That may change in the future. For now, a private network like Tailscale, or an SSH tunnel, is an easy solution to reach your board.
+
+**Upgrading from 0.9.5: anyone using the relay, a linked board or a board on another host must switch to their own network.** Work from a worktree of the repository whose board you use, and reach the view or `pullboard serve` over a private network or an SSH tunnel. `pullboard settings` now refuses `relay.*` and `person.signed` by name (RELAY_REMOVED) and `board.url`, `board.token` and `board.commits` (REMOTE_BOARD_REMOVED); a machine settings file that still holds `board.*` keys is accepted, they are ignored, and `pullboard doctor` names them. Landings no longer write badge files unless the project sets `"landing.badges": true`.
+
+Thank you to @edkog, @klartext79 and @McHersheys. Your reports are in this release; each fix below names the report it came from.
+
+### Added
+
+- `pullboard shout --decision --holds <ids>` holds the named items until the person answers the decision ([GitHub #44](https://github.com/pullboard-dev/pullboard/issues/44), reported by @edkog)
+- `pullboard runner pause` and `pullboard runner resume`: a paused local runner takes no new job, lets running jobs finish and stays paused if it restarts, and `pullboard publish` holds it paused while it runs ([GitHub #58](https://github.com/pullboard-dev/pullboard/issues/58), reported by @klartext79)
+- The coordinator can push a release tag on the published main from the board's main checkout, without checking the tag out ([GitHub #60](https://github.com/pullboard-dev/pullboard/issues/60), reported by @klartext79)
+
+### Changed
+
+- A shorter README: what Pullboard is, why use it, and how to start.
+- Every view page sits in one 1200 px centered frame.
+- The Roadmap list fills its column, so there is no gap before the Releases panel.
+- The view's top bar has a Settings button where Sign in used to be.
+- New `landing.badges` setting, off by default: on, each landing refreshes `docs/badges/items.json` and `checked.json`; `pullboard badge` still writes them by hand.
+- The pace setting's description says what sprint and strict do ([GitHub #40](https://github.com/pullboard-dev/pullboard/issues/40), reported by @edkog)
+- One claim beater per board beats every seat, so beater memory stays flat instead of one Node process per seat ([GitHub #51](https://github.com/pullboard-dev/pullboard/issues/51), reported by @edkog)
+- `pullboard runner local` runs as many jobs per board as `PULLBOARD_RUNNER_JOBS` sets, and test jobs past those take short slots so they no longer wait behind a long gate ([GitHub #39](https://github.com/pullboard-dev/pullboard/issues/39), reported by @edkog)
+
+### Fixed
+
+- A first claim under `"pace": "sprint"` is admitted as sprint even when the item was refrozen before any claim ([GitHub #38](https://github.com/pullboard-dev/pullboard/issues/38), reported by @edkog)
+- A sprint item is screened again on the current tip when the trunk moves before it lands ([GitHub #42](https://github.com/pullboard-dev/pullboard/issues/42), reported by @edkog)
+- A hot journal left on the presence sidecar by a killed process is rolled back, so commands on the board keep working ([GitHub #41](https://github.com/pullboard-dev/pullboard/issues/41), reported by @edkog)
+- A reviewer whose seat still beats keeps its review reservation for the full review lease ([GitHub #43](https://github.com/pullboard-dev/pullboard/issues/43), reported by @edkog)
+- Health notices close with the findings they report, and a scan past the finding cap records the excess as a count and still runs every sentinel ([GitHub #45](https://github.com/pullboard-dev/pullboard/issues/45), reported by @edkog)
+- A reject followed at once by another move no longer stops every sentinel run with HEALTH_SCAN_STALE ([GitHub #47](https://github.com/pullboard-dev/pullboard/issues/47), reported by @edkog)
+- Review folders are removed once their item lands, is withdrawn or is superseded; `pullboard stats` counts them in disk use and `--prune` removes any nothing needs ([GitHub #48](https://github.com/pullboard-dev/pullboard/issues/48), reported by @edkog)
+- A claim beater started by the resident board process is bound to the agent that made the call, so its claim lapses when the agent dies ([GitHub #49](https://github.com/pullboard-dev/pullboard/issues/49), reported by @edkog)
+- `run --scale`: the worker prompt names the item folders, the first ledger sample charges only from its own time, `workers.budget` is read every cycle, and a busy board skips one cycle instead of ending the run ([GitHub #50](https://github.com/pullboard-dev/pullboard/issues/50), reported by @edkog)
+- A new `.js` file with JSX lands instead of being refused LAND_MODULE_PARSE ([GitHub #53](https://github.com/pullboard-dev/pullboard/issues/53), reported by @klartext79)
+- A check, test or gate waiting in the runner queue counts as activity, so its claim no longer lapses with ITEM_LEASE_LOST ([GitHub #55](https://github.com/pullboard-dev/pullboard/issues/55), reported by @klartext79)
+- With `submit.composeOnRunner` on, a pulled gate proves the item composed with main, and a conflict is refused MAIN_NOT_COMPOSED ([GitHub #56](https://github.com/pullboard-dev/pullboard/issues/56), reported by @klartext79)
+- Approved spec revisions whose text is already in SPEC.md leave Rulings ([GitHub #57](https://github.com/pullboard-dev/pullboard/issues/57), reported by @klartext79)
+- A red publish names its failing tests, including from coloured reports with `file://` paths, or says why the run exited ([GitHub #59](https://github.com/pullboard-dev/pullboard/issues/59), reported by @klartext79)
+- Bar and brief checks stop reading prose as structure: numbers inside a clause no longer open a clause, a file the item creates is not refused BAR_PATH_MISSING, and slash-joined phrases are not read as paths ([GitHub #61](https://github.com/pullboard-dev/pullboard/issues/61), reported by @klartext79)
+- A green gate ticks the clauses it proved before submit, so a `[test]` clause no longer needs a separate test job ([GitHub #62](https://github.com/pullboard-dev/pullboard/issues/62), reported by @klartext79)
+- `pullboard submit` from the seat folder is refused and names the item folder, instead of gating the seat's old HEAD ([GitHub #63](https://github.com/pullboard-dev/pullboard/issues/63), reported by @klartext79)
+- A seat takeover records the taking session's model, `rigor quality` skips test files `node --test` cannot run, and `edit --after` and `--after-gate` have their own help ([GitHub #64](https://github.com/pullboard-dev/pullboard/issues/64), reported by @klartext79)
+- Old health-scan events are pruned: a new scan keeps only the newest ten, and `pullboard compact` and the daily compaction clear a board that already grew ([GitHub #65](https://github.com/pullboard-dev/pullboard/issues/65), reported by @klartext79)
+- A live local runner whose heartbeat is late still counts as running, so a submit no longer starts a second runner beside it ([GitHub #66](https://github.com/pullboard-dev/pullboard/issues/66), reported by @klartext79)
+
+### Removed
+
+- The relay, linked and remote boards, hosted pages, and phone pairing through the relay. This also retires relay board discovery ([GitHub #52](https://github.com/pullboard-dev/pullboard/issues/52), reported by @McHersheys)
+- Sealed encryption, and the view's sign-in, account and sharing code.
+- Cross-board citations and `citations.jsonl`.
+- GitHub Actions workflows. Releases are published by hand.
 
 ## [0.9.5] - 2026-11-22
 

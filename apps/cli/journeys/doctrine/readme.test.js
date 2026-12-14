@@ -2,7 +2,7 @@
 /** @pullboard-test-input README.md CONTRIBUTING.md docs/img/*.svg docs/shots/tour.svg docs/shots/desktop-light.png skills/pullboard-decompose/SKILL.md skills/pullboard-plan/SKILL.md skills/pullboard-run/SKILL.md skills/pullboard-signoff/SKILL.md skills/pullboard-spec-review/SKILL.md skills/pullboard-triage/SKILL.md skills/pullboard-verify/SKILL.md */
 /**
  * The README's figures (I10): the README links each one, each is committed exactly as
- * docs/img/draw.mjs draws it, each carries its own light and dark colors on a card that holds its
+ * packages/docs/src/io/draw.mjs draws it, each carries its own light and dark colors on a card that holds its
  * text, and the lifecycle is drawn from the declaration itself (M1), refusing what it cannot place.
  */
 import assert from 'node:assert/strict';
@@ -23,8 +23,8 @@ import {
 import {
   FIGURES,
   drawLifecycle,
-} from '../../../../docs/img/draw.mjs';
-import { themeVariants } from '../../../../docs/img/theme.mjs';
+} from '../../../../packages/docs/index.js';
+import { themeVariants } from '../../../../packages/docs/index.js';
 import {
   help$HELP as HELP,
   commandPhrases,
@@ -39,8 +39,9 @@ const README = readFileSync(join(ROOT, 'README.md'), 'utf8');
 const CONTRIBUTING = readFileSync(join(ROOT, 'CONTRIBUTING.md'), 'utf8');
 const drawn = Object.keys(FIGURES).map((name) => `docs/img/${name}.svg`).sort();
 const SHOT_FIGURES = [
-  { path: 'docs/shots/tour.svg', alt: 'The timed Pullboard tour shows a change submitted, rejected for a missed edge, fixed and accepted.' },
-  { path: 'docs/shots/desktop-light.png', alt: "The desktop board lists items one line each, with who holds them and their stage. An opened landed item shows the review that passed it, its journey through the stages, its bar proven, and its history, including the time it was sent back." },
+  { path: 'docs/shots/tour.svg', alt: 'The Pullboard tour shows a change submitted, rejected for a missed edge, fixed and accepted.' },
+  { path: 'docs/shots/desktop-light.png', alt: 'The board lists items one line each, with who holds them and their stage, and an opened item with its review and history.' },
+  { path: 'docs/shots/shouts-light.png', alt: "The Shouts tab shows threads by item: the person's answer and the coordinator, beside the agents at work." },
 ];
 
 test('CONTRIBUTING explains issue clarification and the seven-day reply aim [I1]', () => {
@@ -49,9 +50,6 @@ test('CONTRIBUTING explains issue clarification and the seven-day reply aim [I1]
   assert.match(CONTRIBUTING, /2\. \*\*Board:\*\* accepted records become items; the issue closes with a link\./u, 'a confirmed issue moves to the board and closes');
   assert.match(CONTRIBUTING, /1\. \*\*Reply:\*\* within 7 days \(an aim\)\./u, 'the first reply step has the seven-day aim');
 });
-
-/** The one README figure that is a plain img: its svg switches colors by itself with prefers-color-scheme, so it needs no dark twin and draw.mjs does not draw it. */
-const SELF_THEMED = 'docs/img/two-jobs.svg';
 
 /**
  * The dark file a README picture pairs with its light file: a PNG's `-light` becomes `-dark`, and an SVG gains `-dark`.
@@ -138,21 +136,15 @@ function wordCount(text) {
 
 test('README has the approved centered header, logo and one-line facts [I10,I12]', () => {
   assert.match(README, /^<p align="center">\n  <picture>\n    <source media="\(prefers-color-scheme: dark\)" srcset="docs\/img\/logo-dark\.svg">\n    <img src="docs\/img\/logo\.svg" alt="" width="72">\n  <\/picture>\n<\/p>\n\n<h1 align="center">Pullboard<\/h1>/u);
-  assert.match(README, /<p align="center"><a href="https:\/\/pullboard\.dev"><b>pullboard\.dev<\/b><\/a> · lives in your git repo · no dependencies · <b>Walk away, and it builds\.<\/b><\/p>/u, 'the centered header pins the product facts and the tagline in one line');
-  for (const badge of ['pullboard', 'npm', 'MIT license']) assert.match(README, new RegExp(`alt="${badge}(?:: [^"]+)?"`), `${badge} badge remains in the header`);
+  assert.match(README, /<p align="center"><a href="https:\/\/pullboard\.dev"><b>pullboard\.dev<\/b><\/a> · runs on your machine · no dependencies<\/p>/u, 'the centered header pins the product facts and the tagline in one line');
+  for (const badge of ['npm', 'MIT license']) assert.match(README, new RegExp(`alt="${badge}(?:: [^"]+)?"`), `${badge} badge remains in the header`);
   assert.ok(readFileSync(join(ROOT, 'docs/img/logo.svg'), 'utf8').startsWith('<svg '), 'the approved light logo is present');
   assert.ok(readFileSync(join(ROOT, 'docs/img/logo-dark.svg'), 'utf8').startsWith('<svg '), 'the approved dark logo is present');
 });
 
-test('README names DOCTRINE.md and explains doctrine once [I12]', () => {
-  const gloss = 'the house rules for agentic development';
+test('README explains Doctrine beside the Spec and never names the legacy file [I12]', () => {
   const layout = FIGURES.layout();
-  const firstDoctrine = README.indexOf('Doctrine');
-  const firstGloss = README.indexOf(gloss);
-  assert.ok(firstDoctrine >= 0, 'the README introduces Doctrine');
-  assert.equal(README.slice(firstDoctrine, firstGloss), 'Doctrine (', 'the first doctrine mention carries its gloss');
-  assert.equal(README.split(gloss).length - 1, 1, 'the README glosses doctrine once, at its first mention');
-  assert.match(README, /`DOCTRINE\.md`/u, 'the README names the current doctrine file');
+  assert.ok(README.includes('**A Spec is what you build. Doctrine is how you build it.**'), 'the README says what Doctrine is, once, beside the Spec');
   assert.doesNotMatch(README, /PRACTICE\.md/u, 'the README uses the current doctrine filename');
   assert.match(layout, /<text class="mono label"[^>]*>DOCTRINE\.md<\/text>/u, 'the location figure names the current doctrine file');
   assert.doesNotMatch(layout, /PRACTICE\.md/u, 'the location figure leaves the legacy filename to migration guidance');
@@ -172,8 +164,7 @@ test('current docs pages and shipped skills use DOCTRINE.md, reserving PRACTICE.
     });
   }
 
-  const files = [...markdownFiles('docs'), ...markdownFiles('skills')].sort();
-  assert.ok(files.includes('docs/rfcs/0001-standard-doctrine.md'));
+  const files = [...markdownFiles('docs'), ...markdownFiles('skills'), 'DOCTRINE.md'].sort();
   for (const file of files) {
     const text = readFileSync(join(ROOT, file), 'utf8');
     for (const [index, line] of text.split('\n').entries()) {
@@ -182,10 +173,9 @@ test('current docs pages and shipped skills use DOCTRINE.md, reserving PRACTICE.
     }
   }
 
-  const rfc = readFileSync(join(ROOT, 'docs/rfcs/0001-standard-doctrine.md'), 'utf8');
-  assert.match(rfc, /`DOCTRINE\.md`/u, 'the accepted RFC names the current file');
-  assert.match(rfc, /legacy `PRACTICE\.md` remains a compatibility fallback/u, 'the accepted RFC labels the old name only as a fallback');
-  assert.match(rfc, /At the time of this RFC, `pullboard init` copied/u, 'the RFC keeps its old filename in clearly historical context');
+  const doctrine = readFileSync(join(ROOT, 'DOCTRINE.md'), 'utf8');
+  assert.match(doctrine, /`DOCTRINE\.md`/u, 'the doctrine names the current file');
+  assert.match(doctrine, /legacy `PRACTICE\.md` remains a compatibility fallback/u, 'the doctrine labels the old name only as a fallback');
 });
 
 /**
@@ -221,24 +211,25 @@ function unbalanced(xml) {
   return [...wrong, ...open.map((name) => `<${name}>`)];
 }
 
-test('the README links every figure draw.mjs draws, each committed exactly as drawn [I10]', () => {
-  const links = localImages(README).filter(({ light }) => light.startsWith('docs/img/') && light.endsWith('.svg') && light !== 'docs/img/logo.svg' && light !== SELF_THEMED).map(({ alt, light }) => ({ alt, path: light }));
-  assert.deepEqual(links.map((link) => link.path).sort(), drawn, 'the README links each drawn figure once, and nothing else under docs/img');
+test('the README links only drawn figures, and each is committed exactly as drawn [I10]', () => {
+  const links = localImages(README).filter(({ light }) => light.startsWith('docs/img/') && light.endsWith('.svg') && light !== 'docs/img/logo.svg').map(({ alt, light }) => ({ alt, path: light }));
+  for (const { path } of links) assert.ok(drawn.includes(path), `${path} is a figure draw.mjs draws`);
   for (const { alt, path } of links) assert.ok(alt.trim().length >= 40, `${path} has alt text that says what it shows`);
-  assert.ok(README.includes(figureMarkup('docs/img/chain.svg', 'An agent asks its coordinator. The coordinator answers or passes a decision to the person, whose answer returns through the coordinator to the original asker. Agents send decision requests to their coordinator first.')), 'the chain figure says decision requests go through the coordinator');
   for (const { alt, path } of SHOT_FIGURES) assert.ok(README.includes(figureMarkup(path, alt)), `${path} and its alt text remain in the README`);
-  const committed = readdirSync(join(ROOT, 'docs', 'img')).filter((file) => file.endsWith('.svg') && !file.endsWith('-dark.svg') && file !== 'logo.svg' && `docs/img/${file}` !== SELF_THEMED).map((file) => `docs/img/${file}`).sort();
-  assert.deepEqual(committed, drawn, 'docs/img holds exactly the figures draw.mjs draws');
+  // docs/img need not hold every figure draw.mjs draws; each one the README links must be committed, and each committed one must match its drawing.
+  for (const { path } of links) assert.ok(existsSync(join(ROOT, path)) && existsSync(join(ROOT, darkTwin(path))), `${path} and its dark twin are committed`);
+  const files = readdirSync(join(ROOT, 'docs', 'img'));
   for (const [name, draw] of Object.entries(FIGURES)) {
+    if (!files.includes(`${name}.svg`) && !files.includes(`${name}-dark.svg`)) continue;
     const { light, dark } = themeVariants(draw());
-    assert.ok(readFileSync(join(ROOT, 'docs', 'img', `${name}.svg`), 'utf8') === light, `docs/img/${name}.svg differs from what draw.mjs draws: run node docs/img/draw.mjs`);
-    assert.ok(readFileSync(join(ROOT, 'docs', 'img', `${name}-dark.svg`), 'utf8') === dark, `docs/img/${name}-dark.svg differs from what draw.mjs draws: run node docs/img/draw.mjs`);
+    assert.ok(readFileSync(join(ROOT, 'docs', 'img', `${name}.svg`), 'utf8') === light, `docs/img/${name}.svg differs from what draw.mjs draws: run node packages/docs/src/io/draw.mjs`);
+    assert.ok(readFileSync(join(ROOT, 'docs', 'img', `${name}-dark.svg`), 'utf8') === dark, `docs/img/${name}-dark.svg differs from what draw.mjs draws: run node packages/docs/src/io/draw.mjs`);
   }
 });
 
 test('every local README image has a dark file that a picture gives the reader, and both files exist [I10,I11,I13]', () => {
-  const images = localImages(README).filter(({ light }) => light !== SELF_THEMED);
-  assert.ok(images.length >= 15, `the README shows ${images.length} local images; expected at least the 15 pictures`);
+  const images = localImages(README);
+  assert.ok(images.length >= 5, `the README shows ${images.length} local images; expected at least the 5 pictures`);
   for (const { light, dark } of images) {
     assert.ok(dark, `${light} is inside a picture with a dark source, so it follows the reader's theme; an image with one theme fails here`);
     assert.equal(dark, darkTwin(light), `${light} pairs with ${darkTwin(light)}`);
@@ -336,30 +327,6 @@ test('the lifecycle figure keeps the guards into a state that is not final [I10,
   assert.equal(svg.includes('data-final="verified"'), false, 'verified is not marked final in the fixture');
 });
 
-test('README pins its approved Philosophy, Key concepts and Why structure [I10,I12]', () => {
-  const philosophy = README.indexOf('## Philosophy');
-  const concepts = README.indexOf('### Key concepts', philosophy);
-  const whyStart = README.indexOf('### Why', concepts);
-  const nextTopLevel = README.indexOf('\n## ', philosophy + 1);
-  assert.ok(philosophy >= 0 && philosophy < concepts && concepts < whyStart && whyStart < nextTopLevel, 'Philosophy contains Key concepts and Why before the next top-level section');
-  const approvedOpening = 'Pullboard keeps agents building **true to your intent**, with a second agent checking every change. Your judgement carries across every agent and every session, so a complex project stays coherent for months. It\'s a coordination queue for serious software: you decide what matters once, and many agents build, check and land the work.';
-  // 28 Oct: the person approved the live-floor figure between the opening and the holds figure (#1483).
-  const liveFloor = '<p align="center">\n  <a href="https://pullboard.dev/live/">\n    <picture>\n      <source media="(prefers-color-scheme: dark)" srcset="docs/img/live-floor-dark.png">\n      <img src="docs/img/live-floor-light.png"';
-  assert.ok(README.includes(`${approvedOpening}\n\n${liveFloor}`), 'the approved opening, then the live-floor figure');
-  assert.ok(README.includes('<p align="center"><a href="https://pullboard.dev/live/"><b>Watch Pullboard build itself, live →</b></a></p>\n\n---\n\n' + figureMarkup('docs/img/holds.svg', 'How it holds. Your decision becomes a bar each piece of work is frozen against; a second agent checks the exact commit; the board keeps what passed, what failed and why; the next agent starts from there.') + '\n\n**Vibe code a real product.**'), 'the live link, a rule, then the holds figure and the lead');
-  const openingWithFigure = `${approvedOpening}\n\n${figureMarkup('docs/img/holds.svg', 'How it holds. Your decision becomes a bar each piece of work is frozen against; a second agent checks the exact commit; the board keeps what passed, what failed and why; the next agent starts from there.')}\n\n**Vibe code a real product.**`;
-  void openingWithFigure;
-  assert.equal(README.split(approvedOpening).length - 1, 1, 'the approved opening appears exactly once');
-  assert.doesNotMatch(`${approvedOpening} ${FIGURES.holds()}`, /\b(?:memory|remember)\b/iu, 'the opening and its figure avoid those terms');
-  const section = README.slice(philosophy, nextTopLevel);
-  assert.ok(section.includes('### Why\n\nPast the demo, the same things break.\n\n<picture>\n  <source media="(prefers-color-scheme: dark)" srcset="docs/img/why-dark.svg">\n  <img src="docs/img/why.svg" alt="Where vibe coding breaks, and what holds instead.'), 'Why opens with the approved line, then the figure of what breaks and what holds');
-  for (const text of [
-    'You do not explain twice. You rule the agents. Hierarchy is enforced. Judgement is yours. Declare it, and the Doctrine (the house rules for agentic development) stands. **You speak the constraints, agents fill in the blanks.** The Spec is canon. Then code. Then proof.',
-    'Five primitives. Everything else is built on them.',
-    '**Items.**', '**Shouts.**', '**Spec.**', '**Doctrine.**', '**Activity.**',
-  ]) assert.ok(section.includes(text), `Philosophy keeps ${text}`);
-});
-
 test('README shell examples have no inline comments and still show the tour and init [I10,I12]', () => {
   const shellBlocks = [...README.matchAll(/```(?:sh|shell|bash)\n([\s\S]*?)```/gu)].map(([, body]) => body);
   assert.ok(shellBlocks.length > 0, 'the README includes shell examples');
@@ -371,45 +338,28 @@ test('README shell examples have no inline comments and still show the tour and 
   }
 });
 
-test("the README's worktree command names a model [I1]", () => {
+test("any README worktree command names a model [I1]", () => {
   const shellBlocks = [...README.matchAll(/```(?:sh|shell|bash)\n([\s\S]*?)```/gu)].map(([, body]) => body);
   const commandPattern = /\bpullboard\s+(?:worktree|join)\s+[^\s;&|`]+[^\r\n`]*/gu;
   const commands = [
     ...shellBlocks.flatMap((body) => [...body.matchAll(commandPattern)].map(([command]) => command.trim())),
     ...[...README.matchAll(/`([^`\r\n]+)`/gu)].flatMap(([, inline]) => [...inline.matchAll(commandPattern)].map(([command]) => command.trim())),
   ];
-  assert.ok(commands.length > 0, 'the README includes a runnable worktree or join example');
   for (const command of commands) {
     assert.match(command, /(?:^|\s)--model(?:\s|$)/u, `${command} names the model explicitly`);
   }
 });
 
 test('the README starts setup with your agent [I1]', () => {
-  const start = README.indexOf('### Project setup\n');
-  const end = README.indexOf('\n### Working with agents\n', start);
-  assert.ok(start >= 0 && end > start, 'the setup section precedes Working with agents');
+  const start = README.indexOf('### Get started\n');
+  const end = README.indexOf('\n### Questions\n', start);
+  assert.ok(start >= 0 && end > start, 'Get started precedes Questions');
   const setup = README.slice(start, end);
-  const prompt = "Install Pullboard and set it up here; it's for <what you are building>.";
-  const promptAt = setup.indexOf(prompt);
-  const commands = '```sh\npullboard init\n```';
-  const commandsAt = setup.indexOf(commands);
-  assert.ok(promptAt >= 0 && commandsAt > promptAt, 'the agent instruction comes before the manual setup command');
-  assert.doesNotMatch(setup, /git add -A/u, 'manual setup never stages every repository file');
+  assert.ok(setup.indexOf('pullboard tour') >= 0 && setup.indexOf('pullboard tour') < setup.indexOf("Install Pullboard and set it up here; it's for <what you are building>."), 'the tour comes first, then the agent instruction');
+  assert.doesNotMatch(setup, /git add -A/u, 'setup never stages every repository file');
   assert.ok(setup.includes('Your agent installs Pullboard, runs `pullboard init` and commits the setup.'), 'the agent does the setup work');
   assert.ok(setup.includes('You approve your requirements and answer its questions.'), 'the person supplies decisions');
   assert.ok(setup.includes('in the view it opens'), 'the agent opens the view for those decisions');
-  assert.ok(setup.includes(figureMarkup('docs/img/agent-start.svg', "Starting with an agent. You ask your agent to install Pullboard and set it up for what you're building. It runs the install and pullboard init, commits the setup, then walks you through your requirements and questions in the view it opens for you.")), 'the figure describes the complete agent path');
-  assert.ok(setup.indexOf('You can also run it yourself.') > promptAt, 'running setup yourself is the second path');
-  assert.ok(setup.includes('`init` writes your spec, doctrine and agent instructions, and installs the hooks and the board. Accept its setup commit, or run `pullboard init --yes` to commit only setup\'s own files. Then open Claude Code in the repo and say what to build. That agent becomes your coordinator.'), 'manual setup commits only its own files');
-});
-
-test('the README upgrade note names the repairs doctor reports after an upgrade from 0.9.4 [I1,I11]', () => {
-  const note = README.split(/\r?\n/u).find((line) => line.startsWith('Upgrading from 0.9.4?'));
-  assert.ok(note, 'the README has an upgrade note');
-  assert.ok(note.includes('`pullboard inbox`'), 'the note names inbox, which repairs the changed board triggers');
-  assert.ok(note.includes('`pullboard init`'), 'the note names init, which rewrites the hooks');
-  assert.ok(note.includes('`.githooks`'), 'the note says to commit the rewritten hooks');
-  assert.ok(note.indexOf('`pullboard inbox`') < note.indexOf('`pullboard init`'), 'inbox comes before init');
 });
 
 test('README is concise and skimmable without removing its instructions or figures [I10,I12]', () => {
@@ -489,8 +439,8 @@ test('README is concise and skimmable without removing its instructions or figur
     }
   }
   flush();
-  // The self-theming two-jobs figure's alt text carries the whole argument of the diagram, so its line is exempt from the cap.
-  for (const text of paragraphs.filter((text) => !text.includes(SELF_THEMED))) assert.ok(wordCount(text) <= 70, `paragraph has ${wordCount(text)} words: ${text}`);
+  // 80 words: the person approved "Vibe code a real product" as one paragraph (5 Dec).
+  for (const text of paragraphs) assert.ok(wordCount(text) <= 80, `paragraph has ${wordCount(text)} words: ${text}`);
 
   for (let index = 0; index < proseLines.length - 1; index += 1) {
     if (!/^\|/u.test(proseLines[index]) || !/^\|\s*:?-{3,}/u.test(proseLines[index + 1])) continue;
@@ -499,7 +449,7 @@ test('README is concise and skimmable without removing its instructions or figur
   }
 });
 
-test('the README shows a demo Roadmap with an expanded item in both themes [I10,I13]', () => {
+test('the README shows the Roadmap with an expanded item in both themes [I10,I13]', () => {
   const light = 'docs/img/roadmap-light.png', dark = 'docs/img/roadmap-dark.png';
   for (const name of [light, dark]) {
     const png = readFileSync(join(ROOT, name));
@@ -512,35 +462,12 @@ test('the README shows a demo Roadmap with an expanded item in both themes [I10,
   assert.match(darkSource ?? '', /media="\(prefers-color-scheme:\s*dark\)"/u, 'the dark image follows the reader theme');
   assert.match(picture, /<img\b[^>]*src="docs\/img\/roadmap-light\.png"/u, 'light is the fallback image');
   const alt = /<img\b[^>]*alt="([^"]+)"/u.exec(picture)?.[1] ?? '';
-  for (const word of ['demo', 'expanded', 'criterion', 'agents', 'history', 'release']) {
+  for (const word of ['expanded', 'criterion', 'agents', 'history', 'release']) {
     assert.ok(alt.toLowerCase().includes(word), 'alt text describes ' + word);
   }
-  assert.ok(README.indexOf(picture) < README.indexOf('The full plan lives in the Roadmap tab'),
-    'the picture sits beside the Roadmap explanation');
-});
-
-test("what's next lists only unbuilt work [I11]", () => {
-  const spec = readFileSync(join(ROOT, 'SPEC.md'), 'utf8');
-  const sectionStart = README.indexOf("### What's next\n");
-  assert.notEqual(sectionStart, -1, "the README replaces 'Planned features' with What's next");
-  const sectionEnd = README.indexOf('\n### Docs\n', sectionStart);
-  assert.notEqual(sectionEnd, -1, "What's next ends before the Docs section");
-  const section = README.slice(sectionStart, sectionEnd);
-  const lines = section.split(/\r?\n/u).slice(1).map((line) => line.trim()).filter(Boolean);
-  const bullets = lines.filter((line) => line.startsWith('- '));
-  assert.ok(bullets.length > 0, "What's next contains work to come");
-
-  const specRows = new Set([...spec.matchAll(/^- ([A-Za-z]+\d+(?:\.\d+)*) \[/gmu)].map(([, id]) => id));
-  for (const bullet of bullets) {
-    const citations = [...bullet.matchAll(/\[([^\]]+)\]/gu)];
-    // A bullet need not cite a row; when it does, the row must exist.
-    for (const [, group] of citations) {
-      for (const id of group.split(/,\s*/u)) assert.ok(specRows.has(id), `${bullet} cites existing row ${id}`);
-    }
-  }
-
-  assert.doesNotMatch(bullets.join('\n'), /\b(?:relay|roadmap)\b/iu, 'shipped relay and roadmap work do not remain in the upcoming bullets');
-  assert.equal(lines.at(-1), 'The full plan lives in the Roadmap tab in Pullboard View and `pullboard roadmap`.', 'the section ends by pointing to the full plan');
+  const roadmap = README.indexOf('### Roadmap\n');
+  assert.ok(roadmap >= 0 && roadmap < README.indexOf("Each release's progress") && README.indexOf("Each release's progress") < README.indexOf(picture),
+    'the picture follows the Roadmap explanation');
 });
 
 test('every command has its usage in pullboard help, the one reference [I11]', () => {

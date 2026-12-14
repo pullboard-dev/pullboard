@@ -1,12 +1,8 @@
-/** Hosted and Settings presentation takes plain data; network, filesystem and DOM contracts stay separate [N26,C7]. */
+/** Settings presentation takes plain data; network, filesystem and DOM contracts stay separate [N26,C7]. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { settingsMarkup } from '../../../src/logic/settings/render.js';
 import { settingsContentHtml } from '../../../src/logic/settings/render.js';
-import { starHtml } from '../../../src/logic/render/star.js';
-import { hostedMarkup } from '../../../src/logic/hosted/render.js';
-import { hostedBrowser } from '../../../src/logic/hosted/render.js';
-import { hostedState } from '../../../src/logic/hosted/render.js';
 
 test('view.hosted-render.settings-preserves-value-types-selected-scope-and: Settings preserves value types, selected scope and masked fields from API data [N26,O5,O6,C7]', () => {
   const rows = [false, 0, '', null, { nested: '<data>' }].map((value, index) => ({ scope: 'machine', key: 'key' + index, value, default: null, source: 'machine' }));
@@ -70,33 +66,4 @@ test('view.hosted-render.clause-2-every-changed-row-with-a: clause 2: every chan
   assert.match(html, /data-copy-command="pullboard settings scratch &#39;\/tmp\/my scratch&#39;"/u, 'a text value is quoted for the shell');
   assert.match(html, /data-copy-command="pullboard settings gateSlots 4"/u);
   assert.equal((html.match(/class="set-title"/gu) || []).length, 2, 'name and key share one title line');
-});
-
-test('view.hosted-render.the-star-line-renders-the-supplied-repository: the star line renders the supplied repository address without reading a manifest [N26,C7]', () => {
-  const html = starHtml('https://example.invalid/repo?x="<&');
-  assert.match(html, /id="star-line" hidden/u);
-  assert.match(html, /href="https:\/\/example\.invalid\/repo\?x=&#34;&#60;&#38;"/u);
-  assert.match(html, /Like Pullboard\? A GitHub star helps\./u);
-  assert.match(html, /rel="noopener"/u);
-  assert.match(html, /id="star-dismiss"/u);
-});
-
-test('view.hosted-render.hosted-presentation-follows-explicit-device-pairing-and: hosted presentation follows explicit device, pairing and local-board facts [N26,H5,C7]', () => {
-  assert.equal(hostedBrowser({ userAgent: 'Mozilla Firefox/1' }), 'Firefox');
-  assert.equal(hostedBrowser({ userAgentData: { brands: [{ brand: 'Chromium' }] } }), 'Chrome');
-  const phone = hostedState('signed-out', { phone: true });
-  assert.equal(phone.heading, 'Your boards, on your phone');
-  assert.deepEqual(phone.parts, ['github']);
-  const local = hostedState('local-open', { listed: true, signedIn: true, localOriginKnown: true });
-  assert.equal(local.kind, 'note');
-  assert.deepEqual(local.parts, ['local-open']);
-  const unpaired = hostedState('unpaired', { linked: ['Fixture board'] });
-  assert.match(unpaired.text, /open the link it prints here or scan its QR/u);
-  assert.match(unpaired.small, /Fixture board/u);
-  assert.equal(hostedState(null), null);
-  const html = hostedMarkup('http://localhost:1234', { looking: true, signIn: '/sign-in' });
-  assert.match(html, /data-state="looking"/u);
-  assert.match(html, /Finding your boards/u);
-  assert.match(html, /href="http:\/\/localhost:1234\/local\/view"/u);
-  assert.match(html, /href="\/sign-in"/u);
 });

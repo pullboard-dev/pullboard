@@ -194,7 +194,7 @@ if (!artifacts && Array.isArray(input.produceInventory) && input.produceInventor
   for (const commit of input.produceInventory) {
     let found = readAcceptedCells(process.argv[3], commit);
     if (!found.available) {
-      const { withFileLock } = await import('./packages/outbox/index.js');
+      const { withFileLock } = await import('./packages/fs/index.js');
       try { await warmAcceptedCells(process.argv[3], commit, { withCheckout: withMainCheckout, withLock: withFileLock, trunk: input.main }); }
       catch (error) { throw pending(commit, String(error?.message ?? error)); }
       found = readAcceptedCells(process.argv[3], commit);

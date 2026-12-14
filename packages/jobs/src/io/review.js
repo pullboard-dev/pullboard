@@ -60,24 +60,33 @@ export function renewReview(db, item, reviewer, { now = Date.now(), leaseMs = LE
  * Why `seen`: a reviewer's heartbeat lives off the board, so the board reads it here. A reviewer seen within the lease
  * window is not silent: its lease is extended to that sighting plus the window, if its item is `submitted`.
  *
+ * Why `silentMs`: the lease lasts as long as the reservation, so a reviewer whose agent is gone is reclaimed by its
+ * silence instead: with silentMs set, a live lease whose reviewer was last seen silentMs ago or more (or never) is
+ * reclaimed too, if its item is `submitted`. A reviewer whose agent runs keeps beating, so it keeps the lease [C7,V15,#43].
+ *
  * @param {import('node:sqlite').DatabaseSync} db
- * @param {{now?: number, leaseMs?: number, seen?: (reviewer: string) => number|null, submitted?: (item: number) => boolean}} [options] -
- *   seen: the reviewer's last heartbeat (epoch ms) or null.
+ * @param {{now?: number, leaseMs?: number, seen?: (reviewer: string) => number|null, submitted?: (item: number) => boolean, silentMs?: number|null}} [options] -
+ *   seen: the reviewer's last heartbeat (epoch ms) or null; silentMs: the silence that ends a live lease, or null for none.
  * @returns {{item: number, reviewer: string, lapsedMs: number}[]} The reservations reclaimed by this pass.
  */
-export function reclaimLapsedReviews(db, { now = Date.now(), leaseMs = LEASE_MS, seen = () => null, submitted = () => true } = {}) {
-  const rows = db.prepare("SELECT job_id, job_item, job_attempt, job_lease_owner, job_lease_until FROM job WHERE job_kind = 'review' AND job_lease_owner IS NOT NULL AND job_lease_until < ? ORDER BY job_lease_until").all(now);
+export function reclaimLapsedReviews(db, { now = Date.now(), leaseMs = LEASE_MS, seen = () => null, submitted = () => true, silentMs = null } = {}) {
+  const rows = db.prepare("SELECT job_id, job_item, job_attempt, job_lease_owner, job_lease_until FROM job WHERE job_kind = 'review' AND job_lease_owner IS NOT NULL AND (job_lease_until < ? OR ?) ORDER BY job_lease_until").all(now, silentMs === null ? 0 : 1);
   const reclaimed = [];
   for (const row of rows) {
     const sighting = seen(row.job_lease_owner);
-    if (Number.isFinite(sighting) && sighting <= now && sighting + leaseMs >= now && submitted(row.job_item) === true) {
+    let lapsedMs = now - row.job_lease_until;
+    if (row.job_lease_until >= now) {
+      if ((Number.isFinite(sighting) && now - sighting < silentMs) || submitted(row.job_item) !== true) continue;
+      lapsedMs = Number.isFinite(sighting) ? now - sighting : 0;
+    } else if (Number.isFinite(sighting) && sighting <= now && sighting + leaseMs >= now && submitted(row.job_item) === true) {
       db.prepare('UPDATE job SET job_lease_until = ? WHERE job_id = ? AND job_lease_owner = ?').run(sighting + leaseMs, row.job_id, row.job_lease_owner);
       continue;
     }
-    const cleared = db.prepare('UPDATE job SET job_lease_owner = NULL, job_attempt = job_attempt + 1, job_updated = ? WHERE job_id = ? AND job_lease_owner = ? AND job_lease_until < ?')
-      .run(now, row.job_id, row.job_lease_owner, now);
+    // A live lease ended by silence is ended outright, as releaseReview ends one, so the next reviewer can take it now.
+    const cleared = db.prepare('UPDATE job SET job_lease_owner = NULL, job_lease_until = ?, job_attempt = job_attempt + 1, job_updated = ? WHERE job_id = ? AND job_lease_owner = ? AND job_lease_until = ?')
+      .run(row.job_lease_until >= now ? 0 : row.job_lease_until, now, row.job_id, row.job_lease_owner, row.job_lease_until);
     if (cleared.changes !== 1) continue;
-    const lapse = { item: row.job_item, reviewer: row.job_lease_owner, lapsedMs: now - row.job_lease_until };
+    const lapse = { item: row.job_item, reviewer: row.job_lease_owner, lapsedMs };
     writeStep(db, row.job_id, 'lapsed', lapse, { seq: row.job_attempt, now });
     reclaimed.push(lapse);
   }

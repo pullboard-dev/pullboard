@@ -410,6 +410,11 @@ export function carriedClauseTickNotes(board, item, thread, { gateFiles, outcome
   return notes;
 }
 
+/** The tick notes a green gate's run earns: each [test] clause whose named file or case the gate ran green, so a submit can read them before its inspection (#62) [C7]. */
+export function gateTickNotes(board, id, { gateFiles, outcomes, head, folderTicks = false, titleTicks = false }, append) {
+  for (const text of gateClauseTickNotes(getItem(board, id), itemThread(board, id), { gateFiles, outcomes, head, folderTicks, titleTicks })) append(text);
+}
+
 /**
  * The clause checklist notes a settled submission earns, as the inline submit appended them: a green gate's tick note
  * for each [test] clause naming a file it ran green, then the "inspection, clause by clause:" summary. Why here: the
@@ -421,7 +426,7 @@ export function carriedClauseTickNotes(board, item, thread, { gateFiles, outcome
  * @param {(text: string) => void} append - Appends one note, so each tick is on the thread before the summary reads it.
  */
 export function clauseInspectionNotes(board, id, { gateFiles, outcomes, head, green, folderTicks = false, titleTicks = false }, append) {
-  if (green) for (const text of gateClauseTickNotes(getItem(board, id), itemThread(board, id), { gateFiles, outcomes, head, folderTicks, titleTicks })) append(text);
+  if (green) gateTickNotes(board, id, { gateFiles, outcomes, head, folderTicks, titleTicks }, append);
   if (green) for (const text of carriedClauseTickNotes(board, getItem(board, id), itemThread(board, id), { gateFiles, outcomes, head })) append(text);
   // The fail-before, pass-after receipt, stored once: the gate's green head rows against the recorded runs of the base commit [C7].
   const base = getItem(board, id).item_claim_head;

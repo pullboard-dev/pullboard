@@ -1,11 +1,9 @@
-/** @pullboard-module-loads packages/link/index.js */
 /** The synchronous write-board lifecycle and compatible public CLI context exports [C7]. */
 import * as store from '../../../../packages/store/index.js';
 import { Refused } from '../../../../packages/kernel/index.js';
 import { holdsLiftSettled } from '../../../../packages/config/index.js';
 import { releaseRerouteUntouched } from '../../../../packages/config/index.js';
 import { reviewHoldAfterTwoReleases } from '../../../../packages/config/index.js';
-import { createRequire } from 'node:module';
 import { moveArgs } from '../../../../packages/person/index.js';
 import {
   agentDisplayName,
@@ -37,51 +35,11 @@ export {
   span,
 };
 
-const requireModule = createRequire(import.meta.url);
-/** The refusal formatter, loaded at the first refusal it renders: a command that never refuses never pays for the move registry its next steps read [C7,#8195]. */
-const refusalDocument = (...args) => requireModule('../logic/step/words.js').refusalDocument(...args);
-/** The relay package, loaded at the first person-signing call that reaches it: a claim, test or next never pays for its ~80 modules [C7,#7081]. */
-const link = () => requireModule('../../../../packages/link/index.js');
-/** The commit receiver, loaded at the first move that carries commits: only a board host takes them, so a claim, next or add never pays for the pushed-ref and runner git modules [C7,#8395]. */
-const receiveCommits = async (...args) => (await import('./submit/pushed.js')).receiveMoveCommits(...args);
 
 /** Supply canonical connection-local runtime composition after cyclic CLI modules finish loading. */
 export function nativeBoardOpeners(io) {
   const { openBoard, openBoardForRead } = io.nativeBoard;
-  return { moveArgs, receiveCommits, openBoard, openBoardForRead, nativeBoardPorts: io.nativeBoard.nativeBoardPorts, withOutboxGuard: io.withOutboxGuard, replayConflictRecord: io.replayConflictRecord, remoteBoardMissing: io.remoteBoardMissing, uncertainUploadFailure: io.uncertainUploadFailure, decideUncertainBaseline: io.decideUncertainBaseline, checkpointPublisher: io.checkpointPublisher, relayOrdering: io.relayOrdering, checkpointInBackground: io.checkpointInBackground, githubKeys: io.githubKeys, scheduleCheckpoint: io.scheduleCheckpoint, requestCheckpointCheck: io.requestCheckpointCheck, checkpointWorker: io.checkpointWorker, outboxFields: io.outboxFields, outboxPolicy: io.outboxPolicy, flushOutbox: io.flushOutbox, queueMove: io.queueMove, outboxHasPendingCreatedItem: io.outboxHasPendingCreatedItem };
-}
-
-/** Supply the board openers plus the API move executor and refusal formatter that link's request execution is given as ports (link must not import later cells). */
-export function nativePersonRequestPorts(io) {
-  // The API (and the health, gate and landing it reaches) loads only when a waiting request runs a move [C7].
-  const executeMove = async (...args) => (await import('../../../../packages/api/index.js')).executeMove(...args);
-  return { ...nativeBoardOpeners(io), executeMove, refusalDocument };
-}
-
-/** Bind native request execution at this real CLI composition root. */
-async function executeNativePersonRequests(root, io, runCommand) {
-  return link().executePersonRequests(root, io, runCommand, nativePersonRequestPorts(io));
-}
-
-/** Build a CLI context with the signed-person capabilities of its application layer. */
-export function personCommandContext(io, { main, ordered } = {}) {
-  const ctx = context(io);
-  /** Preserve this invocation's native capabilities for signed recursive commands. */
-  const run = main && ((args, streams) => main(args, { ...streams,
-    gateWaitReporter: io.gateWaitReporter, loadProcessPorts: io.loadProcessPorts, loadNativeBoard: io.loadNativeBoard,
-    hookWorker: io.hookWorker, launchRelaySender: io.launchRelaySender,
-    withOutboxGuard: io.withOutboxGuard, replayConflictRecord: io.replayConflictRecord,
-    remoteBoardMissing: io.remoteBoardMissing, uncertainUploadFailure: io.uncertainUploadFailure,
-    decideUncertainBaseline: io.decideUncertainBaseline, checkpointPublisher: io.checkpointPublisher,
-    relayOrdering: io.relayOrdering, checkpointInBackground: io.checkpointInBackground, githubKeys: io.githubKeys,
-    scheduleCheckpoint: io.scheduleCheckpoint, requestCheckpointCheck: io.requestCheckpointCheck,
-    checkpointWorker: io.checkpointWorker, openBoard: io.openBoard, nativeBoardPorts: io.nativeBoardPorts,
-    outboxFields: io.outboxFields, outboxPolicy: io.outboxPolicy, flushOutbox: io.flushOutbox,
-    queueMove: io.queueMove, outboxHasPendingCreatedItem: io.outboxHasPendingCreatedItem,
-  }));
-  ctx.personPorts = { get DEFAULT_RELAY() { return link().DEFAULT_RELAY; }, relayStatus: root => link().relayStatus(root, io), syncRelay: (...args) => link().syncRelay(...args),
-    executePersonRequests: executeNativePersonRequests, main: run, ordered };
-  return ctx;
+  return { moveArgs, openBoard, openBoardForRead, nativeBoardPorts: io.nativeBoard.nativeBoardPorts, githubKeys: io.githubKeys };
 }
 
 /**

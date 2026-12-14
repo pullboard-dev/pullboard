@@ -32,7 +32,11 @@ import { runnerSettingNumber } from '../../../../../packages/drive/index.js';
 import { runnerSettingOn } from '../../../../../packages/drive/index.js';
 import { machineSettingsFile } from '../../../../../packages/resources/index.js';
 import { localRunnerStatus } from '../../../../../packages/drive/index.js';
+import { localRunnerPause } from '../../../../../packages/drive/index.js';
+import { pauseLocalRunner } from '../../../../../packages/drive/index.js';
+import { resumeLocalRunner } from '../../../../../packages/drive/index.js';
 import { localRunnerFolder } from '../runner/local.js';
+import { localRunnerHome } from '../runner/local.js';
 import { pullGit } from '../runner/git.js';
 import { installRunnerService } from '../../../../../packages/runners/index.js';
 import { runnerServiceRecords } from '../../../../../packages/runners/index.js';
@@ -110,8 +114,10 @@ export async function runnerCommand(io, { first, second, rest, values }, { serve
     // The auto-started local runner is no registered runner, so it is named from its own state file [P7].
     const folder = localRunnerFolder();
     const local = localRunnerStatus(folder);
+    // A paused local runner says so, so a person sees why it takes no job (#58).
+    if (local && localRunnerPause(folder, localRunnerHome())) local.paused = true;
     io.result?.({ runners, ...(local ? { local } : {}) });
-    const localLine = local ? (local.state === 'live' ? `local (pid ${local.pid}, live)` : 'local (stopped)') : null;
+    const localLine = local ? (local.state === 'live' ? `local (pid ${local.pid}, live${local.paused ? ', paused' : ''})` : `local (stopped${local.paused ? ', paused' : ''})`) : null;
     if (localLine && !runners.length) { io.say(localLine); return 0; }
     io.say(runners.length ? [...(localLine ? [localLine] : []), ...runners.map(runner => `${runner.host}: ${runner.slots} slots, ${runner.browser} browser${runner.draining ? ' (draining)' : ''}${runner.pendingRemoval ? `\n  pending removal of old service${runner.sudo ? `: on ${runner.host} run: ${runner.sudo}` : ''}` : ''}\n  size: ${registered.has(runner.host) ? sizeLine(registered.get(runner.host), settings) : 'draining'}\n  GUI session: ${runner.gui === true ? 'yes' : runner.gui === false ? 'no' : 'unknown'}${swapLine(registered.get(runner.host)) ? `\n  ${swapLine(registered.get(runner.host))}` : ''}`)].join('\n') : 'no runners registered');
     return 0;
@@ -167,6 +173,22 @@ export async function runnerCommand(io, { first, second, rest, values }, { serve
       jobWorkerFactor: runnerSettingNumber(machineSettingsFile(), 'runners.jobWorkerFactor', 2) })
       .catch(error => { throw error?.code && !(error instanceof Refused) ? new Refused(error.code, error.message) : error; });
     io.result?.(served);
+    return 0;
+  }
+  if (first === 'pause' || first === 'resume') {
+    // This machine's local runner: paused, it takes no new job and its running jobs finish; a restarted runner stays paused (#58).
+    if (second || rest.length || Object.keys(values).some(key => key !== 'json')) throw new Refused('USAGE', `pullboard runner ${first}`);
+    const folder = localRunnerFolder(), home = localRunnerHome();
+    if (first === 'pause') {
+      pauseLocalRunner(folder, { home });
+      io.result?.({ paused: true });
+      io.say('paused the local runner: it takes no new job and its running jobs finish; it stays paused if it restarts; pullboard runner resume lifts it');
+      return 0;
+    }
+    const left = resumeLocalRunner(folder, { home });
+    io.result?.({ paused: left !== null, holds: left?.holds ?? [] });
+    io.say(left ? `the local runner stays paused while ${left.holds.map(hold => `${hold.reason} (pid ${hold.pid})`).join(', ')} runs; it takes jobs again when that ends`
+      : 'resumed the local runner: it takes jobs again');
     return 0;
   }
   if (first === 'local') {

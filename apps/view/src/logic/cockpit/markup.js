@@ -1,11 +1,10 @@
 import { navStripHtml } from "../nav.js";
-import { accountHtml } from "../nav.js";
 import { notchHtml } from "../nav.js";
 import { navSideHtml } from "../nav.js";
 
 /** Return the original markup section of the self-contained cockpit document, its shell the top layout of the approved navigation [N26]. */
 export function cockpitMarkup(sections) {
-  const { repositoryAttribute, cssAttribute, hostedLocal, snapshot, readOnly, requestMode, privateCost, hostedMarkup, signIn, settingsMarkup, starMarkup, flowPanel = '' } = sections;
+  const { repositoryAttribute, cssAttribute, snapshot, readOnly, privateCost, settingsMarkup, flowPanel = '' } = sections;
   return `<!doctype html>
 <html lang="en" data-nav="top" data-side="collapsed">
 <head>
@@ -15,8 +14,7 @@ export function cockpitMarkup(sections) {
 <link rel="stylesheet" href="${cssAttribute}">
 <link rel="icon" href="data:,">
 </head>
-<body class="loading${hostedLocal && !snapshot ? ' hosted-page open-board' : ''}${snapshot ? ' snapshot' : ''}${readOnly ? ' read-only' : ''}${requestMode ? ' requests' : ''}">
-${hostedLocal && !snapshot ? '<div class="hosted-mark" aria-hidden="true"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="currentColor" d="M8 7h35a6 6 0 0 1 6 6v7H8a5 5 0 0 1-5-5v-3a5 5 0 0 1 5-5Z"/><rect width="56" height="14" x="3" y="25" fill="var(--accent)" rx="5"/><path fill="currentColor" d="M8 43h35a6 6 0 0 1 6 6v8H8a5 5 0 0 1-5-5v-4a5 5 0 0 1 5-5Z"/></svg></div>' : ''}
+<body class="loading${snapshot ? ' snapshot' : ''}${readOnly ? ' read-only' : ''}">
 <div class="shell">
 <aside class="side" id="side" aria-label="Projects">
   <div class="side-body" id="side-body">
@@ -40,7 +38,7 @@ ${hostedLocal && !snapshot ? '<div class="hosted-mark" aria-hidden="true"><svg v
     <span class="notch" id="notch" aria-label="The board now">${notchHtml()}</span>
     <div class="top-right">
       <div class="top-find"><input id="q" type="search" placeholder="Search" aria-label="Search items, Spec, Doctrine and shouts" aria-keyshortcuts="Meta+K Control+K" autocomplete="off"><kbd aria-hidden="true">⌘K</kbd><div class="find-results" id="find-results" role="listbox" aria-label="Search results" hidden></div></div>
-      <span class="account-slot" id="account-slot">${accountHtml()}<div class="acct-menu" id="account-menu" role="menu" aria-label="Account" hidden></div></span>
+      <button class="top-settings" id="open-settings" type="button" data-tab="settings" title="Settings (,)">Settings</button>
     </div>
   </div>
   <div class="strip" id="nav-strip">
@@ -56,18 +54,10 @@ ${hostedLocal && !snapshot ? '<div class="hosted-mark" aria-hidden="true"><svg v
   </section>
   <p class="empty" id="project-loading" role="status" hidden>Loading project…</p>
   <section class="board-frame" id="board-frame" aria-hidden="true" hidden><div class="frame-primary"><div class="card-panel frame-card"></div><div class="card-panel frame-card frame-list"></div></div><div class="card-panel frame-card frame-detail"></div></section>
-  ${hostedMarkup('http://127.0.0.1:4890', { looking: Boolean(hostedLocal) && !snapshot, signIn })}
-  <button class="ob-gh share-gh" id="share-start" type="button" hidden>Sign in with GitHub</button>
-  <section class="card-panel" id="share-panel" aria-label="Link these boards" hidden>
-    <p id="share-status" role="status" aria-live="polite"></p>
-    <button class="ghost" id="share-pair" type="button" hidden>Pair a device</button>
-    <button class="ghost" id="share-close" type="button">Cancel sign-in</button>
-  </section>
   <section id="group-view" class="group-view" hidden>
     <section class="card-panel group-panel"><h2>Rulings</h2><div id="group-needs"></div></section>
     <section class="card-panel group-panel"><h2>Activity</h2><div class="feed" id="group-activity"></div></section>
   </section>
-  <section class="card-panel person-requests" id="person-requests" aria-label="Your requests" aria-live="polite" hidden></section>
   <section data-pane="dashboard" id="dashboard" class="dashboard" aria-label="Dashboard"></section>
   <section data-pane="items" class="two">
     <div class="primary">
@@ -117,7 +107,6 @@ ${hostedLocal && !snapshot ? '<div class="hosted-mark" aria-hidden="true"><svg v
   ${settingsMarkup()}
   <section data-pane="roadmap" class="roadmap-layout" id="roadmap" aria-label="Roadmap"></section>
   ${privateCost ? '<section data-pane="cost" id="cost" aria-label="Cost"></section>' : ''}
-  ${hostedLocal && !snapshot ? starMarkup() : ''}
 </main>
 </div>
 <nav class="sidenav" id="sidenav" aria-label="Pages">${navSideHtml({ cost: privateCost, amber: ['shouts'] })}</nav>

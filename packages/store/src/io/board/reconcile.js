@@ -2,7 +2,7 @@
  * The reconciler tick: settle every board-and-runs disagreement the design's crash table names [B2,P7].
  *
  * Why: the board and the runs file commit separately, so a crash or a lost runs file leaves them disagreeing
- * (~/pbseat/coord/runner-store-design.md, section 2). One tick reads the board and the runs file, never writes the
+ * (the runner store design, section 2). One tick reads the board and the runs file, never writes the
  * board while reading, and ends each disagreeing job in the action its row names. It runs at most every 5 s in the
  * serve loop and once in doctor. Rows that move the board (`lost`, `runaway`) do so in their own board write, after
  * every read of that job is done, so no board decision reads runs inside a write.

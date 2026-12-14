@@ -12,7 +12,6 @@ export {
 export { maintenanceDurations } from './src/logic/maintenance.js';
 export { scratchRoot } from './src/logic/scratch.js';
 export {
-  boardRemote,
   browserFreeChecksEnabled,
   derivedStateEnabled,
   healthDiskFloorGb,

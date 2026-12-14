@@ -1,5 +1,5 @@
-/** @pullboard-test-input apps/cli/src/io/generated/docs.js apps/cli/src/io/documentation/events/*.json docs/formats/engine-first.md docs/formats/static-view.md docs/formats/spec.md docs/formats.md docs/api.md docs/tools/update-docs.js */
-/** The generated-docs boundary renders the engine page whole from the declarations, with no committed page to read [C7]. */
+/** @pullboard-test-input apps/cli/src/io/generated/docs.js apps/cli/src/io/documentation/events/*.json docs/formats/static-view.md docs/formats/spec.md docs/formats.md docs/api.md apps/cli/src/io/generated/update-docs.js */
+/** The generated-docs boundary renders each generated page whole from the declarations, with no committed page to read [C7]. */
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { readFileSync } from 'node:fs';
@@ -10,34 +10,10 @@ import { openBoard } from '../../../../../packages/board/index.js';
 import { docsRepository } from '../../fixtures/generated/docs.js';
 import { generatedDocs } from '../../../src/io/generated/docs.js';
 
-const PAGE = 'docs/formats/engine-first.md';
 const STATIC_VIEW = 'docs/formats/static-view.md';
 const SPEC = 'docs/formats/spec.md';
 const FORMATS = 'docs/formats.md';
 const API = 'docs/api.md';
-
-test('cli.io-generated-docs.engine-page-whole: clause 1: generatedDocs returns docs/formats/engine-first.md rendered whole on a root that has no such file [C7]', (t) => {
-  const box = docsRepository(t);
-  const committed = readFileSync(join(box.root, PAGE), 'utf8');
-  rmSync(join(box.root, PAGE));
-  assert.equal(existsSync(join(box.root, PAGE)), false);
-  const page = generatedDocs(box.root, { openBoard }).get(PAGE);
-  assert.equal(page, committed, 'the rendered page equals the committed copy');
-  assert.match(page, /^# Event log kinds\n/u);
-  assert.match(page, /<!-- events:start -->\n\| Kind \| Actor \| Detail fields \|/u);
-  assert.ok(page.endsWith('<!-- events:end -->\n'));
-});
-
-test('cli.io-generated-docs.engine-page-written: clause 2: docs/tools/update-docs.js writes the whole page where none exists and --check then passes [C7]', (t) => {
-  const box = docsRepository(t);
-  const committed = readFileSync(join(box.root, PAGE), 'utf8');
-  rmSync(join(box.root, PAGE));
-  const written = box.node('docs/tools/update-docs.js');
-  assert.equal(written.status, 0, written.context);
-  assert.equal(readFileSync(join(box.root, PAGE), 'utf8'), committed);
-  const checked = box.node('docs/tools/update-docs.js', '--check');
-  assert.equal(checked.status, 0, checked.context);
-});
 
 test('cli.io-generated-docs.static-view-renders-whole: clause 1: generatedDocs returns docs/formats/static-view.md rendered whole on a root that has no such file [C7]', (t) => {
   const box = docsRepository(t);
@@ -50,14 +26,14 @@ test('cli.io-generated-docs.static-view-renders-whole: clause 1: generatedDocs r
   assert.ok(page.endsWith('<!-- snapshot-files:end -->\n'));
 });
 
-test('cli.io-generated-docs.static-view-written: clause 2: docs/tools/update-docs.js writes the whole static view page where none exists and --check then passes [C7]', (t) => {
+test('cli.io-generated-docs.static-view-written: clause 2: apps/cli/src/io/generated/update-docs.js writes the whole static view page where none exists and --check then passes [C7]', (t) => {
   const box = docsRepository(t);
   const committed = readFileSync(join(box.root, STATIC_VIEW), 'utf8');
   rmSync(join(box.root, STATIC_VIEW));
-  const written = box.node('docs/tools/update-docs.js');
+  const written = box.node('apps/cli/src/io/generated/update-docs.js');
   assert.equal(written.status, 0, written.context);
   assert.equal(readFileSync(join(box.root, STATIC_VIEW), 'utf8'), committed);
-  const checked = box.node('docs/tools/update-docs.js', '--check');
+  const checked = box.node('apps/cli/src/io/generated/update-docs.js', '--check');
   assert.equal(checked.status, 0, checked.context);
 });
 
@@ -76,14 +52,14 @@ test('cli.io-generated-docs.spec-renders-whole: clause 1: generatedDocs returns 
   assert.ok(page.endsWith('<!-- parser-fields:end -->\n'));
 });
 
-test('cli.io-generated-docs.spec-written: clause 2: docs/tools/update-docs.js writes the whole spec page where none exists and --check then passes [C7]', (t) => {
+test('cli.io-generated-docs.spec-written: clause 2: apps/cli/src/io/generated/update-docs.js writes the whole spec page where none exists and --check then passes [C7]', (t) => {
   const box = docsRepository(t);
   const committed = readFileSync(join(box.root, SPEC), 'utf8');
   rmSync(join(box.root, SPEC));
-  const written = box.node('docs/tools/update-docs.js');
+  const written = box.node('apps/cli/src/io/generated/update-docs.js');
   assert.equal(written.status, 0, written.context);
   assert.equal(readFileSync(join(box.root, SPEC), 'utf8'), committed);
-  const checked = box.node('docs/tools/update-docs.js', '--check');
+  const checked = box.node('apps/cli/src/io/generated/update-docs.js', '--check');
   assert.equal(checked.status, 0, checked.context);
 });
 
@@ -105,14 +81,14 @@ test('cli.io-generated-docs.formats-renders-whole: clause 1: generatedDocs retur
   assert.ok(!page.includes('snapshot-files:start'), 'the static view table stays on its own page');
 });
 
-test('cli.io-generated-docs.formats-written: clause 2: docs/tools/update-docs.js writes the whole formats guide where none exists and --check then passes [C7]', (t) => {
+test('cli.io-generated-docs.formats-written: clause 2: apps/cli/src/io/generated/update-docs.js writes the whole formats guide where none exists and --check then passes [C7]', (t) => {
   const box = docsRepository(t);
   const committed = readFileSync(join(box.root, FORMATS), 'utf8');
   rmSync(join(box.root, FORMATS));
-  const written = box.node('docs/tools/update-docs.js');
+  const written = box.node('apps/cli/src/io/generated/update-docs.js');
   assert.equal(written.status, 0, written.context);
   assert.equal(readFileSync(join(box.root, FORMATS), 'utf8'), committed);
-  const checked = box.node('docs/tools/update-docs.js', '--check');
+  const checked = box.node('apps/cli/src/io/generated/update-docs.js', '--check');
   assert.equal(checked.status, 0, checked.context);
 });
 
@@ -132,13 +108,13 @@ test('cli.io-generated-docs.api-renders-whole: clause 1: generatedDocs returns d
   assert.ok(page.includes('| `GET /api/v1/compat-cells` |'), 'the compat cells path is on the page');
 });
 
-test('cli.io-generated-docs.api-written: clause 2: docs/tools/update-docs.js writes the whole API guide where none exists and --check then passes [C7,A1]', (t) => {
+test('cli.io-generated-docs.api-written: clause 2: apps/cli/src/io/generated/update-docs.js writes the whole API guide where none exists and --check then passes [C7,A1]', (t) => {
   const box = docsRepository(t);
   const committed = readFileSync(join(box.root, API), 'utf8');
   rmSync(join(box.root, API));
-  const written = box.node('docs/tools/update-docs.js');
+  const written = box.node('apps/cli/src/io/generated/update-docs.js');
   assert.equal(written.status, 0, written.context);
   assert.equal(readFileSync(join(box.root, API), 'utf8'), committed);
-  const checked = box.node('docs/tools/update-docs.js', '--check');
+  const checked = box.node('apps/cli/src/io/generated/update-docs.js', '--check');
   assert.equal(checked.status, 0, checked.context);
 });

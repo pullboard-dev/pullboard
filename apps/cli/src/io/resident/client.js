@@ -401,6 +401,16 @@ function detach(args, { cwd, env }) {
 }
 
 /**
+ * The request line a client sends the resident process. It names the calling CLI process ({ pid, ppid }), so a claim
+ * the resident serves binds its beater to this caller's agent session rather than to the resident's own ancestry
+ * (GitHub #49); naming the caller costs nothing, where finding its session would cost a ps on every command.
+ */
+export function residentRequest({ code, argv, cwd, env, call = null, payload = null, stdout, stderr, caller = { pid: process.pid, ppid: process.ppid }, now = Date.now() }) {
+  return JSON.stringify({ version: 1, code, sentAt: now, argv, cwd, env, caller, ...(call ? { call, payload } : {}),
+    tty: { stdout: Boolean(stdout.isTTY), stderr: Boolean(stderr.isTTY), columns: stdout.columns ?? null } }) + '\n';
+}
+
+/**
  * Run one command through the resident process. Resolves to its exit code, or null when the entry must run it
  * in-process: no process yet (one starts), a process loaded from other code (it retires and a new one starts), or a
  * command the process hands back, every pool process busy with a long command, or a command not started within
@@ -409,7 +419,7 @@ function detach(args, { cwd, env }) {
  *
  * Why: every agent polls `test --status`, and each poll that started a resident process cost 15-25% CPU [C7,#5888].
  */
-export function runResident(argv, { entry = PULLBOARD_ENTRY, cwd = process.cwd(), env = environmentAdapter().all(), stdout = process.stdout, stderr = process.stderr, start = startResident, call = null, payload = null, onResult = () => {} } = {}) {
+export function runResident(argv, { entry = PULLBOARD_ENTRY, cwd = process.cwd(), env = environmentAdapter().all(), stdout = process.stdout, stderr = process.stderr, start = startResident, call = null, payload = null, onResult = () => {}, caller = { pid: process.pid, ppid: process.ppid } } = {}) {
   let code, place, starts;
   try {
     if (!call && !residentCommand(argv)) return Promise.resolve(null);
@@ -441,8 +451,7 @@ export function runResident(argv, { entry = PULLBOARD_ENTRY, cwd = process.cwd()
     waited.unref?.();
     socket.setEncoding('utf8');
     socket.on('connect', () => {
-      socket.write(JSON.stringify({ version: 1, code: code.version, sentAt: Date.now(), argv, cwd, env, ...(call ? { call, payload } : {}),
-        tty: { stdout: Boolean(stdout.isTTY), stderr: Boolean(stderr.isTTY), columns: stdout.columns ?? null } }) + '\n');
+      socket.write(residentRequest({ code: code.version, argv, cwd, env, call, payload, stdout, stderr, caller }));
     });
     socket.on('data', (chunk) => {
       buffer += chunk;

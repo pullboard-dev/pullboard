@@ -6,7 +6,7 @@
     "packages/gate/src/io/run-tests.js",
     "packages/gate/src/logic/junit.js",
     "packages/gate/src/logic/language-rows.js",
-    "docs/"
+    "packages/docs/src/io/shots/demo.mjs"
   ],
   "baseline": {
     "apps/cli/src/io/commands/shadow-batch.js": {
@@ -37,10 +37,6 @@
     },
     "apps/view/src/logic/roles.js": {
       "testFile": 115
-    },
-    "docs/tools/guarded-docs-refresh.js": {
-      "testFile": 1,
-      "nodeTest": 1
     },
     "packages/codemap/src/io/cell/lint/inventory.js": {
       "testFile": 1
@@ -138,9 +134,6 @@
     },
     "packages/git/src/io/launch/ratchet.js": {
       "testFile": 1
-    },
-    "packages/keys/src/io/relay.js": {
-      "darwin": 1
     },
     "packages/landing/src/io/prune.js": {
       "darwin": 1

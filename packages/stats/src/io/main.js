@@ -3,7 +3,7 @@ import { proofEventDetail } from '../../../kernel/light.js';
 import { Refused } from '../../../kernel/light.js';
 import { flowStats } from '../logic/flow.js';
 import { barStats } from '../logic/bar.js';
-import { caughtFrom } from '../../../items/light.js';
+import { caughtFrom } from '../../../items/browser.js';
 
 /** Identify a registered agent seat without counting board-owned actors. */
 export function isProofAgent({ agent_id: id, agent_lane: lane }) {

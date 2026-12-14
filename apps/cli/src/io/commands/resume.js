@@ -4,10 +4,9 @@ import { appliedDoctrine } from '../../../../../packages/doctrine/index.js';
 import { doctrineFromSource } from '../../../../../packages/doctrine/index.js';
 import { loadDoctrine } from '../../../../../packages/doctrine/index.js';
 import { primaryCheckoutRoot } from '../entry.js';
-import { relayRecovered } from '../../../../../packages/link/index.js';
 import { proposeLanes } from '../init.js';
 import { counterProofStats } from '../../../../../packages/verify/index.js';
-import { localDependencyIds } from '../../../../../packages/items/light.js';
+import { localDependencyIds } from '../../../../../packages/items/browser.js';
 import { automaticLandingEnabled } from '../../../../../packages/merge/index.js';
 import { mainPolicy } from '../../../../../packages/sandbox/index.js';
 import { adoptOrphanedClaim } from '../resume/adopt.js';
@@ -58,12 +57,6 @@ import {
   resumeNeeds,
 } from '../../../../view/index.js';
 import { personNeeds } from '../../../../../packages/spec/index.js';
-import {
-  Refused,
-} from '../../../../../packages/kernel/index.js';
-import {
-  unlinkedRelayProjects,
-} from '../../../../../packages/link/index.js';
 import {
   commitFirst,
   commitOwnerLines,
@@ -124,27 +117,6 @@ import {
 } from '../entry.js';
 
 /**
- * Resume's one compatibility move (the approval baseline) is bookkeeping: a session that cannot
- * reach the board key (SSH, a scheduled job, a locked keychain) still reads the whole card, and the moves wait for a
- * session that can. Every read works without the key [E9].
- *
- * @param {typeof sendOrdered} send
- * @returns {typeof sendOrdered}
- */
-function keylessBookkeeping(send) {
-  let noted = false;
-  return async (ctx, board, operation, args) => {
-    try { return await send(ctx, board, operation, args); }
-    catch (error) {
-      if (!(error instanceof Refused) || error.code !== 'RELAY_KEY_MISSING') throw error;
-      if (!noted) ctx.io.err?.('pullboard: the board key is not reachable in this session, so resume reads the local board and leaves its bookkeeping moves to a session that holds the key');
-      noted = true;
-      return null;
-    }
-  };
-}
-
-/**
  * Whether main's committed policy lands accepted work automatically; a project with no commit on main yet has none.
  *
  * A fresh `pullboard init` is uncommitted, and resume --diagnostics must still print the setup card that leads to the first commit [I1,C7].
@@ -169,16 +141,14 @@ function landingIsAutomatic(root) {
  */
 export async function resumeHere(io, view, diagnostics = false, { json = false } = {}) {
   const ctx = context(io);
-  const ordered = keylessBookkeeping(sendOrdered);
+  const ordered = sendOrdered;
   const initialBaseline = await withBoardRead(ctx, board => {
     whoAmI(ctx, board);
     requireBoardWriteAccess(ctx.file);
-    return initialSpecApprovalBaseline(ctx, board, 'recordHealthFindings', { relayRecovered: (root, options) => relayRecovered(root, options, ctx.io), specApprovalBaselineExists: store.specApprovalBaselineExists });
+    return initialSpecApprovalBaseline(ctx, board, 'recordHealthFindings', { specApprovalBaselineExists: store.specApprovalBaselineExists });
   });
   if (initialBaseline) {
-    const baselineIo = ctx.io.personRequest || ctx.io.personRequestMoveId
-      ? { ...ctx.io, personRequest: undefined, personRequestMoveId: undefined } : ctx.io;
-    await withBoard(ctx, board => ordered({ ...ctx, io: baselineIo }, board, 'recordSpecApprovalBaseline', [{
+    await withBoard(ctx, board => ordered(ctx, board, 'recordSpecApprovalBaseline', [{
       agentId: COORDINATOR, baseline: initialBaseline,
     }]));
   }
@@ -258,7 +228,6 @@ export async function resumeHere(io, view, diagnostics = false, { json = false }
       ...(diagnostics ? { viewOpened: viewSetupComplete(ctx, board) } : {}),
     };
   });
-  card.relayProblems = unlinkedRelayProjects();
   if (diagnostics) {
     card.hookProblems = unwiredHookProblems(root);
     card.newWorktreeLocation = mainRoot
@@ -290,7 +259,6 @@ export async function resumeHere(io, view, diagnostics = false, { json = false }
   }
   if (releaseNotes?.omitted) say(`${releaseNotes.omitted} earlier release${releaseNotes.omitted === 1 ? '' : 's'} omitted; see the full notes in CHANGELOG.md`);
   else if (releaseNotes?.releases.length) say('Full release notes: CHANGELOG.md');
-  for (const problem of card.relayProblems) say(problem.message);
   for (const problem of card.hookProblems ?? []) say(`${problem.message}; ${problem.next}`);
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   say(`resume: ${me.displayName}${me.family ? ` [family ${me.family}]` : ''}, ${me.lane} lane${isMain ? ', the main checkout' : ''}, at ${root}`);

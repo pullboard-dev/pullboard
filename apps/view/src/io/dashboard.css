@@ -56,7 +56,7 @@
 .dash-shd > .dash-lbl + .dash-lk { margin-left: auto; }
 .dash-live .dash-ct { display: flex; align-items: center; margin: 0; font: 600 12.5px/1.4 var(--sans); letter-spacing: 0; text-transform: none; color: var(--ink-muted); }
 .dash-id, .dash-chip span, .dash-agt td.who, .dash-runners .mono { font-family: var(--code) !important; }
-#dashboard:has(> .dash-live) { grid-template-columns: minmax(0, 1fr); max-width: 1192px; margin-inline: auto; width: 100%; }
+#dashboard:has(> .dash-live) { grid-template-columns: minmax(0, 1fr); }
 .dash-live button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; min-height: 0; min-width: 0; cursor: pointer; text-align: left; }
 .dash-live .dash-card { padding: 0; border-radius: var(--radius-card); background: var(--surface); border: var(--border); box-shadow: none; }
 .dash-live .dash-lbl { display: flex; align-items: center; margin: 0; font: 600 10.5px/1.4 var(--sans); letter-spacing: .09em; text-transform: uppercase; color: var(--ink-faint); }
@@ -270,7 +270,6 @@ i.dash-seg-held { background: none; border: var(--border-held-thin); }
  * cells, tables and stage dots, plus the few parts only this page has. Sizes come from the scale; widths drawn from
  * data are SVG, because the page's policy refuses inline styles.
  */
-#insights-pipeline { width: 100%; max-width: 1192px; margin-inline: auto; }
 .pw-page a { color: inherit; text-decoration: none; }
 .pw-page .back { color: var(--mark-back); } .pw-page .amb { color: var(--warn); } .pw-page .good { color: var(--accent); } .pw-page .pw-code { font-family: var(--code); }
 .pw-page .dash-stage-t .pw-chip { margin-left: auto; }

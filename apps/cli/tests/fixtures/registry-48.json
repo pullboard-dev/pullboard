@@ -1,0 +1,91 @@
+{
+  "cli.io-disk-review-folders.landed-or-withdrawn-removed": {
+    "proves": {
+      "specs": [
+        "C7"
+      ],
+      "claim": "The review folder of a landed item and of a withdrawn item is removed, and an open item's folder stays."
+    },
+    "why": "Without it review folders for finished items piled up on disk (#48).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/disk/review-folders.test.js",
+      "apps/cli/src/io/disk/review-folders.js",
+      "packages/git/src/io/review-folder.js"
+    ]
+  },
+  "cli.io-disk-review-folders.superseded-removed": {
+    "proves": {
+      "specs": [
+        "C7"
+      ],
+      "claim": "The review folder of a superseded submission is removed and the newer submission's stays."
+    },
+    "why": "Without it every resubmission left its old review folder behind (#48).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/disk/review-folders.test.js",
+      "apps/cli/src/io/disk/review-folders.js",
+      "packages/git/src/io/review-folder.js"
+    ]
+  },
+  "cli.io-disk-review-folders.reservation-keeps": {
+    "proves": {
+      "specs": [
+        "C7"
+      ],
+      "claim": "A live review reservation keeps its folder even when the item landed; an expired reservation does not."
+    },
+    "why": "Without it a sweep could remove the folder a reviewer was still reading, or an expired reservation kept it forever (#48).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/disk/review-folders.test.js",
+      "apps/cli/src/io/disk/review-folders.js",
+      "packages/git/src/io/review-folder.js"
+    ]
+  },
+  "cli.io-disk-review-folders.running-check-keeps": {
+    "proves": {
+      "specs": [
+        "C7"
+      ],
+      "claim": "A review folder a running check holds is never removed, even when its item landed."
+    },
+    "why": "Without it a sweep could delete the folder under a running check (#48).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/disk/review-folders.test.js",
+      "apps/cli/src/io/disk/review-folders.js",
+      "packages/git/src/io/review-folder.js"
+    ]
+  },
+  "cli.io-disk-review-folders.need-rules": {
+    "proves": {
+      "specs": [
+        "C7"
+      ],
+      "claim": "reviewFolderNeed keeps an open item's current commit, recorded short or full, and frees landed, withdrawn and unmatched commits."
+    },
+    "why": "Without it the need rule could free a folder an open item still uses, or keep ones nothing needs (#48).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/disk/review-folders.test.js",
+      "apps/cli/src/io/disk/review-folders.js"
+    ]
+  },
+  "cli.io-disk-review-folders.stats-disk-counts": {
+    "proves": {
+      "specs": [
+        "C7"
+      ],
+      "claim": "stats disk counts the review folders beside .git/pullboard as their own store, in the total."
+    },
+    "why": "Without it the review folders' disk use was invisible in stats disk (#48).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/disk/review-folders.test.js",
+      "apps/cli/src/io/disk/review-folders.js",
+      "apps/cli/src/io/disk/use.js"
+    ]
+  }
+}

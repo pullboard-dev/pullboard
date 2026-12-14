@@ -36,7 +36,7 @@ import { reopenCauseCorrection } from "../../../../items/light.js";
 import { COORDINATOR } from "../../../../queue/light.js";
 export { validateNeeds } from "../../../../queue/light.js";
 import { itemFiles } from "../../../../items/light.js";
-import { parseSpec } from "../../../../spec/light.js";
+import { parseSpec } from "../../../../spec/browser.js";
 import { BOARD_SENTINEL_ENGINE } from "../../../../state/browser.js";
 import { Refused } from "../../../../kernel/light.js";
 import { boardDataVersion } from "./read/light.js";
@@ -150,6 +150,11 @@ export function itemsInStatus(board, status, owner = null) {
 /**
  * Who holds an item's review under a live lease (V15), or null. A reservation counts only while the
  * item is submitted and its lease has not run out, and a new submission starts with none.
+ *
+ * A reviewer holds the review only while its heartbeat is younger than two minutes, whatever the review job lease says:
+ * the job lease lasts as long as the reservation, and a reviewer whose agent still runs keeps its seat beating through
+ * the claim beater, so it keeps the item for the whole reservation, while one whose agent is gone loses it within two
+ * minutes [C7,V15,#43].
  *
  * @param {any} board
  * @param {any} item
@@ -363,7 +368,7 @@ export function laneHolds(board) {
   return board.db.prepare('SELECT * FROM hold ORDER BY hold_lane').all();
 }
 
-export { rowDecisions } from "../../../../spec/light.js";
+export { rowDecisions } from "../../../../spec/browser.js";
 
 import { agentAt } from './read/light.js';
 import { rowDrafts } from './read/light.js';

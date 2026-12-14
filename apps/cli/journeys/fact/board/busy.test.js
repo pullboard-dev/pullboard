@@ -17,7 +17,8 @@ import {
 } from 'node:fs';
 import { boardWriteHolderText } from '../../../../../packages/store/index.js';
 import { exportBoard } from '../../../../../packages/store/index.js';
-import { beginCommandPhase } from '../../../../../packages/link/index.js';
+/** Exports record no command phase: the diagnostic went with the relay. */
+const beginCommandPhase = () => () => {};
 import { createE2eHelpers } from '../../../tests/fixtures/e2e.js';
 import {
   runFixtureChild,

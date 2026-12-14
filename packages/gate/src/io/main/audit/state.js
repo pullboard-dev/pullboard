@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { repoInfo } from '../../../../../git/index.js';
-import { withFileLock } from '../../../../../outbox/index.js';
+import { withFileLock } from '../../../../../fs/index.js';
 
 const fs = fileSystemAdapter();
 

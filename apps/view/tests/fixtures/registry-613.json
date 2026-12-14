@@ -11,18 +11,5 @@
     "inputs": [
       "apps/view/tests/logic/cockpit/live.test.js"
     ]
-  },
-  "view.cockpit-live.hosted-refusal-unchanged": {
-    "proves": {
-      "specs": [
-        "N26"
-      ],
-      "claim": "A hosted page with a local session still goes round again on a refusal and shows no refusal line."
-    },
-    "why": "Without it the new local branch could swallow the hosted page's own recovery.",
-    "kind": "cell unit",
-    "inputs": [
-      "apps/view/tests/logic/cockpit/live.test.js"
-    ]
   }
 }

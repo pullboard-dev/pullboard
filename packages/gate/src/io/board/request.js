@@ -3,11 +3,9 @@ import { callGraph } from './write.js';
 
 /** Where a request enters: every function of the API's own modules, plus the ports `pullboard serve` hands the API. */
 const API_FILE = /^packages\/api\/src\/io\/[^/]+\.js$/u;
-// The other HTTP servers: the view's server, the relay's handler and the transport pull server each answer requests on the event loop.
+// The other HTTP servers: the view's server and the transport pull server each answer requests on the event loop.
 export const HTTP_SERVERS = Object.freeze([
   'apps/view/src/io/serve.js#serveView',
-  'apps/relay/src/io/service.js#createRelayHandler',
-  'apps/relay/src/io/service.js#serveRelay',
   'packages/transport/src/io/pull/http.js#pullServer',
 ]);
 // `pullboard serve` installs these as request-time callbacks, so each is an entry although no api module names it.
@@ -67,10 +65,6 @@ export const KNOWN_REQUEST_BLOCKERS = Object.freeze({
   'packages/items/src/io/patch/compose.js#mergeFromOrigin': 'gate-receipt submit merges main with synchronous git',
   'packages/items/src/io/patch/compose.js#composeItemPatches': 'gate-receipt submit composes patches with synchronous git',
   'packages/items/src/io/patch/submit.js#git': 'gate-receipt submit seals the item patch through a synchronous git helper',
-  'packages/keys/src/io/relay.js#keychain': 'relay move reads the OS keychain through a synchronous child process',
-  'packages/keys/src/io/relay.js#removeKeychainValue': 'relay forget removes a keychain value through a synchronous child process',
-  'packages/keys/src/io/relay.js#readBoardKey': 'relay move reads the board key through a synchronous child process',
-  'packages/keys/src/io/relay.js#forgetBoardKey': 'relay forget deletes the board key through a synchronous child process',
   'packages/landing/src/io/main/red/receipt.js#treeOf': 'mainReceipts resolves the main tree with synchronous git on every submit-time comparison',
   'packages/landing/src/io/main/red/receipt.js#unchangedDescendants': 'one synchronous git log per cached main candidate file',
   'packages/merge/src/io/only/source.js#readGit': 'merge-only submit captures its source with synchronous git',
@@ -83,12 +77,6 @@ export const KNOWN_REQUEST_BLOCKERS = Object.freeze({
   'packages/verify/src/io/verdict/freshness.js#composesUnchanged': 'verdict freshness compares composes with synchronous git',
   'packages/verify/src/io/verdict/freshness.js#verdictProjector': 'verdict projection asks git for ancestry synchronously',
   'packages/verify/src/io/verdict/freshness.js#ancestryStatus': 'verdict ancestry check runs synchronous git',
-  'apps/relay/src/io/retention.js#createRelayRetention': 'relay retention lists its backup folder with a synchronous directory read through the fs adapter',
-  'apps/relay/src/io/retention.js#backupFiles': 'relay retention lists its backup folder with a synchronous directory read through the fs adapter',
-  'packages/keys/src/io/relay.js#scrubLegacyPersonSessions': 'relay move lists legacy person session files with a synchronous directory read through the fs adapter',
-  'packages/link/src/io/relay/lock.js#locked': 'relay lock lists its lock folder with a synchronous directory read through the fs adapter',
-  'packages/link/src/io/relay/machine.js#readRelayMachine': 'relay machine read lists its folder with a synchronous directory read through the fs adapter',
-  'packages/link/src/io/relay/machine.js#updateRelayMachine': 'relay machine update lists its folder with a synchronous directory read through the fs adapter',
   'packages/store/src/io/board/submit.js#recordedBaseRows': 'submit lists recorded base rows with a synchronous directory read through the fs adapter',
   'packages/store/src/io/board/write/lock.js#boardWriteHolderText': 'busy-board error text lists lock holders with a synchronous directory read through the fs adapter',
   ...EXTRA_REQUEST_BLOCKERS,

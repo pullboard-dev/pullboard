@@ -61,29 +61,6 @@
   "apps/lib/src/io/serving.js": {
     "request.json": 1
   },
-  "apps/relay/src/io/board/links.js": {
-    ".journal.sqlite": 2
-  },
-  "apps/relay/src/io/deploy/smoke.mjs": {
-    "pullboard.json": 1,
-    "relay.json": 1
-  },
-  "apps/relay/src/io/journal.js": {
-    ".journal.sqlite": 1
-  },
-  "apps/relay/src/io/quota.js": {
-    ".journal.sqlite": 1
-  },
-  "apps/relay/src/io/service.js": {
-    ".journal.sqlite": 3
-  },
-  "apps/relay/src/io/store/enrollment.js": {
-    "table:device": 1,
-    "table:wrapped_key": 1
-  },
-  "apps/relay/src/io/store/page.js": {
-    ".journal.sqlite": 1
-  },
   "apps/runner/src/io/sweep.js": {
     "worker-owner.json": 1,
     "resources.sqlite": 1,
@@ -183,6 +160,14 @@
     "pullboard.json": 1,
     "relay.json": 1,
     "board.sqlite": 2
+  },
+  "packages/docs/src/io/draw.mjs": {
+    "board.sqlite": 2,
+    "projects.json": 1
+  },
+  "packages/docs/src/io/shots/demo.mjs": {
+    "boards.json": 1,
+    "state.json": 2
   },
   "packages/doctrine/src/io/checks.js": {
     "pullboard.json": 1
@@ -358,9 +343,8 @@
   "packages/jobs/src/io/store.js": {
     "table:job": 3
   },
-  "packages/keys/src/io/relay/client.js": {
-    "relay.json": 1,
-    "board.sqlite": 3
+  "packages/kernel/src/logic/machine.js": {
+    "settings.json": 1
   },
   "packages/landing/src/io/computed/conflict/return.js": {
     "board.sqlite": 1
@@ -378,57 +362,9 @@
   "packages/landing/src/io/worker.js": {
     "table:board_meta": 1
   },
-  "packages/link/src/io/relay.js": {
-    "board.sqlite": 2
-  },
-  "packages/link/src/io/relay/canary/health.js": {
-    "relay-health.sqlite": 1
-  },
-  "packages/link/src/io/relay/environment.js": {
-    "relay.json": 1
-  },
-  "packages/link/src/io/relay/execution.js": {
-    "board.sqlite": 1
-  },
-  "packages/link/src/io/relay/join.js": {
-    "board.sqlite": 1
-  },
-  "packages/link/src/io/relay/lock.js": {
-    "table:relay_lease": 2
-  },
-  "packages/link/src/io/relay/requests.js": {
-    "table:board_meta": 2
-  },
-  "packages/link/src/io/relay/setup.js": {
-    "board.sqlite": 1
-  },
-  "packages/link/src/io/relay/summary.js": {
-    "relay-outbox.summary.json": 1
-  },
   "packages/merge/src/logic/manifest.js": {
     "cells.json": 1,
     "tiers.json": 1
-  },
-  "packages/outbox/src/io/relay.js": {
-    "table:agent": 1
-  },
-  "packages/outbox/src/io/relay/ordering.js": {
-    "board.sqlite": 1
-  },
-  "packages/outbox/src/logic/undo.js": {
-    "table:sqlite_sequence": 2
-  },
-  "packages/pages/src/io/relay/cache.js": {
-    "table:job": 3
-  },
-  "packages/pages/src/io/relay/presentation.js": {
-    "board.sqlite": 2
-  },
-  "packages/person/src/io/signing.js": {
-    "table:board_meta": 2
-  },
-  "packages/person/src/io/signing/cli.js": {
-    "board.sqlite": 3
   },
   "packages/resources/src/io/controller/custody.js": {
     "resources.sqlite": 1,
@@ -603,9 +539,6 @@
   "packages/store/src/io/baseline/spec/approval.js": {
     "table:board_meta": 1
   },
-  "packages/store/src/io/board.js": {
-    "table:temp": 2
-  },
   "packages/store/src/io/board/add.js": {
     "table:item": 1
   },
@@ -634,12 +567,6 @@
   "packages/store/src/io/board/jobs.js": {
     "table:job": 2,
     "table:job_step": 1,
-    "table:board_meta": 1
-  },
-  "packages/store/src/io/board/link.js": {
-    "table:board_meta": 1
-  },
-  "packages/store/src/io/board/link/relay.js": {
     "table:board_meta": 1
   },
   "packages/store/src/io/board/members.js": {

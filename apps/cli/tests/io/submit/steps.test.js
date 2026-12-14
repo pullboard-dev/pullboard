@@ -44,7 +44,7 @@ async function addBuild(box, repo, title, check) {
 }
 
 test('cli.journeys-submit-steps.every-refusal-names-a-next-step: clause 2: every refusal names a next step that works [P4,I1,I2]', async () => {
-  const codes = new Set(['API_LISTEN', 'CORE_BARE', 'VIEW_SIGN_IN_STOPPED']);
+  const codes = new Set(['API_LISTEN', 'CORE_BARE']);
   for (const file of movedSourceFiles()) {
     const source = readFileSync(join(REPOSITORY, file), 'utf8');
     for (const match of source.matchAll(/new Refused\(\s*['"]([A-Z][A-Z0-9_]*)['"]/gu)) codes.add(match[1]);

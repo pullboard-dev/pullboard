@@ -1,4 +1,4 @@
-/** @pullboard-test-input docs/rfcs/0008-durable-jobs-and-runner-protocol.md */
+/** @pullboard-test-input docs/architecture.md */
 /** RFC 0008 DJ19: the durable-jobs cells keep their edge table, read from the committed cell plan [DJ19,C7]. */
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';

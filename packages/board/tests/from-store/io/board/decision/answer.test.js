@@ -13,11 +13,13 @@ import { importBoard } from '../../../../../../store/index.js';
 import { applyEngineMove } from '../../../../../../state/index.js';
 import { prepareEngineMove } from '../../../../../../state/index.js';
 import { DECISION_QUEUE_ENGINE } from '../../../../../../state/light.js';
+import { DECISION_HOLD_ENGINE } from '../../../../../../state/light.js';
 import { cellBoard } from '../../../../fixtures/cell-board.js';
 import { cellItem } from '../../../../../../store/tests/fixtures/cell.js';
 import { cellSeat } from '../../../../../../store/tests/fixtures/cell.js';
 import { openCellBoard } from '../../../../fixtures/cell-board.js';
 import { closeCellBoard } from '../../../../fixtures/cell-board.js';
+import { submitFixture } from '../../../../../../store/tests/fixtures/submit.js';
 
 const LANES = ['coordinator', 'web'];
 
@@ -112,4 +114,72 @@ test('board.answer.item-decision-options-replay-exactly-and: item decision optio
     undefined, 'legacy engine data creates no new decision index');
   assert.deepEqual(JSON.parse(store.events(replica).at(-1).event_detail).decisionOptions, ['Injected A', 'Injected B'],
     'the legacy opaque event data itself is retained without rewriting history');
+});
+
+/** A board with an open item a builder can take and a submitted item a reviewer can take, both in the core lane. */
+function heldBoard(t) {
+  const board = cellBoard(t, ':memory:');
+  cellSeat(board, { lane: 'coordinator', path: '/hold-root' });
+  const [builder, reviewer, taker] = [1, 2, 3].map(seat => cellSeat(board, { lane: 'core', path: `/hold-root/core-${seat}` }).id);
+  const add = title => cellItem(board, { lane: 'core', title, criterion: 'prove it', specIds: ['B27'], check: 'true',
+    brief: `Files: src/${title.replace(/\W+/gu, '-')}.js\nTest: proves ${title}` }).item_id;
+  const submitted = add('submitted work');
+  store.claim(board, submitted, { agentId: builder, lane: 'core', leaseMs: 3_600_000, freeze: () => ({ text: '{}', digest: 'fixture-digest' }) });
+  submitFixture(board, submitted, { agentId: builder, commit: 'a'.repeat(40), tree: 'b'.repeat(40) });
+  return { board, open: add('open work'), submitted, add, builder: { agentId: taker, lane: 'core' }, reviewer: { agentId: reviewer, lane: 'core', verify: true } };
+}
+
+const HOLD_LANES = ['coordinator', 'core'];
+
+test('board.answer.decision-holds-named-items-from-next: a decision that names items holds each of them for the person, so next hands none of them out for build or review [B21,B27,C7]', (t) => {
+  const { board, open, submitted, builder, reviewer } = heldBoard(t);
+  assert.equal(store.nextFor(board, builder).item?.item_id, open, 'before the decision next offers the open item for build');
+  assert.equal(store.nextFor(board, reviewer).item?.item_id, submitted, 'before the decision next offers the submitted item for review');
+  const question = { from: 'coordinator', to: store.PERSON, text: 'Should both items wait for the new layout?', decision: true, holds: [open, submitted], lanes: HOLD_LANES };
+  const before = store.events(board).length;
+  assert.throws(() => store.shout(board, { ...question, from: builder.agentId, to: 'core' }), { code: 'COORDINATOR_ONLY' }, 'only the coordinator holds items');
+  assert.throws(() => store.shout(board, { ...question, decision: false }), { code: 'DECISION_HOLDS' }, 'only a decision holds items');
+  const engine = board.executionEngineVersion;
+  board.executionEngineVersion = DECISION_HOLD_ENGINE - 1;
+  assert.throws(() => store.shout(board, question), { code: 'ENGINE_VERSION' }, 'an older engine never holds items for a decision');
+  board.executionEngineVersion = engine;
+  assert.equal(store.events(board).length, before, 'a refused decision holds nothing');
+  const ask = store.shout(board, question);
+  for (const id of [open, submitted]) {
+    const item = store.getItem(board, id);
+    assert.match(item.item_hold_reason, new RegExp(`decision #${ask}$`, 'u'), `#${id} is held for the decision`);
+    assert.equal(store.itemHoldOwner(board, id)?.owner, store.PERSON, `#${id} is held for the person`);
+  }
+  assert.equal(store.getItem(board, submitted).item_status, 'submitted', 'the hold keeps the submission');
+  const build = store.nextFor(board, builder);
+  assert.equal(build.item, null, `next hands out no held item for build: ${build.reasons.join(' | ')}`);
+  const review = store.nextFor(board, reviewer);
+  assert.equal(review.item, null, `next hands out no held item for review: ${review.reasons.join(' | ')}`);
+  assert.throws(() => store.shout(board, { ...question, text: 'A second question on the same items?' }), { code: 'DECISION_HOLDS' },
+    'an item already held keeps that hold');
+});
+
+test('board.answer.answer-lifts-only-its-decision-holds: answering that decision lifts the holds it placed and no other hold [B21,B27,C7]', (t) => {
+  const { board, open, submitted, add, builder, reviewer } = heldBoard(t);
+  const byHand = add('held by hand');
+  store.holdItem(board, byHand, { agentId: 'coordinator', reason: 'held by hand' });
+  const other = add('held by another decision');
+  const replaced = add('hold replaced by hand');
+  const ask = (holds, text) => store.shout(board, { from: 'coordinator', to: store.PERSON, text, decision: true, holds, lanes: HOLD_LANES });
+  const first = ask([open, submitted, replaced], 'Should these items wait for the new layout?');
+  const second = ask([other], 'Should this item wait for the review policy?');
+  const firstReason = store.getItem(board, replaced).item_hold_reason;
+  store.releaseItemHold(board, replaced, { agentId: 'coordinator' });
+  store.holdItem(board, replaced, { agentId: 'coordinator', reason: firstReason });
+  store.answerDecision(board, first, { agentId: 'coordinator', asPerson: true, text: 'Yes, wait for it', lanes: HOLD_LANES });
+  for (const id of [open, submitted]) assert.equal(store.getItem(board, id).item_hold_reason, null, `the answer lifts the hold on #${id}`);
+  assert.equal(store.getItem(board, submitted).item_status, 'submitted', 'lifting the hold keeps the submission');
+  assert.equal(store.getItem(board, byHand).item_hold_reason, 'held by hand', 'a hold placed by hand stays');
+  assert.match(store.getItem(board, other).item_hold_reason, new RegExp(`decision #${second}$`, 'u'), 'another decision keeps its hold');
+  assert.equal(store.getItem(board, replaced).item_hold_reason, firstReason, 'a hold placed by hand since the decision stays, even with the same reason text');
+  assert.equal(store.nextFor(board, builder).item?.item_id, open, 'next offers the lifted open item for build again');
+  assert.equal(store.nextFor(board, reviewer).item?.item_id, submitted, 'next offers the lifted submitted item for review again');
+  store.answerDecision(board, second, { agentId: 'coordinator', asPerson: true, text: 'No, go ahead', lanes: HOLD_LANES });
+  assert.equal(store.getItem(board, other).item_hold_reason, null, 'the second answer lifts its own hold');
+  assert.equal(store.getItem(board, byHand).item_hold_reason, 'held by hand', 'and still no other');
 });

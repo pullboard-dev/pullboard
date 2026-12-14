@@ -5,13 +5,25 @@ export const EVIDENCE_KINDS = Object.freeze(['test', 'command', 'screenshot', 'm
 const KINDS = EVIDENCE_KINDS.join('|');
 const CLAUSE_MARKER = /(?:^|\s)(\d+)[.)]\s+/gu;
 const DECLARED = new RegExp(`\\[(${KINDS})\\]\\s*[.;]?\\s*$`, 'u');
-const RUN_EVIDENCE = /^green pullboard (?:test|check) run of \S/u;
+// A gate run's own tick note ("gate run of <file> green at <head>") is recorded run evidence like a green pullboard run [C7].
+const RUN_EVIDENCE = /^(?:green pullboard (?:test|check) run|gate run) of \S/u;
 const TICK = new RegExp(`^clause (\\d+) \\[(${KINDS})\\]:\\s*(\\S[\\s\\S]*)$`, 'u');
 
-/** The clauses of a criterion, or [] when it is free text: sequential numbered outcomes. */
+/**
+ * Whether a marker opens a clause: it starts the criterion or a line, or follows the end of the clause before it (an
+ * evidence tag, alone or with a `,`, or a `.`, `;` or `:`). Why: a number inside prose, as in "(403, 404, 409, 422) keeps"
+ * or the German date "0.2.0 · 2. Dezember", was read as a clause number and refused CLAUSE_EVIDENCE_REQUIRED for a
+ * clause no one wrote (#61).
+ */
+function opensClause(source, marker) {
+  const before = source.slice(0, markerStart(marker)).replace(/[ \t]+$/u, '');
+  return !before || /(?:[\n.;:]|\],?)$/u.test(before);
+}
+
+/** The clauses of a criterion, or [] when it is free text: sequential numbered outcomes, each number at a clause start. */
 export function criterionClauses(criterion, { single = false } = {}) {
   const source = String(criterion ?? '');
-  const markers = [...source.matchAll(CLAUSE_MARKER)];
+  const markers = [...source.matchAll(CLAUSE_MARKER)].filter(marker => opensClause(source, marker));
   if (!markers.length || (markers.length > 1 && markers.some((match, index) => Number(match[1]) !== index + 1))) return [];
   const firstStart = markerStart(markers[0]);
   if (!single && markers.length === 1 && source.slice(0, firstStart).trim()
@@ -386,9 +398,9 @@ function testClauseTickNotes(clauses, run, head, commands = false) {
 const NAMED_CASES = 5;
 
 /**
- * One tick note per [test] clause the builder has not ticked whose named test file the gate ran green, naming the cases
- * the receipt observed passing in it. Why: submit no longer waits on a builder-run proof, so the gate records the
- * evidence itself, wherever the gate ran, and a red gate records none [C7,V4].
+ * One tick note per [test] clause the builder has not ticked whose named test file, or whose cases by stable ID or title
+ * (clauseCases), the gate ran green, naming the cases the receipt observed passing. Why: submit no longer waits on a
+ * builder-run proof, so the gate records the evidence itself, wherever the gate ran, and a red gate records none [C7,V4,#62].
  *
  * @param {object} item - The submitted item.
  * @param {object[]} thread - The item's thread, to leave builder ticks alone.
@@ -398,10 +410,16 @@ const NAMED_CASES = 5;
 export function gateClauseTickNotes(item, thread, { gateFiles, outcomes, head, folderTicks = false, titleTicks = false }) {
   const ticks = clauseTicks(thread, item.item_owner, { criterion: item.item_criterion, head });
   const notes = [];
-  for (const clause of criterionClauses(item.item_criterion)) {
+  const clauses = criterionClauses(item.item_criterion);
+  for (const clause of clauses) {
     if (ticks.has(clause.number)) continue;
     const files = gateCoveredFiles(clause, gateFiles, item, { folderTicks, titleTicks, cases: outcomes });
-    if (!files.length) continue;
+    if (!files.length) {
+      // A clause naming its case by stable ID or title, not by file, is ticked by the gate's passing case as a green pullboard test run ticks it (#62).
+      const cases = clause.kind === 'test' ? clauseCases(clause, clauses, outcomes.filter(row => gateFiles.has(row.file))) : [];
+      if (cases.length) notes.push(gateTickNote(clause, cases, head));
+      continue;
+    }
     const ran = row => files.includes(row.file) && !row.skipped;
     const passed = outcomes.filter(row => ran(row) && row.passed).map(row => row.name);
     if (files.some(file => !outcomes.some(row => ran(row) && row.file === file && row.passed)) || outcomes.some(row => ran(row) && !row.passed)) continue;
@@ -412,6 +430,14 @@ export function gateClauseTickNotes(item, thread, { gateFiles, outcomes, head, f
     notes.push(`clause ${clause.number} [test]: gate run of ${file} green at ${head.slice(0, 12)}: ${passed.length} case${passed.length === 1 ? '' : 's'} passed (${listed}${passed.length > NAMED_CASES ? '; ...' : ''})`);
   }
   return notes;
+}
+
+/** The gate tick note for a clause its passing cases prove: their files, the head and the first case titles. */
+function gateTickNote(clause, cases, head) {
+  const files = [...new Set(cases.map(row => row.file))].sort().join(' ');
+  const names = [...new Set(cases.map(row => row.name))];
+  const listed = names.slice(0, NAMED_CASES).join('; ');
+  return `clause ${clause.number} [test]: gate run of ${files} green at ${head.slice(0, 12)}: ${names.length} case${names.length === 1 ? '' : 's'} passed (${listed}${names.length > NAMED_CASES ? '; ...' : ''})`;
 }
 
 /** One reviewer-facing line per clause with its evidence; reasoning is flagged as the weakest kind. */

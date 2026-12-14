@@ -1,7 +1,7 @@
 /** Resolve the per-account directory for machine-wide Pullboard state. */
-import { join } from 'node:path';
 import { processMachineHome } from '../../../kernel/light.js';
 import { Refused } from '../../../kernel/light.js';
+import { machineSettingsPath } from '../../../kernel/light.js';
 
 /** This process's machine home; the rule lives in kernel so the board's logs reach it without this cell's door [C7,#6483]. */
 export function machineHome() {
@@ -10,7 +10,7 @@ export function machineHome() {
 
 /** Resolve settings under an explicit home, or this process's current machine home when omitted. */
 export function machineSettingsFile(...homes) {
-  return join(homes.length ? homes[0] : machineHome(), 'settings.json');
+  return machineSettingsPath(...homes);
 }
 
 /** Name inaccessible machine storage without disguising corruption or other database failures. */

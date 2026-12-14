@@ -1,5 +1,4 @@
-/** @pullboard-test-input .github/workflows/gate.yml packages/gate/src/io/check/budgets.js */
-/** @pullboard-test-input .github/workflows/gate.yml */
+/** @pullboard-test-input packages/gate/src/io/check/budgets.js */
 /** CI evaluates synthetic reports without a private 3000-item browser burner [N40,C7]. */
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -115,19 +114,6 @@ test('gate.logic-budgets.perf-budgets-warn-by-name-and: perf budgets warn by nam
   assert.match(evaluatePerfBudgets(report(), incomplete).errors.join('\n'), /search.*has no budget entry/u);
   const extra = { ...PERF_BUDGETS, absentMeasurement: { medianMs: 100, worstMs: 250 } };
   assert.match(evaluatePerfBudgets(report(), extra).errors.join('\n'), /absentMeasurement.*has no measured action/u);
-});
-
-test('gate.logic-budgets.main-ci-saves-the-eight-project: main CI saves the eight-project performance report outside the gate [N40,C7]', () => {
-  const workflow = readFileSync(join(ROOT, '.github/workflows/gate.yml'), 'utf8');
-  const perf = workflow.match(/\n  perf:\n([\s\S]*)$/u)?.[1];
-  assert.ok(perf, 'performance is its own job beside the gate’s matrix jobs');
-  assert.match(perf, /if: github\.ref == 'refs\/heads\/main' && github\.event_name != 'pull_request'/u);
-  assert.match(perf, /runs-on: ubuntu-latest/u);
-  assert.match(perf, /--size 3000 --projects 8 --runs 5 --idle 30 --live-every 5/u);
-  assert.match(perf, /node packages\/gate\/src\/io\/check\/budgets\.js artifacts\/performance\/harness-output\.txt artifacts\/performance/u);
-  assert.match(perf, /actions\/upload-artifact@v4\n\s+if: always\(\)/u);
-  assert.match(perf, /path: artifacts\/performance\//u);
-  assert.ok(!/npm (?:test|run gate)|node (?:packages\/gate|apps\/cli)\/src\/io\/run\/tests\.js/u.test(perf), 'the large observation runs separately from the gate’s tests');
 });
 
 const MAIN = '{\n  "whoami": 227,\n  "status": 1331,\n  "show 1": 530\n}\n';

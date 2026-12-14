@@ -44,9 +44,7 @@ test('cli.journeys-shout-journeys-fixture-api.the-page-uses-only-api-v1: clause 
     assert.equal(moves[2].body.args.as, 'person');
     assert.equal(moves[2].body.item, ask);
     assert.equal(moves[4].body.args.off, true);
-    // The local view also asks its own server whether it can link boards (/api/v1/view-link, #633).
-    const offPublic = [...new Set(page.requests.map((request) => request.path).filter((path) => path !== '/api/v1/view-link'
-      && !/^\/api\/v1\/boards(?:$|\/[^/]+\/(?:state|code|moves|events|items\/\d+|items\?q=[^&]+)(?:\?|$))/.test(path)))];
+    const offPublic = [...new Set(page.requests.map((request) => request.path).filter((path) => !/^\/api\/v1\/boards(?:$|\/[^/]+\/(?:state|code|moves|events|items\/\d+|items\?q=[^&]+)(?:\?|$))/.test(path)))];
     assert.deepEqual(offPublic, [], 'every page request uses a public v1 path');
     assert.ok(page.requests.some((request) => request.path === '/api/v1/boards'));
     assert.ok(page.requests.some((request) => request.path.startsWith(`/api/v1/boards/${id}/state`)), JSON.stringify(page.requests.map((request) => request.path)));

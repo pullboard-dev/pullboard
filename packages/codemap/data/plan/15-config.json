@@ -36,7 +36,6 @@
   {"cell":"seats","imports":1,"before":false},
   {"cell":"sandbox","imports":2,"before":false},
   {"cell":"doctrine","imports":1,"before":false},
-  {"cell":"link","imports":2,"before":false},
   {"cell":"gate","imports":1,"before":false},
   {"cell":"runners","imports":4,"before":false},
   {"cell":"landing","imports":1,"before":false},

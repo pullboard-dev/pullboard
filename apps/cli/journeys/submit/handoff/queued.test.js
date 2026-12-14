@@ -64,8 +64,10 @@ test('cli.journeys-submit-handoff-queued.queued-submit-returns-before-its-gate: 
   assert.equal(completed.item.item_status, 'submitted');
   assert.equal(completed.item.item_commit, box.commit);
   assert.equal(state(box, box.second).item.item_built_by, completed.item.item_built_by);
-  assert.deepEqual(readFileSync(box.started, 'utf8').trim().split('\n').map(JSON.parse), [{ value: 'green', head: queued.composed }], 'the companion composition was actually executed');
-  assert.deepEqual(readFileSync(box.finished, 'utf8').trim().split('\n').map(JSON.parse), [{ value: 'green', head: queued.composed }], 'the gate still read the captured source after the builder moved');
+  // The runner composes accepted main with the queued head (submit.composeOnRunner, GitHub #56), so the check runs on that composition: its last parent is the companion composition.
+  const ran = readFileSync(box.started, 'utf8').trim().split('\n').map(JSON.parse);
+  assert.deepEqual(ran.map(row => ({ value: row.value, head: row.head === queued.composed ? row.head : row.parents.at(-1) })), [{ value: 'green', head: queued.composed }], 'the companion composition was actually executed');
+  assert.deepEqual(readFileSync(box.finished, 'utf8').trim().split('\n').map(JSON.parse), ran, 'the gate still read the captured source after the builder moved');
   const reviewer = join(box.dir, 'reviewer');
   box.git(box.repo, 'worktree', 'add', '-q', '--detach', reviewer, 'main');
   // The captured item is filed on the strong route, so its reviewer joins on that route (a mid seat is refused ROUTE).

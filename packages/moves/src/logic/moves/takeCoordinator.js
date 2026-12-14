@@ -21,5 +21,5 @@ export default Object.freeze({ operation: "takeCoordinator", order: 58, engine: 
   itemIdFirstArgument: false, minimumEngine, actor,
   nextSteps: Object.freeze({
   "COORDINATOR_ONLY": "ask the coordinator to do it: pullboard shout coordinator --kind question \"<what you need>\"",
-  "COORDINATOR_TAKEOVER": "link the board with pullboard relay on in the main checkout, then run pullboard takeover there"
+  "COORDINATOR_TAKEOVER": "run pullboard takeover in the main checkout"
 }) });

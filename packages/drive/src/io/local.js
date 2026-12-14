@@ -7,6 +7,7 @@
  * `lock` (a directory, taken with mkdir) and one cache per board.
  */
 import { createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { basename } from 'node:path';
 import { join } from 'node:path';
@@ -15,12 +16,15 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { spawnReachable } from '../../../jobs/index.js';
 import { heldKinds } from './pull.js';
 import { serveRunner } from './pull.js';
+import { serveSlots } from './pull.js';
+import { environmentAdapter } from '../../../env/index.js';
 import { fileSystemAdapter } from '../../../fs/index.js';
 const fs = fileSystemAdapter();
 
 /** The capability only a runner on the board host has: it reaches the board host's own repository by its path. */
 export const BOARD_HOST = 'board-host';
-// Budget: the local runner rewrites its state every 5 s; a state 30 s old belongs to a process that is gone or stuck.
+// Budget: the local runner rewrites its state every 5 s; a start marker 30 s old belongs to a process that is gone or stuck.
+// A late heartbeat alone never marks a live runner gone: a board host can stall its event loop for 37 s (#66).
 const HEARTBEAT_MS = 5_000;
 const STALE_MS = 30_000;
 // Budget: a board the runner cannot serve yet (no board file, a refusal) is tried again after 1 s, doubling to a minute.
@@ -61,7 +65,9 @@ export function processAlive(pid) {
 }
 
 /**
- * The running local runner's state, or null when none runs: its pid is alive and its heartbeat is recent.
+ * The running local runner's state, or null when none runs: its pid is alive, however late its heartbeat. Why: a
+ * runner whose event loop stalled past the heartbeat budget was read as gone, so a submit started a second runner
+ * beside it and no gate was pulled for an hour (#66). A runner that died leaves a dead pid, which still reads as none.
  * @param {string} folder
  * @param {number} [now]
  * @param {string | null} [home] - The PULLBOARD_HOME asking: only a runner started under it counts.
@@ -69,7 +75,7 @@ export function processAlive(pid) {
  */
 export function localRunnerState(folder, now = Date.now(), home = null) {
   const state = readJson(join(folder, homeFile('state.json', home)), null);
-  if (!state || !processAlive(state.pid) || !(now - Number(state.heartbeatAt) < STALE_MS)) return null;
+  if (!state || !processAlive(state.pid)) return null;
   return state;
 }
 
@@ -84,6 +90,83 @@ export function localRunnerState(folder, now = Date.now(), home = null) {
 export function wakeLocalRunner(folder, home = null) {
   if (!localRunnerState(folder, Date.now(), home)) return false;
   try { fs.writeFile(join(folder, WAKE_FILE), `${process.pid} ${Date.now()}\n`); return true; } catch { return false; }
+}
+
+/** The pause marker's file name: a person's pause, and the holds a command such as publish takes while it runs (#58). */
+const PAUSE_FILE = 'paused.json';
+
+/**
+ * The local runner's pause, or null when it is not paused: a person's pause (until resumed) and the holds of commands
+ * still alive. A hold whose process is gone counts for nothing, so a publish that died never leaves the runner idle (#58).
+ *
+ * @param {string} folder - The local runner folder.
+ * @param {string | null} [home] - The PULLBOARD_HOME the runner serves; the marker is keyed to it like the state file.
+ * @returns {{ person: boolean, holds: Array<{ pid: number, reason: string }> } | null}
+ */
+export function localRunnerPause(folder, home = null) {
+  const marker = readJson(join(folder, homeFile(PAUSE_FILE, home)), null);
+  if (!marker || typeof marker !== 'object') return null;
+  const person = marker.person === true;
+  const holds = (Array.isArray(marker.holds) ? marker.holds : []).filter(hold => processAlive(hold?.pid));
+  return person || holds.length ? { person, holds } : null;
+}
+
+/** Rewrite the pause marker with `change` applied; an empty marker is removed, so an unpaused folder has no file. */
+function changePause(folder, home, change) {
+  const file = join(folder, homeFile(PAUSE_FILE, home));
+  const marker = readJson(file, null);
+  const current = { person: marker?.person === true, holds: (Array.isArray(marker?.holds) ? marker.holds : []).filter(hold => processAlive(hold?.pid)) };
+  const next = change(current);
+  fs.mkdir(folder, { recursive: true, mode: 0o700 });
+  if (!next.person && !next.holds.length) fs.rm(file, { force: true });
+  else writeJson(file, next);
+  return localRunnerPause(folder, home);
+}
+
+/**
+ * Pause the local runner: it claims no new job while paused and its running jobs finish. The pause is a file in the
+ * runner folder, so a runner started again after `--off` or a crash is paused too. With no `pid` it is the person's
+ * pause, kept until resumeLocalRunner; with a `pid` it is that process's hold, lifted by the returned release or by
+ * the process ending (#58).
+ *
+ * @param {string} folder
+ * @param {{ home?: string | null, pid?: number | null, reason?: string }} [options]
+ * @returns {{ pause: ReturnType<typeof localRunnerPause>, release: () => void }}
+ */
+export function pauseLocalRunner(folder, { home = null, pid = null, reason = 'person' } = {}) {
+  const pause = changePause(folder, home, current => pid === null ? { ...current, person: true }
+    : { ...current, holds: [...current.holds.filter(hold => hold.pid !== pid), { pid, reason, at: Date.now() }] });
+  let released = false;
+  const release = () => {
+    if (released || pid === null) return;
+    released = true;
+    changePause(folder, home, current => ({ ...current, holds: current.holds.filter(hold => hold.pid !== pid) }));
+  };
+  return { pause, release };
+}
+
+/**
+ * Lift the person's pause; holds of commands still running stay until they end (#58).
+ *
+ * @param {string} folder
+ * @param {{ home?: string | null }} [options]
+ * @returns {ReturnType<typeof localRunnerPause>} What still pauses the runner, or null.
+ */
+export function resumeLocalRunner(folder, { home = null } = {}) {
+  return changePause(folder, home, current => ({ ...current, person: false }));
+}
+
+/**
+ * An admission that says no while the runner is paused, else asks `admit`. Why at admission: a paused runner keeps
+ * serving and heartbeating, so its running jobs finish and report, and it claims again as soon as the pause lifts (#58).
+ */
+export function pausedAdmit(folder, home, admit = () => true, { onChange = () => {} } = {}) {
+  let was = false;
+  return state => {
+    const paused = localRunnerPause(folder, home) !== null;
+    if (paused !== was) { was = paused; onChange(paused); }
+    return paused ? false : admit(state);
+  };
 }
 
 /**
@@ -144,6 +227,49 @@ export function localRunnerStarting(folder, now = Date.now(), home = null) {
   return starting.pid;
 }
 
+/** The job kind a short slot takes: a test job, which runs the files a run names. */
+const SHORT_KIND = 'test';
+
+/**
+ * How many ordinary jobs the local runner runs per board: PULLBOARD_RUNNER_JOBS when set, else one.
+ * Why one by default: on a laptop that is also the coordinator, concurrent jobs belong on runners (#5805); a host
+ * with cores to spare sets the variable and serves each board that many at once [P7,#39].
+ *
+ * @param {number | string | undefined | null} [setting]
+ * @returns {number}
+ */
+export function localJobs(setting) {
+  return setting === undefined || setting === null || setting === '' ? 1 : serveSlots(setting);
+}
+
+/**
+ * The admission for one board's serve with short slots: past its ordinary jobs, the serve claims only test jobs, which
+ * take the short slots, so a named-file run never waits behind a long gate [P7,#39]. Everything else goes through `admit`.
+ *
+ * @param {number} jobs - The board's ordinary slots.
+ * @param {(state: { running: number, held: string[], own: string[] }) => boolean | { except?: string[], kinds?: string[] }} [admit]
+ * @returns {(state: { running: number, held: string[], own: string[] }) => boolean | { except?: string[], kinds?: string[] }}
+ */
+export function shortSlotAdmit(jobs, admit = () => true) {
+  return state => {
+    const admitted = admit(state);
+    if (!admitted) return admitted;
+    const ordinary = (state.own ?? []).filter(kind => kind !== SHORT_KIND).length;
+    if (ordinary < jobs) return admitted;
+    return { ...(admitted === true ? {} : admitted), kinds: [SHORT_KIND] };
+  };
+}
+
+/**
+ * Another live local runner's state in this state file, or null: a state written by a runner other than the one with
+ * `token` whose pid is alive. Why: two runners on one folder each pull the board, and in GitHub #66 a second runner
+ * started beside a stalled one and no gate was pulled for an hour; the one that finds the other's state exits [P7,C7].
+ */
+function otherRunner(stateFile, token) {
+  const state = readJson(stateFile, null);
+  return state && state.token !== token && processAlive(state.pid) ? state : null;
+}
+
 /** Take the folder's lock, or answer false while a live local runner holds it; a dead holder's lock is taken over. */
 function takeLock(folder, home) {
   const lock = join(folder, homeFile('lock', home));
@@ -159,15 +285,15 @@ function takeLock(folder, home) {
  * Serve one board until the signal stops it: runner serve against its loopback URL. A refusal is logged and tried
  * again later, so the local runner never stops serving a board on one error.
  */
-async function serveBoard({ root, id }, { origin, key, runner, folder, capabilities, handlers, admit, ledger, git, signal, say, wakeOnOffer, wakeMark, wakeIdle }) {
+async function serveBoard({ root, id }, { origin, key, runner, folder, capabilities, handlers, admit, ledger, git, signal, say, wakeOnOffer, wakeMark, wakeIdle, jobs, shortSlots, serve }) {
   const cache = join(folder, 'cache', createHash('sha256').update(root).digest('hex').slice(0, 16));
   // With runners.localWake on, an offering command's touch of the wake file ends this board's idle wait at once [#10409].
   const wake = wakeOnOffer ? (await import('./wake.js')).watchWake(folder, { mark: wakeMark, idle: wakeIdle }) : null;
   for (let wait = RETRY.firstMs; !signal.aborted; wait = Math.min(wait * 2, RETRY.maxMs)) {
     try {
       say(`serving ${root} as board ${id}`);
-      // One job at a time on the board host: concurrent jobs belong on runners, never on the coordinator Mac (#5805).
-      await serveRunner({ board: `${origin}/api/v1/boards/${id}`, key, runner, capabilities, cache, handlers, admit, ledger, git, jobs: 1, signal, wake, say: line => say(`${basename(root)}: ${line}`) });
+      // One job at a time on the board host unless PULLBOARD_RUNNER_JOBS says more (#5805, #39); short slots take only test jobs.
+      await serve({ board: `${origin}/api/v1/boards/${id}`, key, runner, capabilities, cache, handlers, admit: shortSlots > 0 ? shortSlotAdmit(jobs, admit) : admit, ledger, git, jobs: jobs + shortSlots, signal, wake, say: line => say(`${basename(root)}: ${line}`) });
       wait = RETRY.firstMs;
     } catch (error) {
       if (signal.aborted) break;
@@ -195,21 +321,36 @@ async function serveBoard({ root, id }, { origin, key, runner, folder, capabilit
  * @param {Parameters<typeof serveRunner>[0]['admit']} [options.admit] - Asked before each claim, with the kinds the runner holds across its boards; the local runner takes a job only while it says yes, skipping the kinds it excepts.
  * @param {Parameters<typeof serveRunner>[0]['git']} [options.git] - The Git launches the app hands every serve.
  * @param {string | null} [options.home] - The PULLBOARD_HOME the runner serves: its lock, state and starting marker are keyed to it, so a runner of another home is never this home's live runner.
+ * @param {number | string} [options.jobs] - Ordinary jobs per board; default PULLBOARD_RUNNER_JOBS, else one (localJobs).
+ * @param {number} [options.shortSlots] - gate.shortSlots: extra slots per board that take only test jobs; default 0.
+ * @param {typeof serveRunner} [options.serve] - Serves one board; default serveRunner.
  * @param {AbortSignal} options.signal
  * @param {(line: string) => void} [options.say]
  * @param {{ heartbeatMs?: number }} [options.timing]
- * @returns {Promise<{ served: true, pid: number } | { served: false, pid: number | null, code: string, next: string }>} served false, with a refusal code and a next line, when a local runner of the same home (pid) already runs.
+ * @returns {Promise<{ served: true, pid: number } | { served: false, pid: number | null, code: string, next: string }>} served false, with a refusal code and a next line, when a local runner of the same home (pid) already runs, or starts beside this one and this one gives way.
  */
-export async function serveLocalRunner({ folder, open, capabilities, handlers = {}, admit, git, signal, say = () => {}, timing = {}, wakeOnOffer = false, wakeMark, wakeIdle, home = null }) {
+export async function serveLocalRunner({ folder, open, capabilities, handlers = {}, admit, git, signal, say = () => {}, timing = {}, wakeOnOffer = false, wakeMark, wakeIdle, home = null,
+  jobs: jobsSetting = environmentAdapter().get('PULLBOARD_RUNNER_JOBS'), shortSlots = 0, serve = serveRunner }) {
   const { heartbeatMs = HEARTBEAT_MS } = timing;
+  const jobs = localJobs(jobsSetting), short = Number.isSafeInteger(shortSlots) && shortSlots > 0 ? shortSlots : 0;
   fs.mkdir(folder, { recursive: true, mode: 0o700 });
-  if (!takeLock(folder, home)) {
-    return { served: false, pid: localRunnerState(folder, Date.now(), home)?.pid ?? null, code: 'LOCAL_RUNNER_RUNNING', next: 'a local runner of this home already runs; pullboard runner list shows it' };
-  }
+  const refusal = pid => ({ served: false, pid, code: 'LOCAL_RUNNER_RUNNING', next: 'a local runner of this home already runs; pullboard runner list shows it' });
+  if (!takeLock(folder, home)) return refusal(localRunnerState(folder, Date.now(), home)?.pid ?? null);
   const runner = `local-${hostname().replace(/[^A-Za-z0-9._-]/gu, '-').slice(0, 40) || 'host'}-${process.pid}`;
-  const state = { pid: process.pid, runner, url: null };
+  // The token tells this runner's state from another's, even one in the same process.
+  const state = { pid: process.pid, runner, url: null, token: randomUUID() };
   const stateFile = join(folder, homeFile('state.json', home));
-  const beat = () => writeJson(stateFile, { ...state, heartbeatAt: Date.now() });
+  // A second runner that got the lock anyway (its holder's lock was removed) exits at once, leaving the live one's state
+  // and lock in place; two that start together each write their state, and the one that finds the other's at its next
+  // heartbeat stops, so only one pulls (#66) [P7,C7].
+  const already = otherRunner(stateFile, state.token);
+  if (already) return refusal(already.pid);
+  const yielded = new AbortController(), stop = AbortSignal.any([signal, yielded.signal]);
+  let other = null;
+  const beat = () => {
+    other = otherRunner(stateFile, state.token);
+    if (other) yielded.abort(); else writeJson(stateFile, { ...state, heartbeatAt: Date.now() });
+  };
   beat();
   const heartbeat = setInterval(beat, heartbeatMs);
   // One ledger of held job kinds for every board this runner serves: a check baseline held for one board keeps the others from claiming a second [C7,#10794].
@@ -220,21 +361,24 @@ export async function serveLocalRunner({ folder, open, capabilities, handlers = 
     api = await open();
     state.url = `${api.origin}/api/v1/boards`;
     beat();
-    say(`local runner ${runner} pulling from ${state.url}`);
-    while (!signal.aborted) {
+    say(`local runner ${runner} pulling from ${state.url}, ${jobs} job(s) per board${short ? ` and ${short} short slot(s)` : ''}`);
+    while (!stop.aborted) {
       for (const board of api.boards()) {
-        if (!loops.has(board.root)) loops.set(board.root, serveBoard(board, { origin: api.origin, key: api.key, runner, folder, capabilities, handlers, admit, ledger, git, signal, say, wakeOnOffer, wakeMark, wakeIdle }));
+        if (!loops.has(board.root)) loops.set(board.root, serveBoard(board, { origin: api.origin, key: api.key, runner, folder, capabilities, handlers, admit, ledger, git, signal: stop, say, wakeOnOffer, wakeMark, wakeIdle, jobs, shortSlots: short, serve }));
       }
-      await pause(heartbeatMs, null, { signal }).catch(() => { /* stopped */ });
+      await pause(heartbeatMs, null, { signal: stop }).catch(() => { /* stopped */ });
     }
-    say('stopping: handing back any running job');
+    say(other ? `stopping: local runner ${other.runner} (pid ${other.pid}) also serves this folder; handing back any running job` : 'stopping: handing back any running job');
     await Promise.allSettled(loops.values());
-    return { served: true, pid: process.pid };
+    return other ? refusal(other.pid) : { served: true, pid: process.pid };
   } finally {
     clearInterval(heartbeat);
     await api?.close().catch(() => { /* already closed */ });
-    fs.rm(stateFile, { force: true });
-    fs.rm(join(folder, homeFile('lock', home)), { recursive: true, force: true });
+    // The state and lock now belong to the other runner when this one gave way to it.
+    if (!other) {
+      fs.rm(stateFile, { force: true });
+      fs.rm(join(folder, homeFile('lock', home)), { recursive: true, force: true });
+    }
     say('stopped');
   }
 }

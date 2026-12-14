@@ -1,16 +1,16 @@
 {
-  "whoami": 227,
-  "runner-home whoami": 227,
-  "show 1": 518,
-  "list": 265,
-  "status": 1331,
-  "next": 1520,
-  "test --status x": 928,
+  "whoami": 193,
+  "runner-home whoami": 193,
+  "show 1": 510,
+  "list": 196,
+  "status": 1254,
+  "next": 1475,
+  "test --status x": 911,
   "hook commit-msg": 17,
   "git-hook --version": 5,
   "hook post-commit": 1,
-  "claim 1": 1050,
-  "release 1 --reason OTHER --note x": 1052,
-  "add web Measure-again --criterion x": 1574,
-  "verify 1 accept --note x": 1688
+  "claim 1": 987,
+  "release 1 --reason OTHER --note x": 985,
+  "add web Measure-again --criterion x": 1507,
+  "verify 1 accept --note x": 1609
 }

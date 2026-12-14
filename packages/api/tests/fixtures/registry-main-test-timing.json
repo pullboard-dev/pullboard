@@ -1,0 +1,4 @@
+{
+  "api.main-test-timing.timing-file-holds-runner": {"proves":{"specs":["C7"],"claim":"A main-test job whose file declares @pullboard-test-timing in its leading comments is offered with checkTiming: true in its request data; a plain file, or a tag after the first code line, carries none."},"why":"Without this test a timing file's main comparison can share a loaded runner again, read red at load and show up as a new red on unrelated gates.","kind":"contract","inputs":["packages/api/src/io/recheck.js"]},
+  "api.main-test-timing.p95-native-is-a-timing-row": {"proves":{"specs":["C7"],"claim":"TIMING_ROWS names the admission-loans p95 native split beside its landing split, and the same p95 case failing on gate and main in either split is one timing red."},"why":"Without this test the native split drops out of the timing table and its load-driven p95 red bounces gates as a new red.","kind":"cell unit","inputs":["packages/api/src/logic/gate/timing-reds.js"]}
+}

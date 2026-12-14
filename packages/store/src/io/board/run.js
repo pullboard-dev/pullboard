@@ -4,7 +4,7 @@
  * Why: SQLite commits each file atomically but never two files together, so the order between them is fixed instead.
  * The runs file first holds the job pending (never claimable), then one board transaction records the run, and only
  * then is the job offered. A crash between any two steps leaves a state the reconciler settles without a person
- * (~/pbseat/coord/runner-store-design.md, section 2). Ids are minted once by the caller and carried through every
+ * (the runner store design, section 2). Ids are minted once by the caller and carried through every
  * retry, so a retry writes nothing twice. The board is the authority: where the files disagree, the board wins.
  */
 import { atomic } from "./event/log.js";
@@ -254,18 +254,23 @@ export function renewReviewRun(db, item, reviewer, { now = Date.now(), leaseMs =
  *
  * @returns {{ item: number, reviewer: string, lapsedMs: number }[]} The reservations reclaimed by this pass.
  */
-export function reclaimLapsedReviewRuns(db, { now = Date.now(), leaseMs = LEASE_MS, seen = () => null, submitted = () => true } = {}) {
-  const rows = db.prepare("SELECT run_job, run_item, run_lease_owner, run_lease_until FROM run WHERE run_kind = 'review' AND run_lease_owner IS NOT NULL AND run_lease_until < ? ORDER BY run_lease_until").all(now);
+export function reclaimLapsedReviewRuns(db, { now = Date.now(), leaseMs = LEASE_MS, seen = () => null, submitted = () => true, silentMs = null } = {}) {
+  const rows = db.prepare("SELECT run_job, run_item, run_lease_owner, run_lease_until FROM run WHERE run_kind = 'review' AND run_lease_owner IS NOT NULL AND (run_lease_until < ? OR ?) ORDER BY run_lease_until").all(now, silentMs === null ? 0 : 1);
   const reclaimed = [];
   for (const row of rows) {
     const sighting = seen(row.run_lease_owner);
-    if (Number.isFinite(sighting) && sighting <= now && sighting + leaseMs >= now && submitted(row.run_item) === true) {
+    let lapsedMs = now - row.run_lease_until;
+    if (row.run_lease_until >= now) {
+      // A live lease ends only by its reviewer's silence, as the jobs cell's reclaim reads it [C7,V15,#43].
+      if ((Number.isFinite(sighting) && now - sighting < silentMs) || submitted(row.run_item) !== true) continue;
+      lapsedMs = Number.isFinite(sighting) ? now - sighting : 0;
+    } else if (Number.isFinite(sighting) && sighting <= now && sighting + leaseMs >= now && submitted(row.run_item) === true) {
       db.prepare('UPDATE run SET run_lease_until = ? WHERE run_job = ? AND run_lease_owner = ?').run(sighting + leaseMs, row.run_job, row.run_lease_owner);
       continue;
     }
-    const cleared = db.prepare('UPDATE run SET run_lease_owner = NULL, run_updated = ? WHERE run_job = ? AND run_lease_owner = ? AND run_lease_until < ?')
-      .run(now, row.run_job, row.run_lease_owner, now);
-    if (cleared.changes === 1) reclaimed.push({ item: row.run_item, reviewer: row.run_lease_owner, lapsedMs: now - row.run_lease_until });
+    const cleared = db.prepare('UPDATE run SET run_lease_owner = NULL, run_lease_until = ?, run_updated = ? WHERE run_job = ? AND run_lease_owner = ? AND run_lease_until = ?')
+      .run(row.run_lease_until >= now ? 0 : row.run_lease_until, now, row.run_job, row.run_lease_owner, row.run_lease_until);
+    if (cleared.changes === 1) reclaimed.push({ item: row.run_item, reviewer: row.run_lease_owner, lapsedMs });
   }
   return reclaimed;
 }

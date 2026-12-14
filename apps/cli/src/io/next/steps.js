@@ -130,7 +130,6 @@ export const BLOCK_AUDIENCE = Object.freeze({
   HUMAN_REQUIRED: 'person',
   LAND_PERSON_ONLY: 'person',
   NOT_APPROVER: 'person',
-  PHONE_APPROVAL_PENDING: 'person',
   RELAY_PERSON_ONLY: 'person',
   RIGOR_PERSON_ONLY: 'person',
   B26_PERSON_ANSWER: 'coordinator',

@@ -1,4 +1,4 @@
-/** Real local-only initialization, relay opt-in and landing proof [I1,B3,R3,H5]. */
+/** Real local-only initialization, the removed relay's refusal and landing proof [I1,B3,R3]. */
 import assert from 'node:assert/strict';
 import {
   mkdirSync,
@@ -6,7 +6,6 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { runFixtureChild } from '../child.js';
 import { fixtureAdd } from '../testkit.js';
 import { fixtureJoin } from '../testkit.js';
 import { fixtureSettledMachine } from '../testkit.js';
@@ -52,16 +51,12 @@ export async function assertNoRemoteLanding(sandbox, commitFile) {
   const accepted = await box.runIn(reviewer, 'verify', String(item), 'accept', '--note', 'The actual local result exists.', '--json');
   assert.equal(accepted.code, 0, accepted.out + accepted.err);
 
-  const machine = new URL('../../../../../packages/link/index.js', import.meta.url).href;
-  const enabled = runFixtureChild(process.execPath, ['--input-type=module', '-e', `import { updateRelayMachine } from ${JSON.stringify(machine)}; updateRelayMachine(state => { state.autoLink = true; });`], { cwd: repo, env: box.env, encoding: 'utf8' });
-  assert.equal(enabled.status, 0, enabled.stderr);
   const status = await box.runIn(repo, 'status', '--json');
   observe(() => assert.equal(status.code, 0, status.err));
-  observe(() => assert.equal(JSON.parse(status.out).error, undefined, 'an inherited link-all never turns local status into a relay refusal'));
-  observe(() => assert.equal(JSON.parse(status.out).relay.linked, false, 'status reports the local board as not linked'));
+  observe(() => assert.equal(JSON.parse(status.out).error, undefined, 'a local board reads status without any relay'));
   const explicit = await box.runIn(repo, 'relay', 'on', '--json');
-  observe(() => assert.equal(explicit.code, 1, 'an explicit link still requires a GitHub origin'));
-  observe(() => assert.equal(JSON.parse(explicit.out).error.code, 'RELAY_ORIGIN'));
+  observe(() => assert.equal(explicit.code, 1, 'the removed relay refuses by name'));
+  observe(() => assert.equal(JSON.parse(explicit.out).error.code, 'RELAY_REMOVED'));
   const landed = await box.runIn(repo, 'land', '--json');
   observe(() => assert.equal(landed.code, 1, landed.err));
   observe(() => assert.equal(JSON.parse(landed.out).error.code, 'BOARD_LANDS_ACCEPTED'));

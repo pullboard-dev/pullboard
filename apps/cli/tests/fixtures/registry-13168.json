@@ -1,0 +1,4 @@
+{
+  "cli.io-submit-pull.timing-split-composed": {"proves":{"specs":["C7"],"claim":"A composed gate runs the proof files that declare no timing in one part beside the check, then each declared timing file in a proof part of its own with nothing else running, and pushes one proof phase."},"why":"Without it a composed submit gate runs a timing file among every other proof file on all cores and its wall-time bar goes red only there.","kind":"cell unit","inputs":["apps/cli/src/io/submit/pull.js"]},
+  "cli.io-submit-pull.timing-merge-proof": {"proves":{"specs":["C7"],"claim":"The merged proof phase is red when any part is, sums the counts, and keeps every part's failures, errors, outcomes, runtimes and ledger rows."},"why":"Without it a red timing part is lost from the receipt or the board reads a partial proof as the whole one.","kind":"cell unit","inputs":["apps/cli/src/io/submit/pull.js"]}
+}

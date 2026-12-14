@@ -1,4 +1,4 @@
-/** A board whose relay on switched its id still answers runners pointed at the previous id [P7,H17] (#7772). */
+/** A board whose id a past relay link switched still answers runners pointed at the previous id [P7] (#7772). */
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { writeFileSync } from 'node:fs';

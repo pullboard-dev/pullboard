@@ -1,4 +1,4 @@
-/** @pullboard-test-input packages/kernel/src/logic/seal.js */
+/** @pullboard-test-input packages/spec/src/io/signature.js */
 /** Outside pull request revision and owner-hold intake cases split from main.test.js [V1,V3,B26]. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -32,7 +32,7 @@ test('cli.journeys-intake-revision.an-outside-author-revision-is-re: an outside 
   const filed = fixtureJSON(box, box.repo, 'intake', box.pull.html_url, '--criterion', 'the fixture behavior works', '--check', 'node --test test/contribution.test.js');
   const id = String(filed.item.item_id);
   fixtureJSON(box, box.repo, 'intake', 'approve', id);
-  const next = advanceOutsideFixture(box, 'apps/relay/src/io/deploy/outside.js', 'export const outside = "revised owned fixture";\n');
+  const next = advanceOutsideFixture(box, 'apps/cli/src/io/static/outside.js', 'export const outside = "revised owned fixture";\n');
   refusal(await runCliInProcess(['intake', box.pull.html_url, '--criterion', 'the fixture behavior works', '--check', 'node --test test/contribution.test.js', '--json'], { cwd: box.repo, env: box.env }), 'OUTSIDE_HEAD_CHANGED');
   assert.equal(fixtureJSON(box, box.repo, 'show', id).item_commit, box.commit, 'source refresh cannot replace an active submission');
   fixtureJSON(box, box.repo, 'reopen', id, '--note', 'outside author supplied a new exact head');
@@ -48,7 +48,7 @@ test('cli.journeys-intake-revision.an-outside-author-revision-is-re: an outside 
 
 test('cli.journeys-intake-revision.outside-process-execution-detection-and-unreadable: outside process-execution detection and unreadable files explain their owner holds [B26,V3]', t => {
   const box = intakeFixture(t);
-  advanceOutsideFixture(box, 'lib/plain.js', "import { execFile } from 'node:child_process'; export const run = () => execFile('true');\n", ['apps/relay/src/io/deploy/outside.js']);
+  advanceOutsideFixture(box, 'lib/plain.js', "import { execFile } from 'node:child_process'; export const run = () => execFile('true');\n", ['apps/cli/src/io/static/outside.js']);
   advanceOutsideFixture(box, 'assets/opaque.bin', Buffer.from([0, 255, 254]));
   const filed = fixtureJSON(box, box.repo, 'intake', box.pull.html_url, '--criterion', 'the fixture behavior works', '--check', 'node --test test/contribution.test.js');
   const reasons = filed.item.outside.sensitivity;

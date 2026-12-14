@@ -1,11 +1,11 @@
 /**
  * Keep `pullboard view` running in the background [H5,N26].
  *
- * pullboard.dev reads this computer's boards from the view on 127.0.0.1:4890, so a newcomer who
- * never typed `pullboard view` would meet an empty page. `pullboard init` and `pullboard resume`
- * therefore start the view detached when none is running, with its own log. A running view is
- * left alone, a busy port is one line and never a failure, and the machine setting
- * `view.background` (on unless set to false) turns it off.
+ * A newcomer should not need to type `pullboard view` before the view serves this computer's
+ * boards on 127.0.0.1:4890. `pullboard init` and `pullboard resume` therefore start the view
+ * detached when none is running, with its own log. A running view of this version is left alone; a
+ * view another Pullboard version left running is stopped and replaced; a busy port is one line and
+ * never a failure, and the machine setting `view.background` (on unless set to false) turns it off.
  */
 import { spawn } from 'node:child_process';
 import {
@@ -22,13 +22,17 @@ import { fetchLocal } from '../../../../packages/sync/index.js';
 import { Refused } from '../../../../packages/kernel/index.js';
 import { registryFile } from '../../../../packages/seats/index.js';
 import {
-  HOSTED_ORIGIN,
   LOOPBACK,
 } from './serve.js';
-import { defaultViewPort } from '../../../../packages/config/index.js';
 import {
+  defaultViewPort,
+  VERSION,
+} from '../../../../packages/config/index.js';
+import {
+  otherVersionViewLine,
   portHolder,
   runningView,
+  stopOtherVersionView,
 } from './session.js';
 import {
   machineSettingsFile,
@@ -163,15 +167,17 @@ export function backgroundViewLog(port) {
 }
 
 /**
- * Make sure a view serves this machine's boards for pullboard.dev, starting one detached when
- * none runs. Never throws: init and resume go on whatever happens here, and the outcome says
- * what to print.
+ * Make sure a view of this Pullboard version serves this machine's boards, starting one detached
+ * when none runs. A view an older or newer version left on the port is stopped first, once it is
+ * confirmed to be that view; one that cannot be stopped safely is named with its stop action, and
+ * no second view starts on another port. Never throws: init and resume go on whatever happens
+ * here, and the outcome says what to print.
  *
  * The child starts in the private home folder, outside any repository, so starting it records no
  * board's "view opened" receipt: the person has still not been shown the board.
  *
  * @param {NodeJS.ProcessEnv} [env]
- * @returns {Promise<{ state: 'off' | 'running' | 'started' | 'busy' | 'failed', port?: number, pid?: number, log?: string, holder?: { pid: number, name: string } | null, message?: string }>}
+ * @returns {Promise<{ state: 'off' | 'running' | 'started' | 'busy' | 'failed' | 'old', port?: number, pid?: number, log?: string, holder?: { pid: number, name: string } | null, message?: string, replaced?: { pid: number, version: string | null } }>}
  */
 export async function keepViewRunning(env = process.env) {
   let port;
@@ -183,9 +189,12 @@ export async function keepViewRunning(env = process.env) {
     return { state: 'failed', message: error.message };
   }
   if (port === 0) return { state: 'off' };
-  const existing = await runningView(port);
+  const existing = await runningView(port, null, VERSION);
   if (existing) return { state: 'running', port, pid: existing.pid };
-  if (await portAnswers(port)) return { state: 'busy', port, holder: portHolder(port) };
+  const old = await stopOtherVersionView(port, VERSION);
+  if (old.state === 'unconfirmed' || old.state === 'stuck') return { state: 'old', port, pid: old.pid, message: otherVersionViewLine(port, old, 'pullboard resume') };
+  const replaced = old.state === 'stopped' ? { replaced: { pid: old.pid, version: old.version } } : {};
+  if (await portAnswers(port)) return { state: 'busy', port, holder: portHolder(port), ...replaced };
   const log = backgroundViewLog(port);
   let fd;
   try {
@@ -193,7 +202,7 @@ export async function keepViewRunning(env = process.env) {
     fd = openSync(log, 'w', 0o600);
     const { child, view } = await startDetachedView({ args: ['--port', String(port)], cwd: dirname(log), stdio: ['ignore', fd, fd, 'ipc'] });
     release(child);
-    return { state: 'started', port, pid: view.pid, log };
+    return { state: 'started', port, pid: view.pid, log, ...replaced };
   } catch (error) {
     if (error instanceof Refused && error.code === 'PORT_BUSY') return { state: 'busy', port, holder: portHolder(port) };
     return { state: 'failed', port, log, message: error.message };
@@ -204,7 +213,7 @@ export async function keepViewRunning(env = process.env) {
 
 /**
  * The one line init and resume print about the background view, or null when there is nothing
- * to say. Every line that names a running view says how to stop it, and names app.pullboard.dev
+ * to say. Every line that names a running view says how to stop it, and points at pullboard view
  * rather than the bare view address, which opens only to a refusal without the key.
  *
  * @param {Awaited<ReturnType<typeof keepViewRunning>>} outcome
@@ -212,13 +221,15 @@ export async function keepViewRunning(env = process.env) {
  */
 export function backgroundViewLine(outcome) {
   const off = `turn this off with "view": { "background": false } in ${machineSettingsFile()}`;
+  if (outcome.state === 'old') return outcome.message;
   if (outcome.state === 'started') {
-    return `Pullboard view is running in the background, so ${HOSTED_ORIGIN} finds this computer's boards (log: ${outcome.log}). To stop it: ${stopCommand(outcome.pid)}; ${off}`;
+    const was = outcome.replaced ? `Stopped the view ${outcome.replaced.version ? `Pullboard ${outcome.replaced.version}` : 'an older Pullboard'} left running (pid ${outcome.replaced.pid}). ` : '';
+    return `${was}Pullboard view is running in the background, so pullboard view opens this computer's boards (log: ${outcome.log}). To stop it: ${stopCommand(outcome.pid)}; ${off}`;
   }
-  if (outcome.state === 'running') return `Pullboard view is running, so ${HOSTED_ORIGIN} finds this computer's boards. To stop it: ${stopCommand(outcome.pid)}`;
+  if (outcome.state === 'running') return `Pullboard view is running, so pullboard view opens this computer's boards. To stop it: ${stopCommand(outcome.pid)}`;
   if (outcome.state === 'busy') {
     const { holder } = outcome;
-    return `Port ${outcome.port} is in use${holder ? ` by ${holder.name} (pid ${holder.pid})` : ''}, so the background view did not start, and pullboard.dev looks for your view on that port: stop ${holder ? `it with ${stopCommand(holder.pid)}` : 'the program there'}, then run pullboard resume`;
+    return `Port ${outcome.port} is in use${holder ? ` by ${holder.name} (pid ${holder.pid})` : ''}, so the background view did not start: stop ${holder ? `it with ${stopCommand(holder.pid)}` : 'the program there'}, then run pullboard resume`;
   }
   if (outcome.state === 'failed') return `The background view did not start: ${outcome.message}${outcome.log ? ` (log: ${outcome.log})` : ''}. Run pullboard view to see why`;
   return null;

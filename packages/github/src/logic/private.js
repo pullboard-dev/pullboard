@@ -3,21 +3,16 @@ import { seatFamily } from '../../../items/light.js';
 import * as store from '../../../store/index.js';
 import { withPrivateBoard } from '../../../seats/index.js';
 import { originRepository } from '../../../seats/index.js';
-import { Refused } from '../../../kernel/index.js';
 
-/** Run one add with the caller's native opener while keeping the repo checkout's own seat binding. */
-export function runPrivateBoard(ctx, work, { withBoard, whoAmI, checkoutLeases, checkoutBoardOnly, openBoard, relayMachineOwner, relayMachineContext }) {
+/**
+ * Run one add with the caller's native opener while keeping the repo checkout's own seat binding. The caller names this
+ * machine's person as `owner`, a login-shaped name, so the private board is addressable as ~owner/repo by move [E11,E14].
+ */
+export function runPrivateBoard(ctx, work, { withBoard, whoAmI, checkoutLeases, checkoutBoardOnly, openBoard, owner }) {
   return withBoard(ctx, async (repoBoard) => {
     const repoActor = whoAmI(ctx, repoBoard);
     const repository = originRepository(ctx.info.root, { optional: true });
     const [repoOwner, repoName] = repository?.split('/') ?? [];
-    let signedOwner = null;
-    try {
-      const machineOwner = relayMachineOwner();
-      const link = machineOwner ? null : relayMachineContext(ctx.info.root);
-      signedOwner = machineOwner ? machineOwner.login : link?.unlinking ? undefined : link?.login;
-    } catch { /* Missing readable sign-in metadata is refused below. */ }
-    if (!signedOwner) throw new Refused('AUTH_REQUIRED', 'sign in to GitHub with pullboard relay on before creating a private-board reference');
     return withPrivateBoard(store.boardId(repoBoard), async (board, file) => {
       const privateIo = { ...ctx.io, relayCommand: undefined,
         requestedCommand: ctx.io.relayCommand?.cliOperation ?? ctx.io.requestedCommand };
@@ -42,6 +37,6 @@ export function runPrivateBoard(ctx, work, { withBoard, whoAmI, checkoutLeases, 
       } finally {
         if (privateIo.recordedMove) ctx.io.recordedMove = true;
       }
-    }, { create: true, clock: ctx.clock, reference: repository ? { handle: repoName, organization: repoOwner, owner: signedOwner } : null, store: { ...store, openBoard } });
+    }, { create: true, clock: ctx.clock, reference: repository && owner ? { handle: repoName, organization: repoOwner, owner } : null, store: { ...store, openBoard } });
   });
 }

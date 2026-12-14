@@ -13,7 +13,7 @@ import { gitChildEnv } from '../../../../../packages/git/light.js';
 import { repoInfo } from '../../../../../packages/git/light.js';
 import { withGitFacts } from '../../../../../packages/git/light.js';
 import { mainPolicy } from '../../../../../packages/sandbox/light.js';
-import { withFileLock } from '../../../../../packages/outbox/light.js';
+import { withFileLock } from '../../../../../packages/fs/index.js';
 import { environmentAdapter } from '../../../../../packages/env/index.js';
 import { fileSystemAdapter } from '../../../../../packages/fs/index.js';
 

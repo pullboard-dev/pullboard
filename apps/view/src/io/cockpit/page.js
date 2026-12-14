@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { cockpitMarkup } from "../../logic/cockpit/markup.js";
 import { cockpitLive } from "../../logic/cockpit/live.js";
 import { cockpitReplay } from "../../logic/cockpit/replay.js";
@@ -35,30 +37,15 @@ import { dashboardHtml } from "../../logic/render/dashboard.js";
 import { comparisonHtml } from "../../logic/render/comparison.js";
 import { dashboardRuntime } from "../dashboard/runtime.js";
 import { releaseNotice } from "../../logic/notice.js";
-import { relayCauseMessage } from "../../logic/relay-cause.js";
-import { startupFailureLine } from "../../logic/relay-cause.js";
 import { deriveMilestoneForecasts } from "../../logic/page/milestone-merge.js";
 import { approveMessage } from "../../logic/approve-message.js";
-import { sharingPresentation } from "../../logic/invitation.js";
-import { hostedReleaseDistance } from "../release.js";
-import { hostedReleaseInfo } from "../release.js";
-import { hostedReleaseNote } from "../release.js";
 import { effectiveGuards } from "../../../../../packages/state/index.js";
 import { IN_STATE } from "../../../../../packages/state/index.js";
 import { MACHINE } from "../../../../../packages/state/index.js";
-import { STAR_KEY } from "../star.js";
-import { starMarkup } from "../star.js";
-import { starRepository } from "../star.js";
 import { personNeeds } from "../../../../../packages/spec/index.js";
 import { homeCapacity } from "../../logic/home.js";
 import { homeRules } from "../../logic/home.js";
-import { drawHosted } from "../../logic/hosted.js";
-import { hostedBrowser } from "../../logic/hosted.js";
-import { hostedMarkup } from "../../logic/hosted.js";
-import { hostedState } from "../../logic/hosted.js";
 import { staleChip } from "../../logic/stale.js";
-import { pageStartup } from "../../logic/page/startup.js";
-import { tabValue } from "../../logic/page/startup.js";
 import { roadmapHeaders } from "../../logic/summary/roadmap.js";
 import { roadmapSummary } from "../../logic/summary/roadmap.js";
 import { roadmapBlock } from "../roadmap/block.js";
@@ -72,13 +59,22 @@ import { pageScriptPart2 } from "../page/connect.js";
 import { pageScriptPart3 } from "../page/boards.js";
 import { pageScriptPart4 } from "../page/actions.js";
 import { paletteScript } from "../palette/index.js";
-import { accountScript } from "../page/account.js";
 import { shoutsScript } from "../page/shouts.js";
 import { menuScript } from "../page/menu.js";
 import { settingsMarkup } from "../../logic/settings/page.js";
 import { settingsPageScript } from "../../logic/settings/page.js";
 import { agentApprovalScript } from "../../logic/agent/approval.js";
-import { historyLoadingScript } from "../history.js";
+/**
+ * The repository's web address for the sidebar's GitHub link, read from package.json's repository field so the link
+ * never goes stale.
+ *
+ * @returns {string}
+ */
+function repository() {
+  const manifest = JSON.parse(readFileSync(new URL("../../../../../package.json", import.meta.url), 'utf8'));
+  const url = String(manifest.repository?.url || manifest.repository || '');
+  return url.replace(/^git\+/u, '').replace(/\.git$/u, '');
+}
 /**
  * The compatibility rows the cockpit draws from GET /api/v1/compat-cells (C7): one row per language, one cell per stage in
  * the feed's stage order, each cell carrying its outcome and the run id that recorded it.
@@ -167,40 +163,29 @@ function lifecycle() {
  * The Roadmap tab has its own address (N38): /roadmap on a host that serves the page there too,
  * which `paths` declares, and a #roadmap fragment anywhere else, such as a snapshot hosted under a
  * folder, where a path the host does not serve would leave a reload with nothing.
- * The hosted page at https://app.pullboard.dev passes hostedLocal (N26, #513): on this machine it reads the local view
- * and any linked relay boards through their own transports; local boards are writable, relay boards remain read-only.
- * On another device it uses the relay when relaySession says the request has a session, and otherwise explains how to
- * connect or sign in.
  *
  * @param {string} [key] - The session's secret.
- * @param {{snapshot?: boolean, readOnly?: boolean, requests?: boolean, transportModule?: string|null, apiBase?: string, apiHeaders?: Record<string, string>, stylesheet?: string, paths?: boolean, hostedLocal?: boolean, relaySession?: boolean, signIn?: string|null, hostedReleaseVersion?: string, hostedReleaseVersions?: string[]|null, costPrices?: Record<string, {freshInput?: number, cacheReadInput?: number, cacheWriteInput?: number, output?: number}>|null}} [options] - Served connection and assets, optional person requests over a read-only transport, host routes, a static page with event replay, or the hosted page that reads this machine's view first.
+ * @param {{snapshot?: boolean, readOnly?: boolean, apiBase?: string, apiHeaders?: Record<string, string>, stylesheet?: string, paths?: boolean, costPrices?: Record<string, {freshInput?: number, cacheReadInput?: number, cacheWriteInput?: number, output?: number}>|null}} [options] - Served connection and assets, host routes, or a static page with event replay.
  * @returns {string}
  */
-export function cockpitPage(key = '', { snapshot = false, readOnly = false, requests = false, transportModule = null, apiBase = '', apiHeaders = { 'x-pullboard-key': key }, stylesheet = null, paths = false, hostedLocal = false, relaySession = false, signIn = null, hostedReleaseVersion, hostedReleaseVersions = null, costPrices = null, milestoneDelta = null, commandPhrases, readFlow = null } = {}) {
+export function cockpitPage(key = '', { snapshot = false, readOnly = false, apiBase = '', apiHeaders = { 'x-pullboard-key': key }, stylesheet = null, paths = false, costPrices = null, milestoneDelta = null, commandPhrases, readFlow = null } = {}) {
   if (typeof commandPhrases !== 'function') throw new TypeError('the page needs its higher renderer to provide commandPhrases');
-  // Derive the current CLI inventory for every served, relay or exported page.
+  // Derive the current CLI inventory for every served or exported page.
   const COMMAND_SOURCE = 'pullboard (?:' + commandPhrases().join('|') + ')(?![\\w-])(?: (?:--?[\\w-]+|\\d+|#\\d+|"[^"\\n]*"|[A-Z][A-Z0-9_]*|[\\w-]*[\\/.:@][^\\s"]*|[a-z]+-\\d+)(?![\\w-]))*';
 
-  if (transportModule !== null && (typeof transportModule !== 'string' || !transportModule.trim())) throw new TypeError('transportModule must be a non-empty module URL or null');
-  const connection = JSON.stringify(transportModule ? { base: '', headers: {} } : { base: apiBase.replace(/\/$/, ''), headers: apiHeaders }).replace(/</g, '\\u003c');
-  const moduleOption = JSON.stringify(transportModule).replace(/</g, '\\u003c');
-  const requestMode = Boolean(readOnly && requests && !snapshot && transportModule);
-  // Cost is private native-session accounting; static exports, hosted pages and relay transports never expose it.
-  const privateCost = !snapshot && !readOnly && !transportModule && !hostedLocal && !requestMode;
+  const connection = JSON.stringify({ base: apiBase.replace(/\/$/, ''), headers: apiHeaders }).replace(/</g, '\\u003c');
+  // Cost is private native-session accounting; static exports and read-only pages never expose it.
+  const privateCost = !snapshot && !readOnly;
   const privateCostPrices = privateCost ? costPrices : null;
-  if (signIn !== null && (typeof signIn !== 'string' || !signIn.startsWith('/') || signIn.startsWith('//'))) throw new TypeError('signIn must be a path on the hosting site, or null');
-  const hostedOptions = JSON.stringify({ local: Boolean(hostedLocal) && !snapshot, relaySession: Boolean(relaySession), signIn }).replace(/</g, '\\u003c');
-  const releaseHosted = Boolean(hostedLocal) && !snapshot;
-  const releaseInfo = hostedReleaseInfo(hostedReleaseVersion, hostedReleaseVersions, releaseHosted);
-  const css = stylesheet ?? (snapshot ? 'view.css' : transportModule ? '/view.css' : '/view.css?k=' + encodeURIComponent(key));
+  const css = stylesheet ?? (snapshot ? 'view.css' : '/view.css?k=' + encodeURIComponent(key));
   const cssAttribute = css.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
   const firstRunCoordinate = commandPhrases().includes('coordinate');
-  const pageScope = { approveMessage, firstRunCoordinate, sharedRowHtml, activityWords, activityModel, activityHtml, activityFilters, activityFlow, activityPageHtml, activityTipHtml, activityStep, activityStart, activityRuntime, lifecycleChart, segmentedToggle, revealSegmentedChoices, dashboardModel, dashboardHtml, comparisonHtml, dashboardRuntime, releaseNotice, deriveMilestoneForecasts, milestoneForecast: milestoneDelta?.forecast ?? null, relayCauseMessage, startupFailureLine, STAR_KEY, applyStateDelta, expandItemSummaries, closePageDialog, connection, costPrices: privateCostPrices, costTabScript, drawHosted, hostedBrowser, hostedOptions, hostedReleaseDistance, hostedReleaseNote, homeCapacity, homeRules, hostedState, lifecycle, lifecycleEvent, lifecycleMove, moduleOption, openPageDialog, pageStartup, paths, personNeeds, privateCost, readOnly, releaseHosted, releaseInfo, requestMode, roadmapBlock, roadmapHeaders, roadmapSummary, sharingPresentation, snapshot, staleChip, tabValue, transportModule };
-  const repositoryAttribute = starRepository().replace(/[&<>"']/gu, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
-  const sections = { repositoryAttribute, cssAttribute, hostedLocal, snapshot, readOnly, requestMode, privateCost, hostedMarkup, signIn, settingsMarkup, starMarkup,
+  const pageScope = { approveMessage, firstRunCoordinate, sharedRowHtml, activityWords, activityModel, activityHtml, activityFilters, activityFlow, activityPageHtml, activityTipHtml, activityStep, activityStart, activityRuntime, lifecycleChart, segmentedToggle, revealSegmentedChoices, dashboardModel, dashboardHtml, comparisonHtml, dashboardRuntime, releaseNotice, deriveMilestoneForecasts, milestoneForecast: milestoneDelta?.forecast ?? null, applyStateDelta, expandItemSummaries, closePageDialog, connection, costPrices: privateCostPrices, costTabScript, homeCapacity, homeRules, lifecycle, lifecycleEvent, lifecycleMove, openPageDialog, paths, personNeeds, privateCost, readOnly, roadmapBlock, roadmapHeaders, roadmapSummary, snapshot, staleChip };
+  const repositoryAttribute = repository().replace(/[&<>"']/gu, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+  const sections = { repositoryAttribute, cssAttribute, snapshot, readOnly, privateCost, settingsMarkup,
     pageScope, pageScriptPart1, pageScriptPart2, pageScriptPart3, COMMAND_SOURCE, groupActivityModel, groupNeedsHtml, groupEventHtml,
     milestoneRowHtml, readMilestoneModel, roadmapRemainingCount, roadmapCardsHtml, releaseNotice, pageRenderScript, settingsPageScript,
-    flowPanel: snapshot ? '' : flowHomePanel(readFlow), agentApprovalScript, pageScriptPart4, historyLoadingScript, paletteScript, accountScript, shoutsScript, menuScript, compatScript };
+    flowPanel: snapshot ? '' : flowHomePanel(readFlow), agentApprovalScript, pageScriptPart4, paletteScript, shoutsScript, menuScript, compatScript };
   return cockpitMarkup(sections) + cockpitLive(sections) + cockpitReplay(sections) + cockpitSidebar(sections) + cockpitProjectMenu()
     + cockpitRoadmap(sections) + cockpitProse(sections);
 }

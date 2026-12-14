@@ -151,10 +151,16 @@ export function seatHoldsWork(board, seatId, items = store.listItems(board)) {
     || item.item_status === 'submitted' && store.reviewHolder(board, item) === seatId);
 }
 
-/** Every live seat this machine runs on the board: its worktree is here and its local heartbeat is live. */
+/**
+ * Every live seat this machine runs on the board: its worktree is here, its local heartbeat is live, and its agent
+ * has not exited. Why: a seat whose session the board recorded as exited, holding no work, has no live agent to
+ * charge against the budget, even while its last heartbeat is recent (#50).
+ */
 export function liveLocalSeats(board) {
+  const items = store.listItems(board);
   return withLocalSeatPresence(board, store.listAgents(board))
     .filter(seat => seat.agent_id !== COORDINATOR && seat.presence === 'live' && fileSystemAdapter().exists(seat.agent_path))
+    .filter(seat => !exitedSession(board, seat.agent_id) || seatHoldsWork(board, seat.agent_id, items))
     .map(seat => seat.agent_id);
 }
 
@@ -201,10 +207,12 @@ export function observeWorkers(board, { lane, managed, inactive = [], route = 's
  *
  * - Every unobserved interval is charged in full wall time for every seat live at either end of it; nothing is
  *   capped. A seat seen at only one end may have run throughout, so it is charged too.
- * - With no record for this window (a first run, or a deleted ledger), the seats live now are charged from the
- *   window's start, since nothing proves when they began.
- * - A sample from an earlier window charges its seats from this window's start; one from a later window, or a
- *   clock that moved backwards, marks the window spent and launches nothing until the next window, naming why.
+ * - The first sample in a window (a first run, a deleted ledger, or a record from an earlier window) charges
+ *   nothing: use is charged from the sample time on. Why: a presence heartbeat proves a seat was live up to ten
+ *   minutes ago, not since the window began; charging every such seat from the window's start spent a whole day's
+ *   budget on seats long finished (#50). Every later interval is charged in full as above.
+ * - A record from a later window, or a clock that moved backwards, marks the window spent and launches nothing
+ *   until the next window, naming why.
  * - A ledger that cannot be read, or that holds anything but a valid record, refuses rather than granting a
  *   fresh budget.
  */
@@ -214,12 +222,12 @@ export function workerLedger(file = join(machineHome(), 'workers-usage.json')) {
     if (!fileSystemAdapter().exists(file)) return null;
     let value;
     try { value = JSON.parse(fileSystemAdapter().readFile(file)); }
-    catch (error) { throw new Refused('BAD_MACHINE_SETTINGS', `the worker ledger ${file} is unreadable (${error.message}); restore it, or remove it knowingly: a missing ledger charges every live seat from the window's start`); }
+    catch (error) { throw new Refused('BAD_MACHINE_SETTINGS', `the worker ledger ${file} is unreadable (${error.message}); restore it, or remove it knowingly: a missing ledger forgets this window's use and charges from the next sample on`); }
     if (value && typeof value === 'object' && value.spend === undefined && typeof value.usedHours === 'number') { value.spend = value.usedHours; delete value.usedHours; }
     if (!value || !['day', 'week'].includes(value.window) || !Number.isSafeInteger(value.start) || !Number.isSafeInteger(value.sampledAt)
       || !(typeof value.spend === 'number' && value.spend >= 0) || !Array.isArray(value.seats) || value.seats.some(id => typeof id !== 'string')
       || !(value.spent === null || typeof value.spent === 'string')) {
-      throw new Refused('BAD_MACHINE_SETTINGS', `the worker ledger ${file} is not a valid record; restore it, or remove it knowingly: a missing ledger charges every live seat from the window's start`);
+      throw new Refused('BAD_MACHINE_SETTINGS', `the worker ledger ${file} is not a valid record; restore it, or remove it knowingly: a missing ledger forgets this window's use and charges from the next sample on`);
     }
     return value;
   }
@@ -243,13 +251,9 @@ export function workerLedger(file = join(machineHome(), 'workers-usage.json')) {
       else spend += new Set([...value.seats, ...seats]).size * price * (now - value.sampledAt) / HOUR;
     } else if (value && value.window === window && value.start > start) {
       spent = `the ledger's window starts ${new Date(value.start).toISOString()}, after this clock's ${new Date(start).toISOString()}; the clock moved backwards, so the budget is treated as spent`;
-    } else if (value && value.window === window && value.sampledAt <= now) {
-      // The last sample is from an earlier window: its seats and this sample's may have run since this window began.
-      spend = new Set([...value.seats, ...seats]).size * price * (now - Math.max(start, value.sampledAt)) / HOUR;
     } else {
-      // No record for this window: nothing proves when the seats live now began.
-      spend = seats.length * price * (now - start) / HOUR;
-      if (value && value.window === window) spent = `the ledger's last sample ${new Date(value.sampledAt).toISOString()} is after this clock's ${new Date(now).toISOString()}; the clock moved backwards, so the budget is treated as spent`;
+      // The first sample in this window (no record, or one from an earlier window): charging starts at this sample.
+      if (value && value.window === window && value.sampledAt > now) spent = `the ledger's last sample ${new Date(value.sampledAt).toISOString()} is after this clock's ${new Date(now).toISOString()}; the clock moved backwards, so the budget is treated as spent`;
     }
     const next = { window, start, spend, sampledAt: Math.max(now, value?.window === window && value.start === start ? value.sampledAt : now), seats: [...new Set(seats)], spent };
     fileSystemAdapter().mkdir(dirname(file), { recursive: true });
@@ -258,6 +262,28 @@ export function workerLedger(file = join(machineHome(), 'workers-usage.json')) {
     return { ...next, spend: spent ? Infinity : spend };
   }
   return { read, record };
+}
+
+/** The worktree prompt's scope sentence: `Work only in <root>, and start every command with cd <root> &&`. */
+const WORKTREE_SCOPE = /Work only in (.+?), and start every command with (.+? &&)/u;
+
+/**
+ * The PULLBOARD_PROMPT a scaled worker starts with: its worktree prompt, scoped to the worktree and the item folders
+ * Pullboard gives it, then how to take work.
+ * Why: `next --take` hands each build to an item folder beside the worktree (`<worktree>-item-N`); a prompt that
+ * says "work only in <worktree>" makes a careful agent release every item it takes (#50).
+ *
+ * @param {string} prompt - The prompt worktree creation returned for the seat.
+ * @param {string} path - The seat's worktree.
+ * @param {string} route - The route the seat joined on.
+ * @returns {string}
+ */
+export function scaledWorkerPrompt(prompt, path, route) {
+  const scope = (root, cd) => `Work only in ${root} and the item folders Pullboard gives you (${root}-item-N): build and commit each item you take in the item folder pullboard next names, and start every other command with ${cd}`;
+  const scoped = WORKTREE_SCOPE.test(prompt)
+    ? prompt.replace(WORKTREE_SCOPE, (_match, root, cd) => scope(root, cd))
+    : `${prompt}\n${scope(path, `cd ${path} &&`)}`;
+  return `${scoped}\nThis seat is already joined on --route ${route}; keep that route on any join. Take work with pullboard next --take until it has nothing for you, then stop.`;
 }
 
 /** The line the supervisor prints for each cycle, naming what limits the count. */
@@ -282,7 +308,7 @@ export function scaleLine(plan) {
 export async function scaleWorkers(io, values, deps) {
   const ctx = deps.context(io);
   if (!ctx.info.isMain) throw new Refused('SCALE_FROM_MAIN', 'run pullboard run --scale from the main checkout; it makes and joins each worker worktree itself');
-  const budget = deps.workerBudget();
+  let budget = deps.workerBudget();
   if (!budget || !budget.spend) throw new Refused('WORKER_BUDGET_UNSET', 'set the spend per day this machine may use first: pullboard settings workers.budget 40/day');
   const lane = values.lane;
   if (values.route !== undefined && !store.ROUTES.includes(values.route)) throw new Refused('BAD_ROUTE', 'choose --route light, mid or strong before launching workers');
@@ -344,7 +370,7 @@ export async function scaleWorkers(io, values, deps) {
       const entry = { child: null, seat };
       running.set(seat.id, entry);
       const env = { ...environmentAdapter().all(), PULLBOARD_SEAT: seat.id, PULLBOARD_ROUTE: seatRoute, PULLBOARD_MODEL: model,
-        PULLBOARD_PROMPT: `${seat.prompt}\nThis seat is already joined on --route ${seatRoute}; keep that route on any join. Take work with pullboard next --take until it has nothing for you, then stop.` };
+        PULLBOARD_PROMPT: scaledWorkerPrompt(seat.prompt, seat.path, seatRoute) };
       /** Reap exactly this launch once; an old child can never remove a newer incarnation of its seat. */
       const finished = error => {
         if (running.get(seat.id) !== entry) return;
@@ -362,6 +388,18 @@ export async function scaleWorkers(io, values, deps) {
   };
   for (let cycle = 0; cycle < cycles; cycle += 1) {
     if (cycle) await sleep(every * 1000);
+    if (cycle) budget = rereadBudget(io, budget, deps.workerBudget());
+    try { await superviseCycle(); }
+    catch (error) {
+      // A busy board is ordinary load; the cycle's step is safe to repeat, so the next cycle retries it (#50).
+      if (error?.code !== 'BOARD_BUSY') throw error;
+      io.err?.(`workers: skipped this cycle, the board was busy; the next cycle runs in ${every}s (${error.message})`);
+    }
+  }
+  return 0;
+
+  /** One supervisor cycle: retire handed-off seats, observe and charge, trim spare worktrees, then scale. */
+  async function superviseCycle() {
     for (const [id, entry] of running) {
       const handedOff = deps.withBoard(ctx, board => Boolean(exitedSession(board, id)) && !seatHoldsWork(board, id));
       if (handedOff && running.get(id) === entry && entry.child?.exitCode === null && entry.child?.signalCode === null) {
@@ -380,5 +418,21 @@ export async function scaleWorkers(io, values, deps) {
     }
     io.say(scaleLine(await scaleCycle({ ...ports, observe: () => observed })));
   }
-  return 0;
+}
+
+/**
+ * The budget for the next cycle, read again from settings so a `workers.budget` change takes effect without a
+ * restart (#50); an unset budget is a spend of 0, so the supervisor launches nothing until one is set.
+ *
+ * @param {any} io
+ * @param {{ spend: number, window: string }} current - The budget the last cycle used.
+ * @param {{ spend: number, window: string } | null | undefined} latest - What settings say now.
+ * @returns {{ spend: number, window: string }}
+ */
+function rereadBudget(io, current, latest) {
+  const next = latest && latest.spend >= 0 && ['day', 'week'].includes(latest.window) ? latest : { spend: 0, window: current.window };
+  if (next.spend !== current.spend || next.window !== current.window) {
+    io.say(`workers.budget is now ${next.spend}/${next.window}${latest ? '' : ' (unset: no new seats launch until it is set)'}; this cycle uses it`);
+  }
+  return next;
 }

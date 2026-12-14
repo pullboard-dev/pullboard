@@ -295,7 +295,10 @@ export function nextFor(board, options) {
     const hasDifferentFamily = (entry) => familiesDiffer(board, family, builderFamily(entry));
     // slices.composeLanding (off unless a project turns it on): a submitted slice is never offered, and its submitted parent only once no slice child is still open or claimed [C7,#11320].
     const composed = composeLanding ? composeLandingReview(board) : null;
-    const unrelated = items.filter((entry) => entry.item_status === 'submitted' && entry.item_built_by !== agentId && !skipIds.includes(entry.item_id) && !composed?.has(entry.item_id));
+    // A submitted item a decision holds for the person waits for that answer, so no review of it is offered [B27,C7,GitHub #44].
+    const decisionHeld = decisionHeldIds(board);
+    const unrelated = items.filter((entry) => entry.item_status === 'submitted' && entry.item_built_by !== agentId && !skipIds.includes(entry.item_id) && !composed?.has(entry.item_id)
+      && !(entry.item_hold_reason && decisionHeld.has(entry.item_id)));
     const enabled = (board.executionEngineVersion ?? ENGINE_VERSION) >= REVIEW_FAMILY_RELAX_ENGINE;
     // One selection shares its queue reads; authoritative reservations derive their witness afresh.
     const relaxationCache = new Map();
@@ -555,6 +558,16 @@ export function greenReviewFor(board, who) {
     if (reviewHolder(board, item) || !greenAtHead(board, item)) skip.add(item.item_id);
   }
   return nextFor(board, { ...who, verify: true, priority: [], skipIds: [...skip] }).item ?? null;
+}
+
+/**
+ * The items a decision holds for the person: one decision_hold:<id> row each, read as a key range on the primary key.
+ * Why a range and not every held item: a hold left on a submitted item before decisions could hold items keeps the
+ * review it always had [B27,C7,GitHub #44].
+ */
+function decisionHeldIds(board) {
+  return new Set(board.db.prepare("SELECT meta_key FROM board_meta WHERE meta_key >= 'decision_hold:' AND meta_key < 'decision_hold;'").all()
+    .map(row => Number(row.meta_key.slice('decision_hold:'.length))));
 }
 
 /** Infrastructure stops whose candidate waits only on the machine: a spent runner or a gate worker that died (#3325). */

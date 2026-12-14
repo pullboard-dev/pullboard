@@ -1,0 +1,44 @@
+{
+  "store.io-board-submit.gate-tick-notes-append": {
+    "proves": {
+      "specs": [
+        "C7",
+        "V4"
+      ],
+      "claim": "gateTickNotes appends a gate-run tick note for each [test] clause whose named file the gate ran green"
+    },
+    "why": "Without this test, a regression where gateTickNotes appends a gate-run tick note for each [test] clause whose named file the gate ran green would pass unnoticed.",
+    "kind": "cell unit",
+    "inputs": [
+      "packages/store/index.js"
+    ]
+  },
+  "store.io-board-submit.gate-tick-notes-unproved": {
+    "proves": {
+      "specs": [
+        "C7",
+        "V4"
+      ],
+      "claim": "gateTickNotes appends no note for a clause whose named file ran red, was skipped or did not run"
+    },
+    "why": "Without this test, a regression where gateTickNotes appends no note for a clause whose named file ran red, was skipped or did not run would pass unnoticed.",
+    "kind": "cell unit",
+    "inputs": [
+      "packages/store/index.js"
+    ]
+  },
+  "store.io-board-submit.inspection-notes-unchanged": {
+    "proves": {
+      "specs": [
+        "C7",
+        "V4"
+      ],
+      "claim": "clauseInspectionNotes on a green submission appends the same gate tick notes before its inspection summary"
+    },
+    "why": "Without this test, a regression where clauseInspectionNotes on a green submission appends the same gate tick notes before its inspection summary would pass unnoticed.",
+    "kind": "cell unit",
+    "inputs": [
+      "packages/store/index.js"
+    ]
+  }
+}

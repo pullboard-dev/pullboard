@@ -11,6 +11,7 @@ import { itemFolderIdentity } from '../item/folder.js';
 import { itemFolderPath } from '../item/folder/identity.js';
 import { seatRoot } from '../item/folder/identity.js';
 import { writeItemMarker } from '../item/folder/identity.js';
+import { refuseSeatFolderSubmit } from '../submit/seat-folder.js';
 import { pushHostedItemBranch } from '../../../../../packages/runners/index.js';
 import { checkoutBranch } from '../../../../../packages/git/index.js';
 import { heartbeatCommand } from '../presence.js';
@@ -73,7 +74,6 @@ import {
   COORDINATOR,
 } from '../../../../../packages/config/index.js';
 import {
-  contains,
   git,
   headCommit,
   isClean,
@@ -92,9 +92,6 @@ import {
 import {
   Refused,
 } from '../../../../../packages/kernel/index.js';
-import {
-  relayRecovered,
-} from '../../../../../packages/link/index.js';
 import { requireRedSubmitProgress } from '../submit/red-progress.js';
 import { restoreMergedHead } from '../submit/red-progress.js';
 import { refuseHeldElsewhere } from '../../../../../packages/seats/index.js';
@@ -138,7 +135,6 @@ import { resourceAgent } from '../board/access.js';
 import { recordBaseRunsForSubmit } from '../submit/clause-base.js';
 import { recordMainComparison } from '../../../../../packages/flakes/index.js';
 import { actOn } from '../entry.js';
-import { recordedRecovery } from '../../../../../packages/state/index.js';
 import { topUpClaims } from '../next.js';
 import { mainRedBaselinesToRetake } from '../../../../../packages/store/index.js';
 import { mainRedItemCases } from '../../../../../packages/store/index.js';
@@ -254,34 +250,8 @@ export async function submitHere(ctx, id, infra, companionInput = null) {
   const inspectClauses = submitVerify.inspectClauses === true;
   const failBefore = submitVerify.failBefore === true;
   const folderTicks = submitVerify.folderTicks === true, titleTicks = submitVerify.titleTicks === true, gateFilesOf = item => gateTestFiles(root, item, { folderTicks, titleTicks }); // verify.folderTicks (#8847), verify.titleTicks (#8880) [C7]
-  const recovered = relayRecovered(root, {}, ctx.io);
-  if (recovered?.operation === 'submit' && recovered.args[0] === id) {
-    const preflight = withBoard(ctx, (board) => {
-      const me = whoAmI(ctx, board);
-      if (recovered.args[1]?.agentId !== me.id) return null;
-      if (recordedRecovery(board, recovered)) return { me, recorded: true };
-      const item = store.getItem(board, id);
-      const trunk = requireTrunkMerge(root, recovered.args[1].commit);
-      requireKernelApproval(board, { root, base: trunk.commit, commit: recovered.args[1].commit, item: id });
-      if (barReadySetting(board).enabled && (recovered.args[1].policyCommit !== trunk.commit || !contains(root, trunk.commit, recovered.args[1].commit))) {
-        throw new Refused('MAIN_NOT_COMPOSED', 'the unrecorded recovered submission has no proof for current main; run pullboard inbox to synchronize its original receipt, or ask the coordinator to resolve the pending move before a fresh submit; the original request is retained');
-      }
-      refuseUnsubmittableStack(root, board, item, recovered.args[1].commit, trunk);
-      return { me, recorded: false };
-    });
-    if (preflight) {
-      await withBoard(ctx, async (board) => await ordered(ctx, board, 'submit', recovered.args));
-      return reportSubmission(ctx, id, recovered.args[1].commit,
-        { green: true, report: 'recovered the original submission; its gate ran before the original send' });
-    }
-  }
-  // A pulled submit's own move is its gate-offer note; a lost reply to it is answered with the job it already offered [C7,H16].
-  if (recovered?.operation === 'appendFact' && recovered.args[0] === id) {
-    const offered = await (await import('../submit/pull.js')).recoverOfferedGate(ctx, id, recovered);
-    if (offered !== null) return offered;
-  }
-  // With submit.recoverFromJobRow on and no note held, the gate job row this seat offered answers instead [C7,#9825].
-  if (!recovered && recoverFromJobRow()) {
+  // With submit.recoverFromJobRow on, the gate job row this seat offered answers instead of a fresh offer [C7,#9825].
+  if (recoverFromJobRow()) {
     const offered = await (await import('../submit/pull.js')).recoverOfferedGateFromJobRow(ctx, id);
     if (offered !== null) return offered;
   }
@@ -315,6 +285,8 @@ export async function submitHere(ctx, id, infra, companionInput = null) {
     if (folder && folder.item !== id) throw new Refused('NOT_YOURS', `this folder belongs to item #${folder.item}; submit that item from here`);
     if (!isSubmitHandoffWorker(ctx) && !folder) refuseHeldElsewhere(ctx.info, store.listAgents(board), item, 'submit', agentSessionDigest);
     if (item.item_status !== 'claimed' || item.item_owner !== me.id) throw new Refused('NOT_YOURS', 'claim this item before submitting it');
+    // Run in the seat's own checkout while the item folder holds other work, submit would gate the seat's HEAD (#63) [B5].
+    if (!isSubmitHandoffWorker(ctx) && !folder) refuseSeatFolderSubmit(ctx.info.root, seatRoot(ctx, board, me), id);
     if (!isSubmitHandoffWorker(ctx)) heartbeatCommand(ctx.io, { ctx, board });
     const reviewMode = dryRunReviewMode(board);
     const reviewArm = dryRunReviewArm(reviewMode, id);
@@ -565,7 +537,7 @@ export async function submitHere(ctx, id, infra, companionInput = null) {
   // A reminder never stops a submit: a handled reference this change leaves unacknowledged in the changelog is named (point 20) [C7].
   for (const reminder of submitReferenceReminders(root, held, commit)) ctx.io.err(reminder);
   const queueStart = Date.now();
-  const queued = await (await import('../submit/pull.js')).offerSubmitGate(ctx, { held, me, commit, trunk, main: acceptedMain, claimHead, files: filesSince(root, id, claimHead, commit), requireComposition, authorize: remoteAuthorization ? authorizationRequest() : null, full: Boolean(regenerated || regeneratedFrom), companion, infra: infraRecord, composed: mainMerge?.composed && mainMerge.commit === commit ? { main: acceptedMain.commit, head: mainMerge.source, tree: mainMerge.tree } : null }, { frozenCheck, policyAt, listItems: store.listItems, pairPrefix });
+  const queued = await (await import('../submit/pull.js')).offerSubmitGate(ctx, { held, me, commit, trunk, main: acceptedMain, claimHead, files: filesSince(root, id, claimHead, commit), requireComposition, authorize: remoteAuthorization ? authorizationRequest() : null, full: Boolean(regenerated || regeneratedFrom), companion, infra: infraRecord, composed: mainMerge?.composed && mainMerge.commit === commit ? { main: acceptedMain.commit, head: mainMerge.source, tree: mainMerge.tree } : null, composeOnRunner }, { frozenCheck, policyAt, listItems: store.listItems, pairPrefix });
   submitMark('queueing', queueStart);
   return queued;
 }

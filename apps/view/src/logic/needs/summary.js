@@ -15,14 +15,12 @@ import {
   sentinelDraftNeeds,
   sentinels,
 } from '../../../../../packages/store/index.js';
-import { relayCanaryNeeds } from '../../../../../packages/link/index.js';
 import { milestoneFocus } from '../../../../../packages/roadmap/index.js';
 
 /**
  * Keep status obligations; reuse its same-call seats and doctrine, otherwise read them freshly.
- * Why: the passkey decision is injected (`(board, record) => boolean`), so this file never imports the person package [N26].
  */
-export function personNeedsSummaryWith(root, { board, config, agents, doctrine }, verifiedPasskeyRowDecision) {
+export function personNeedsSummaryWith(root, { board, config, agents, doctrine }) {
   const spec = loadSpec(root, config);
   const focus = milestoneFocus(board, { milestones: store.milestones });
   const rows = projectRowDecisions(store.rowDecisions(board), { root, spec: spec.rows, practice: (doctrine ?? loadDoctrine(root, config)).rows });
@@ -33,9 +31,8 @@ export function personNeedsSummaryWith(root, { board, config, agents, doctrine }
     decisions: store.openDecisions(board, store.PERSON), holds: store.laneHolds(board),
     agents: (agents ?? store.listAgents(board)).map(agent => ({ ...agent, displayName: displayAgentName(agent, config.agents.names) })),
     rigorDrafts: rigorDraftNeeds(rows, store.rowDrafts(board), store.rowDecisions(board)), sentinelDrafts: sentinelDraftNeeds(sentinels(board)), blocks: recentBlocks(repoInfo(root).commonDir, board),
-  }, specApprovalState(root, { board, config, spec }, { store, verifiedPasskeyRowDecision }));
-  const relayHealthAlerts = relayCanaryNeeds(root);
-  return { ...projected, relayHealthAlerts, needs: [...projected.needs, ...relayHealthAlerts] };
+  }, specApprovalState(root, { board, config, spec }, { store }));
+  return projected;
 }
 
 /** The person's blocks from the last day, by the board's clock, for Rulings [C6]. */

@@ -8,7 +8,7 @@ export function agentApprovalScript() {
 const agentApprovalActionsHtml = (${agentApprovalActionsHtml.toString()});
 /** Supply browser authority explicitly before rendering the snapshot's advertised actions. */
 function agentApprovalActions(row, detail = false) {
-  return agentApprovalActionsHtml(row, { person: !snapshot && (!readOnly || requests), detail });
+  return agentApprovalActionsHtml(row, { person: !snapshot && !readOnly, detail });
 }
 /** Show Git provenance plainly without treating a Git author as a confirmed person. */
 function agentApprovalAttribution(approval) {

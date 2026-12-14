@@ -56,7 +56,8 @@ test('cli.journeys-spec-behind.spec-check-names-merge-main-when: spec check name
     writeFileSync(path, previous);
     const head = box.git(box.web, 'rev-parse', 'HEAD');
     const checked = await box.runIn(box.web, 'spec', 'check');
-    assert.equal(checked.code, 1, checked.err || checked.out);
+    // A commit citing a row the spec never had is history that cannot be rewritten: it warns, it does not fail (d0770b0bf1b) [S8].
+    assert.equal(checked.code, onMain ? 1 : 0, checked.err || checked.out);
     if (onMain) {
       assert.match(checked.out, /G3 error:.*git merge main/u, 'main-only cited row must name git merge main');
       assert.doesNotMatch(checked.out, /G3 error:.*add it as a retired row/u);
@@ -64,7 +65,8 @@ test('cli.journeys-spec-behind.spec-check-names-merge-main-when: spec check name
       const repaired = await box.runIn(box.web, 'spec', 'check');
       assert.equal(repaired.code, 0, repaired.err || repaired.out);
     } else {
-      assert.match(checked.out, /X9 error:.*never committed.*add it as a retired row/u);
+      assert.match(checked.out, /X9 warning: commit \w+ cites it, but it was never in the spec; history keeps the citation/u);
+      assert.doesNotMatch(checked.out, /X9 error:/u);
       assert.doesNotMatch(checked.out, /git merge main/u);
       assert.equal(box.git(box.web, 'rev-parse', 'HEAD'), head, 'checking never mutates the worktree');
     }

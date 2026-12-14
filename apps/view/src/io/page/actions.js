@@ -1,5 +1,5 @@
 /**
- * Part 4 of the hosted page's script, verbatim from apps/cli/src/io/cockpit.js lines 2886-3996 (#745): its
+ * Part 4 of the page's script, verbatim from apps/cli/src/io/cockpit.js lines 2886-3996 (#745): its
  * text is what the page served before the split, with the values its ${} expressions read passed in as scope.
  *
  * @param {Record<string, any>} scope - The values cockpitPage passes for the names this part interpolates.
@@ -17,7 +17,7 @@ return `function showTab() {
   if (view.tab === 'settings') void showSettings();
 }
 
-/** Read the selected repo, tab and detail from a path or the hosted page's fragment. */
+/** Read the selected repo, tab and detail from a path or the page's fragment. */
 function placeAtAddress(page = data) {
   const tabs = ['progress', 'dashboard', 'home', 'items', 'shouts', 'spec', 'doctrine', 'activity', 'pipeline', 'roadmap', 'settings', ...(privateCost ? ['cost'] : [])];
   const hash = location.hash || '';
@@ -35,7 +35,7 @@ function placeAtAddress(page = data) {
   const named = (repo || group) && (tabs.includes(parts[1]) || parts[1] === 'home');
   const root = named ? repo?.root || group.key : null;
   if (named) parts.shift();
-  const requested = tabs.includes(parts[0]) || parts[0] === 'home' ? parts.shift() : (!path && !addressReady && startupTabMigration) || (!path && transportModule && globalThis.history?.state?.tab) || landingTab(page);
+  const requested = tabs.includes(parts[0]) || parts[0] === 'home' ? parts.shift() : (!path && !addressReady && startupTabMigration) || landingTab(page);
   // Home and the retired Progress page are Dashboard's old addresses.
   const tab = requested === 'home' || requested === 'progress' ? 'dashboard' : requested;
   return { root, tab, detail: parts[0] ?? null, query };
@@ -95,7 +95,6 @@ function address(push = true) {
   if (!push && routed && location.hash && !['#roadmap', '#items/pipeline'].includes(location.hash)) href += location.hash;
   try {
     if (push && href !== location.pathname + location.search + (location.hash || '')) history.pushState(state, '', href);
-    else if (transportModule && !location.hash && ['dashboard', 'items'].includes(view.tab) && view.addressDetail === null) history.replaceState(state, ''); // a transport page keeps its clean address on the landing tabs, as a snapshot does
     else history.replaceState(state, '', href);
   } catch { /* A host that refuses history changes still shows the selected place. */ }
 }
@@ -172,7 +171,7 @@ function drawPageControls() {
   const slot = $('page-controls');
   if (!slot) return;
   const html = pageControlsHtml({ tab: view.tab, state: view.state, lane: view.lane, lanes: view.itemLanes || [], itemsView: view.itemsView, shouts: view.shoutFilter || 'all', questions: view.shoutQuestions, shoutCounts: view.shoutCounts,
-    shipped: view.roadmapOpen.get(JSON.stringify([view.root, 'shipped'])) === true, by: view.activityBy || null, people: view.activityPeople || [], activity: view.activityFilter || 'all', counts: view.activityCounts || null, costWindow: view.costWindow ?? '7d', win: view.activityWin || 24, window: view.pipelineWindow || '1h', writable: !snapshot && (!readOnly || requests) });
+    shipped: view.roadmapOpen.get(JSON.stringify([view.root, 'shipped'])) === true, by: view.activityBy || null, people: view.activityPeople || [], activity: view.activityFilter || 'all', counts: view.activityCounts || null, costWindow: view.costWindow ?? '7d', win: view.activityWin || 24, window: view.pipelineWindow || '1h', writable: !snapshot && !readOnly });
   const focused = document.activeElement?.closest?.('#page-controls') ? document.activeElement.dataset.pageCtl : null;
   if (slot.innerHTML !== html) slot.innerHTML = html;
   if (focused) slot.querySelector('[data-page-ctl="' + focused + '"]')?.focus({ preventScroll: true });
@@ -218,11 +217,6 @@ function fromAddress(event) {
   if (!data) return;
   // Back and Forward close Approve all's confirmation and the decline dialog without recording, wherever they lead.
   leaveDialogs();
-  // The configured relay transport owns pairing fragments and removes their secrets itself.
-  if (transportModule) {
-    const pairing = new URLSearchParams((location.hash || '').slice(1));
-    if (['board', 'key', 'device'].some((name) => pairing.has(name))) return;
-  }
   if (snapshot) {
     const kept = event?.state || {};
     const place = location.hash ? placeAtAddress() : { root: null, tab: kept.tab || landingTab(), detail: kept.detail ?? null };
@@ -281,7 +275,7 @@ function warmTabs() {
   if (item) detailOf(p, item, 'ahead');
 }
 
-/** Fetch one old shout through the same public read API used by local and relay views. */
+/** Fetch one old shout through the board's public read API. */
 async function loadAddressedShout() {
   if (!data?.project || view.tab !== 'shouts' || view.shout === null || data.root !== view.root) return;
   const root = view.root, id = view.shout, key = JSON.stringify([root, id]);
@@ -293,9 +287,7 @@ async function loadAddressedShout() {
     entry.shout = reply.shout;
   } catch (error) {
     const message = String(error.message || error);
-    entry.error = relayProject(root) && !message.includes('NO_SHOUT')
-      ? 'This shout is older than the relay holds. Open its address in the local project view.'
-      : 'No shout #' + id + ' exists here. ' + message;
+    entry.error = 'No shout #' + id + ' exists here. ' + message;
   }
   if (view.root === root && view.shout === id && view.tab === 'shouts') render();
 }
@@ -520,12 +512,7 @@ async function code(ref, before) {
   if (!c.open || c.lines) return;
   c.error = null;
   if (snapshot) {
-    c.error = 'Source code is not included in this relay snapshot; open the reference in the local project view.';
-    render();
-    return;
-  }
-  if (relayProject(view.root)) {
-    c.error = 'Source code is unavailable in a relay view; open this reference in the local project view.';
+    c.error = 'Source code is not included in this snapshot; open the reference in the local project view.';
     render();
     return;
   }
@@ -544,7 +531,6 @@ async function showAllCode(ref, before) {
   const c = view.code[root + '\\n' + before + '\\n' + ref];
   const parts = codeReferenceParts(ref);
   if (!c || c.allLoading) return;
-  if (relayProject(root)) { c.error = 'Source code is unavailable in a relay view; open this reference in the local project view.'; render(); return; }
   if (!parts) { c.error = 'Code reference has an invalid path, range or commit SHA.'; render(); return; }
   c.error = null;
   c.allLoading = true;
@@ -616,7 +602,7 @@ function pageMove(command, args = {}) {
   throw new Error('No view action ' + String(command) + '; choose add, shout, answer, hold or release.');
 }
 
-/** Describe an API-confirmed move without exposing its transport document in the page. */
+/** Describe an API-confirmed move without exposing its move document in the page. */
 function moveMessage(move, result) {
   if (move.verb === 'add') return 'added #' + result.item.item_id;
   if (move.verb === 'shout') return 'shouted to ' + move.args.to;
@@ -635,7 +621,7 @@ function moveMessage(move, result) {
  */
 /** Keep sentinel controls identical on the full list and Dashboard, including the reviewed digest. */
 function sentinelDraftActions(row) {
-  const canDecide = !snapshot && (!readOnly || requests);
+  const canDecide = !snapshot && !readOnly;
   return canDecide ? '<div class="sentinel-decision-actions actions"><button class="approve-row" data-sentinel-decision="approve" data-sentinel-name="' + esc(row.ref) + '" data-sentinel-digest="' + esc(row.digest) + '" type="button">Approve</button><button class="decline-row" data-sentinel-decision="decline" data-sentinel-name="' + esc(row.ref) + '" data-sentinel-digest="' + esc(row.digest) + '" type="button">Decline</button></div>' : '';
 }
 
@@ -699,7 +685,7 @@ function closeDecline(left = false) {
  */
 /** Confirm only the advertised approval rows captured by the clicked full-list control. */
 function askConfirmNeeds(value, anchor) {
-  if (snapshot || readOnly && !requests) return;
+  if (snapshot || readOnly) return;
   const ids = value.split(' ').filter(Boolean);
   const allowed = new Set(personNeeds(data.project).filter(row => row.kind==='agent-approved' && row.actions?.some(action => action.verb==='spec-approve' && action.args?.ids===row.id)).map(row => row.id));
   if (!ids.length || new Set(ids).size!==ids.length || !ids.every(id => allowed.has(id))) { render(); return; }
@@ -766,8 +752,7 @@ function trapFocus(event) {
  * goes to the board by its qualified id, doctrine:D1, as the command line names it (pullboard spec approve doctrine:D1).
  */
 async function decideRow(kind, command, args, anchor) {
-  if (snapshot || (readOnly && !requests)) return false;
-  const requestMode = requests;
+  if (snapshot || readOnly) return false;
   const root = view.root, scroll = window.scrollY;
   const ids = String(args.ids).split(/\\s+/);
   const prefix = kind + ':';
@@ -777,16 +762,12 @@ async function decideRow(kind, command, args, anchor) {
   const feedback = { kind, root, id: ids[0], next, from: anchor?.closest('#' + kind + '-detail') ? 'detail' : 'list', tone: '', text: 'Recording decision…' };
   view.specFeedback = feedback;
   render();
-  // A waiting request keeps its row; let browser anchoring follow growth above it.
-  if (!requestMode) window.scrollTo({ top: scroll, behavior: 'instant' });
+  window.scrollTo({ top: scroll, behavior: 'instant' });
   try {
     const move = pageMove(command, kind === 'doctrine' ? { ...args, ids: ids.map((id) => 'doctrine:' + id).join(' ') } : args);
-    const result = requestMode ? await sendPersonRequest(root, move.body) : await api(boardPath(root) + '/moves', move.body);
-    const request = requestMode && result?.result?.request;
-    if (requestMode && (!request?.id || !['waiting', 'done', 'refused'].includes(request.status))) throw new Error('The request did not include its status; refresh the board to check it.');
-    feedback.tone = requestMode ? request.status === 'done' ? 'ok' : request.status === 'refused' ? 'no' : '' : 'ok';
-    feedback.text = requestMode ? requestNotice(request) : moveMessage(move.body, result.result);
-    if (requestMode) { feedback.requestId = request.id; feedback.status = request.status; }
+    const result = await api(boardPath(root) + '/moves', move.body);
+    feedback.tone = 'ok';
+    feedback.text = moveMessage(move.body, result.result);
     // Decided from the list, the pick moves on to the next row before the board redraws without the decided one, so
     // the next key decides that one.
     if (feedback.from === 'list' && feedback.tone !== 'no' && next && view.row[kind] === ids[0] && root === view.root) view.row[kind] = next;
@@ -797,7 +778,7 @@ async function decideRow(kind, command, args, anchor) {
   }
   if (root === view.root && view.specFeedback === feedback) {
     render();
-    if (!requestMode) window.scrollTo({ top: scroll, behavior: 'instant' });
+    window.scrollTo({ top: scroll, behavior: 'instant' });
     // A phone row click jumps to its detail. A later list-key decision returns the next pick to view,
     // instead of restoring that detail's scroll position with the focused list still offscreen.
     if (feedback.from === 'list' && feedback.tone === 'ok' && next && view.row[kind] === next) {
@@ -808,21 +789,20 @@ async function decideRow(kind, command, args, anchor) {
     }
     // The notice stays until the next pick or decision: a timer removing it would shift the page under a pointer.
   }
-  return requestMode ? Boolean(feedback.requestId) && feedback.status !== 'refused' : feedback.tone === 'ok';
+  return feedback.tone === 'ok';
 }
 
 /** Hide the last move's result panel on the next pick or arrow move, never by timer (#9529). */
-function dismissResult() { const out = $('console'); if (out && !out.hidden && out.textContent !== 'running…' && out.textContent !== 'Request waiting…') out.hidden = true; }
+function dismissResult() { const out = $('console'); if (out && !out.hidden && out.textContent !== 'running…') out.hidden = true; }
 
 /**
  * Run a public API move beside its action and let only the latest one own the console and timer. The move's own
- * reply is its outcome (#748): the board is read again afterwards, but that read covers every source on a hosted
- * page, and a slow or failing read of another board must neither hold back nor undo a move that went through.
+ * reply is its outcome (#748): the board is read again afterwards, and a slow or failing read of another board must
+ * neither hold back nor undo a move that went through.
  */
 async function act(command, args, anchor) {
   const out = $('console');
-  if (snapshot || (readOnly && !requests)) { out.hidden = false; out.className = 'console no'; out.textContent = snapshot ? 'This is a read-only snapshot.' : 'This is a read-only view.'; return false; }
-  const requestMode = requests;
+  if (snapshot || readOnly) { out.hidden = false; out.className = 'console no'; out.textContent = snapshot ? 'This is a read-only snapshot.' : 'This is a read-only view.'; return false; }
   // A form's result stands above its actions, or above the shout composer's bar, never inside that one row.
   if (anchor) {
     const target = anchor.matches('form')
@@ -833,29 +813,24 @@ async function act(command, args, anchor) {
   const run = (view.acting = (view.acting || 0) + 1);
   const root = view.root;
   const latest = () => run === view.acting && root === view.root;
-  view.request = null;
   out.hidden = false;
   out.className = 'console';
-  out.textContent = requestMode ? 'Request waiting…' : 'running…';
+  out.textContent = 'running…';
   out.scrollIntoView({ block: 'nearest' });
   try {
-    // On the local view the person's word to the coordinator is the person's own request, not a shout the
-    // coordinator sends itself; through the relay every action is already a sealed request.
-    const asked = command === 'request' && !requestMode;
+    // The person's word to the coordinator is the person's own request, not a shout the coordinator sends itself.
+    const asked = command === 'request';
     const move = asked ? null : pageMove(command === 'request' ? 'shout' : command, command === 'request' ? { to: 'coordinator', text: args.text } : args);
     const result = asked ? await api(boardPath(root) + '/requests', { text: String(args.text || '').trim() })
-      : requestMode ? await sendPersonRequest(root, move.body) : await api(boardPath(root) + '/moves', move.body);
-    const request = requestMode && result?.result?.request;
-    if (requestMode && (!request?.id || !['waiting', 'done', 'refused'].includes(request.status))) throw new Error('The request did not include its status; refresh the board to check it.');
+      : await api(boardPath(root) + '/moves', move.body);
     if (latest()) {
-      out.className = 'console' + (requestMode ? request.status === 'done' ? ' ok' : request.status === 'refused' ? ' no' : '' : ' ok');
-      out.textContent = requestMode ? requestNotice(request) : asked ? 'Sent to the coordinator.' : '$ pullboard ' + move.label + '\\n' + moveMessage(move.body, result.result);
-      if (requestMode) view.request = { root, id: request.id, run };
+      out.className = 'console ok';
+      out.textContent = asked ? 'Sent to the coordinator.' : '$ pullboard ' + move.label + '\\n' + moveMessage(move.body, result.result);
       out.scrollIntoView({ block: 'center' });
     }
     // The result was already revealed. A late refresh must not scroll after the person aims at the next action.
     refreshThrough(result?.event?.event_id).catch((error) => { $('live').textContent = 'offline: ' + String(error.message || error); });
-    return !requestMode || request.status !== 'refused';
+    return true;
   } catch (error) {
     if (latest()) {
       out.className = 'console no';
@@ -1020,8 +995,6 @@ document.addEventListener('click', (event) => {
   view.needsOpen.set(place, open);
 }, true);
 document.addEventListener('click', (event) => {
-  // The open-board screens name their state in data-state and handle their own presses (#764).
-  if (event.target.closest('#local-note')) return;
   const dashboardList = event.target.closest('[data-dashboard-list]');
   if (dashboardList) {
     // Every Dashboard count opens Items narrowed to what it counts (#6847): its stage, and its lane when it names one.
@@ -1068,7 +1041,7 @@ document.addEventListener('click', (event) => {
     itemPanelHistory.textContent = expanded ? 'Less' : 'All ›';
     return;
   }
-  const t = event.target.closest('[data-needs-list],[data-needs-confirm],[data-filter-choice],[data-status],[data-roadmap-jump],[data-roadmap-page],[data-roadmap-per],[data-shout-id],[data-roadmap-key],[data-roadmap-all],[data-roadmap-held],[data-cost-row],[data-cost-copy],[data-cost-all],[data-root],[data-tab]:not(:root),[data-go],[data-item],[data-state],[data-rows],[data-row],[data-row-decision],[data-row-change],[data-sentinel-decision],[data-release],[data-shout],[data-new],[data-code],[data-code-all],[data-code-less],[data-first-run-step],[data-first-run-copy],[data-first-run-hide],[data-first-run-phone],#proj-switch,#console');
+  const t = event.target.closest('[data-needs-list],[data-needs-confirm],[data-filter-choice],[data-status],[data-roadmap-jump],[data-roadmap-page],[data-roadmap-per],[data-shout-id],[data-roadmap-key],[data-roadmap-all],[data-roadmap-held],[data-cost-row],[data-cost-copy],[data-cost-all],[data-root],[data-tab]:not(:root),[data-go],[data-item],[data-state],[data-rows],[data-row],[data-row-decision],[data-row-change],[data-sentinel-decision],[data-release],[data-shout],[data-new],[data-code],[data-code-all],[data-code-less],[data-first-run-step],[data-first-run-copy],[data-first-run-hide],#proj-switch,#console');
   if (!event.target.closest('.side, #proj-switch, #proj-menu')) fold(false);
   if (event.target.closest('#nav-pin')) { flipNav(); return; }
   const control = event.target.closest('button[data-page-ctl]');
@@ -1098,7 +1071,6 @@ document.addEventListener('click', (event) => {
   if (t.dataset.firstRunStep !== undefined) { dashboardView.tourStep(Number(t.dataset.firstRunStep)); return; }
   if (t.dataset.firstRunCopy !== undefined) { navigator.clipboard?.writeText(t.previousElementSibling.textContent); t.textContent = 'Copied'; return; }
   if (t.dataset.firstRunHide !== undefined) { keep('pb.firstrun.' + view.root, 'hidden'); render(); return; }
-  if (t.dataset.firstRunPhone !== undefined) { event.preventDefault(); $('share-start')?.click(); return; }
   if (t.dataset.status) { statusGo(t.dataset.status); return; }
   if (t.dataset.roadmapJump) { jumpToRoadmap(t.dataset.roadmapJump); return; }
   if (t.dataset.filterChoice) {
@@ -1157,7 +1129,7 @@ document.addEventListener('click', (event) => {
   else if (t.dataset.needsConfirm) askConfirmNeeds(t.dataset.needsConfirm,t);
   else if (t.dataset.rowChange) {
     const row = data.project.spec.find(entry => entry.id === t.dataset.rowChange);
-    if (!row || snapshot || readOnly && !requests) return;
+    if (!row || snapshot || readOnly) return;
     answer(null); addressTo('coordinator');
     $('shout-text').value = 'Please propose a change to Spec row ' + row.id + ': ' + row.text + '\\nRequested change: ';
     openTab('shouts'); showTab(); $('shout-text').focus();
@@ -1299,7 +1271,11 @@ function flipTheme() {
   keep('pb.theme', next);
   theme(next);
 }
-$('ob-theme').addEventListener('click', flipTheme);
+// "," opens Settings from anywhere but a field.
+document.addEventListener('keydown', (event) => {
+  if (event.key !== ',' || event.metaKey || event.ctrlKey || event.altKey || event.target.closest('input, textarea, select, [contenteditable]')) return;
+  event.preventDefault(); openTab('settings'); render();
+});
 // Each search has its own address; typing replaces the entry rather than adding one a keystroke.
 $('q').addEventListener('input', () => { search(); address(false); view.foundAt = 0; showFound(); });
 // Leaving the field closes the results a moment later, so a press on a result lands first; coming back to the field
@@ -1392,12 +1368,7 @@ async function copyWords(text) {
   field.remove();
   return copied;
 }
-$('local-note').addEventListener('click', async (event) => {
-  const button = event.target instanceof Element ? event.target.closest('button[data-copy]') : null;
-  if (!button || !button.dataset.copy) return;
-  button.textContent = await copyWords(button.dataset.copy) ? 'Copied' : 'Select and copy';
-});
-/** Copy a displayed short hash through the same clipboard path used by hosted notes. */
+/** Copy a displayed short hash through the page's clipboard path. */
 document.addEventListener('click', async (event) => {
   const button = event.target?.closest?.('button.hash-copy[data-copy]');
   if (!button) return;
@@ -1408,92 +1379,17 @@ document.addEventListener('click', async (event) => {
   const restoreTitle = () => { if (button.isConnected) button.title = originalTitle; };
   setTimeout(restoreTitle, 1400);
 });
-/**
- * Look for this machine's view again, by itself, while a screen waits on it or a signed-in person waits for a board:
- * the moment the view answers, the page opens the board, with no Try again (#764). Over a relay stream, a reload
- * starts both sources together.
- */
-let relisting = false;
-function lookAgain() {
-  // This computer's view answered, then a read failed, as a busy view's can: read again every two seconds, so the
-  // board shows the moment a list arrives (hostedListed clears the problem), never only on the slower fallback timer.
-  if (hosted.local && localReached && !document.hidden && $('local-note').dataset.state === 'problem') {
-    if (!relisting) { relisting = true; refresh().catch(() => {}).finally(() => { relisting = false; }); }
-    return;
-  }
-  if (!hosted.local || relayPairing || localReached || localProblem || document.hidden) return;
-  if (![...LOCAL_STATES, 'no-linked', 'unpaired'].includes($('local-note').dataset.state || '') || $('local-note').dataset.state === 'looking') return;
-  connectLocal(true).then((local) => {
-    if (local !== 'local') return;
-    if (transport) { location.reload(); return; }
-    transportModule = null;
-    return refresh();
-  }).catch((error) => localNote('problem', { detail: error.message }));
-}
-if (hosted.local && !snapshot) setInterval(lookAgain, 2000);
-
-/** Open a newly approved board's Items view after its real list entry arrives. */
-async function openApprovedBoard(boardId) {
-  await refresh();
-  const board = data?.projects.find(entry => entry.id === boardId && entry.ok);
-  if (!board) throw new Error('The approved board did not load. Refresh the board list and try again.');
-  view.tab = 'items';
-  keep('pb.tab', view.tab);
-  return switchTo(board.root);
-}
-
-/** Load the configured decrypting transport once, only when relay reads or pairing need it. */
-let transportLoading = null;
-async function loadTransport() {
-  if (transport) return transport;
-  if (!transportLoading) transportLoading = (async () => {
-    const module = await pageStartup(document.documentElement).within(() => import(configuredTransportModule), 15_000, 'The relay client did not load within 15 seconds.');
-    if (typeof module.createTransport !== 'function') throw new Error('The browser transport must export createTransport({ onUpdate }).');
-    const configured = await module.createTransport({
-      onUpdate: () => transport ? refresh().catch((error) => { $('live').textContent = offlineLine(error); }) : Promise.resolve(),
-      onOpenBoard: openApprovedBoard, waitForRender: true, // A phone's transport keeps its shell until didRender (#899).
-    });
-    if (!configured || typeof configured.request !== 'function') throw new Error('The browser transport must provide request(path, body).');
-    transportModule = configuredTransportModule;
-    transport = configured;
-    return transport;
-  })();
-  try { return await transportLoading; }
-  catch (error) { transportLoadError = error; pageStartup(document.documentElement).say((${scope.startupFailureLine})(error, ${scope.relayCauseMessage})); throw error; }
-  finally { transportLoading = null; }
-}
-
-/** Read local boards first; relay-only pages and pairing still load their configured client directly. */
+/** Read the board list, then show the page. */
 async function startPage() {
-  let local = 'unreachable';
-  // The page opens on Finding your boards; it shows only if the look is slow (#948).
-  if (hosted.local) revealNote($('local-note').dataset.state);
-  if (hosted.local && !relayPairing) {
-    if (localProblem) localNote('problem', { detail: localProblem });
-    else local = await connectLocal();
-    if (local === 'away') { document.body.classList.remove('loading'); return; }
-    if (local === 'unreachable' && !hosted.relaySession) { document.body.classList.remove('loading'); hideRelayNotice(); return; }
-  }
-  if (hosted.local && local === 'local') transportModule = null;
-  else if (configuredTransportModule) {
-    // Signed out, a pairing link waits for sign-in, which its own state asks for.
-    try { await loadTransport(); } catch (error) { if (!hosted.local || hosted.relaySession) throw error; document.body.classList.remove('loading'); localNote('signed-out'); return; }
-  }
-  // The page shows its screen only once the remote list has answered or failed, so the mark holds until then (#932).
   await refresh();
   document.body.classList.remove('loading');
 }
 startPage().catch((error) => {
   document.body.classList.remove('loading');
   $('live').textContent = 'cannot reach the view: ' + error.message;
-  // Finding your boards never stays on a page that has stopped looking.
-  if (hosted.local && $('local-note').dataset.state === 'looking') localNote('problem', { detail: 'Pullboard on this computer did not answer: ' + error.message });
 });
-// The relay transport keeps its own stream and timer. The local view reads on a timer only while it has no live
-// stream, and its live line says so (#545). Each timer asks which the page uses as it fires: the hosted page starts
-// out on the relay and turns to this machine's view once it reaches it (#513).
-if (!snapshot) setInterval(() => { if (!document.hidden && (transport || (hosted.local && hosted.relaySession && configuredTransportModule))) refresh().catch((error) => { $('live').textContent = offlineLine(error); }); }, 3000);
-if (!snapshot) setInterval(() => { if (!document.hidden && !transport && !(hosted.local && hosted.relaySession && configuredTransportModule) && !connected()) refresh().catch((error) => { $('live').textContent = offlineLine(error); }); }, FALLBACK_MS);
+// The view reads on a timer only while it has no live stream, and its live line says so (#545).
+if (!snapshot) setInterval(() => { if (!document.hidden && !connected()) refresh().catch((error) => { $('live').textContent = offlineLine(error); }); }, FALLBACK_MS);
 setInterval(tickAges, 60000);
 `;
 }

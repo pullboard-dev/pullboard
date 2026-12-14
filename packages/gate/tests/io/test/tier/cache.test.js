@@ -9,8 +9,9 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readTierSnapshot } from '../../../../src/io/test/tier/cache.js';
 import { writeTierSnapshot } from '../../../../src/io/test/tier/cache.js';
+import { writeTestTiers } from '../../../../heavy.js';
 import { privateFixtureFiles } from '../../../fixtures/child.js';
-import { runFixtureGit } from '../../../fixtures/child.js';
+import { fixtureCommittedGraph } from '../../../fixtures/testkit.js';
 
 /** Point the machine cache at a private folder for one test and restore the caller's setting after it. */
 function privateMachine(t) {
@@ -27,6 +28,24 @@ function privateMachine(t) {
 /** A fresh instance of the selection module, with an empty in-process memory, as another process would load it. */
 async function freshSelection(name) {
   return import(`../../../../src/io/test/tier/selection.js?${name}`);
+}
+
+/**
+ * A private repository with a committed tier manifest and one change on top, and its two commits.
+ * Why: the case once read this checkout's HEAD~1, which a clone with no history lacks.
+ */
+function tieredRepository(t) {
+  const graph = fixtureCommittedGraph('tier-snapshot-repo-');
+  t.after(() => rmSync(graph.root, { recursive: true, force: true }));
+  graph.put('package.json', '{"type":"module"}\n');
+  graph.put('packages/math/index.js', 'export { add } from "./src/add.js";\n');
+  graph.put('packages/math/src/add.js', 'export const add = (a, b) => a + b;\n');
+  graph.put('test/math.test.js', 'import "../packages/math/index.js";\n');
+  graph.commit();
+  writeTestTiers(graph.root);
+  const base = graph.commit();
+  graph.put('packages/math/src/add.js', 'export const add = (a, b) => b + a;\n');
+  return { root: graph.root, base, commit: graph.commit() };
 }
 
 const COMMIT = 'a'.repeat(40), CODE = 'c'.repeat(64);
@@ -50,11 +69,10 @@ test('gate.io-test-tier-cache.a-recorded-tier-snapshot-reads-back: a recorded ti
 
 test('gate.io-test-tier-cache.selecttesttiers-selects-the-same-units-from: selectTestTiers selects the same units from cached snapshots as from fresh ones, and a later process reads the cache [C7]', async t => {
   const home = privateMachine(t);
-  const root = process.cwd();
-  const commit = runFixtureGit(['rev-parse', 'HEAD'], { cwd: root });
-  const base = runFixtureGit(['rev-parse', 'HEAD~1'], { cwd: root });
+  const { root, base, commit } = tieredRepository(t);
   const fresh = (await freshSelection('first')).selectTestTiers(root, { base, commit });
-  assert.ok(fresh, 'this repository has tiers');
+  assert.ok(fresh, 'the fixture repository has tiers');
+  assert.ok(fresh.units.includes('test/math.test.js'), `the change selects the test that reaches it: ${fresh.units}`);
   const [code] = readdirSync(join(home, 'tier-snapshots'));
   for (const sha of [commit, base]) assert.ok(existsSync(join(home, 'tier-snapshots', code, `${sha}.v8.gz`)), `${sha} was recorded`);
   const cached = (await freshSelection('second')).selectTestTiers(root, { base, commit });

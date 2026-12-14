@@ -2,6 +2,7 @@
 export * from './light.js';
 export {
   runtimeCaptureSource,
+  runtimeCaptureSources,
   testRuntimeOption,
 } from './src/io/environment.js';
 export {

@@ -1,4 +1,4 @@
-/** @pullboard-test-input docs/rfcs/0001-standard-doctrine.md packages/doctrine/src/io/standard.md */
+/** @pullboard-test-input packages/doctrine/src/io/standard.md */
 /** Standard doctrine and repo overrides (D1–D4), using real private files. */
 import assert from 'node:assert/strict';
 import {
@@ -21,7 +21,7 @@ import {
 } from '../../../packages/spec/index.js';
 import { renderSpecView } from '../index.js';
 
-// RFC 0005 extends PB9; its 26 Oct amendment is the approved 20-word text, so the row lints clean.
+// PB9's approved 20-word text names the generated trailers, so the row lints clean.
 const PB9_TEXT = 'Headers: type(scope): subject [ids], ≤72 characters. Body only for a non-obvious why, three sentences at most. Generated trailers come last.';
 
 /** A private repo's configured practice file, automatically removed after its test. */
@@ -34,12 +34,9 @@ function practiceBox(t, text, name = 'PRACTICE.md') {
 
 test('view.x-doctrine.standard-version1-retains-twelve-rules-with-the: standard version1 retains twelve rules with the approved PB9 trailer amendment [D1,D2,C7]', (t) => {
   const standard = standardDoctrine();
-  const rfc = parseSpec(readFileSync(new URL('../../../docs/rfcs/0001-standard-doctrine.md', import.meta.url), 'utf8'));
-  /** Comparable rule fields; the packaged file legitimately has different source lines. */
-  const fields = ({ id, status, tier, text, gate, serves }) => ({ id, status, tier, text, gate, serves });
-  const expected = rfc.rows.filter((row) => /^PB\d/.test(row.id))
-    .map(row => row.id === 'PB9' ? { ...row, text: PB9_TEXT } : row);
-  assert.deepEqual(standard.rows.map(fields), expected.map(fields));
+  assert.deepEqual(standard.rows.map((row) => row.id), Array.from({ length: 12 }, (_, index) => `PB${index + 1}`));
+  assert.equal(standard.rows.find((row) => row.id === 'PB9').text, PB9_TEXT);
+  assert.ok(standard.rows.every((row) => row.id === 'PB7' ? row.status === 'pending' && row.tier === 'aim' : row.status === 'approved' && row.tier === 'must'));
   assert.equal(standard.rows.length, 12);
   assert.equal(STANDARD_VERSION, 1);
   assert.match(readFileSync(new URL('../../../packages/doctrine/src/io/standard.md', import.meta.url), 'utf8'), /\nVersion: 1\n/);

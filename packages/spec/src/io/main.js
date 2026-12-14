@@ -21,9 +21,6 @@ import {
   LEGACY_DOCTRINE_FILE,
 } from '../../../config/light.js';
 import { cleanGitEnvironment } from '../../../git/light.js';
-import { loadSpecBoards } from './boards.js';
-import { qualifiedId } from './boards.js';
-import { qualifiedIdProblems } from './boards.js';
 import { Refused } from '../../../kernel/light.js';
 import { CHOICES } from '../logic/questions.js';
 import { MOST_CHOICE_PARTS } from '../logic/questions.js';
@@ -76,9 +73,8 @@ export function replaceRowGate(source, gate) {
 export function loadSpec(root, config) {
   const file = join(root, config.spec);
   const name = config.spec;
-  const boards = loadSpecBoards(root, config.specBoards);
-  if (!disk.exists(file)) return { ...parseSpec(''), file, name, exists: false, boards };
-  return { ...parseSpec(disk.readFile(file, 'utf8')), file, name, exists: true, boards };
+  if (!disk.exists(file)) return { ...parseSpec(''), file, name, exists: false };
+  return { ...parseSpec(disk.readFile(file, 'utf8')), file, name, exists: true };
 }
 
 /**
@@ -396,7 +392,7 @@ export function idProblems(spec, ids, doctrine = null) {
     const prefix = 'doctrine:';
     const namespaced = id.startsWith(prefix);
     const rawId = namespaced ? id.slice(prefix.length) : id;
-    if (id.includes(':') && !namespaced) return qualifiedIdProblems(spec, id);
+    if (id.includes(':') && !namespaced) return [`${id} uses an unknown namespace; use doctrine:<id> for a doctrine row`];
     const row = namespaced
       ? doctrine?.rows.find((entry) => entry.id === rawId)
       : byId.get(rawId);
@@ -552,8 +548,7 @@ export function permanenceProblems(spec, { committed, cited }) {
   for (const [id, where] of cited) {
     // A doctrine:<id> citation names a DOCTRINE.md row, which idProblems checks; it is not a spec id.
     if (id.startsWith('doctrine:')) continue;
-    // Another board's row resolves on that board's spec, never this one [C2,S8].
-    if (qualifiedId(id)) { problems.push(...qualifiedIdProblems(spec, id).map((message) => ({ id, message: `${where} cites it: ${message}` }))); continue; }
+    if (id.includes(':')) { problems.push({ id, message: `${where} cites it: ${id} uses an unknown namespace; use doctrine:<id> for a doctrine row` }); continue; }
     if (!present.has(id) && !committed.has(id)) {
       problems.push({ id, message: `${where} cites it, but it was never committed to the spec; add it as a retired row saying what it meant` });
     }

@@ -70,9 +70,9 @@ export function stateProofStats(board, now, reads = { events: store.events, coun
 const WIDE_BUILD_ITEMS = 64;
 
 /** Build the complete local API state, including fields that the shared project snapshot omits. */
-export function buildLocalBoardState(root, boardId, board, codeIsMain, { previous = null, previousHistory = null, fullItemRebuild = true, refreshVerdicts = false, afterSequence = 0, changedLeases = new Set(), onItemBuild, projects = listApiProjects, scopeCommonDir = null, observedAt = Date.now(), freshnessReader = null, stopRules = null, localRelayHealth = null, localCapacity = false, hotState = hotStateEnabled() } = {}, ports) {
-  if (!ports || typeof ports.openBoard !== 'function' || typeof ports.verifiedPasskeyRowDecision !== 'function' || typeof ports.pendingFit !== 'function' || typeof ports.projectFit !== 'function' || typeof ports.projectState !== 'function' || typeof ports.personRequestStatuses !== 'function' || typeof ports.personSigningPresentation !== 'function' || typeof ports.activeViewAgents !== 'function' || typeof ports.viewProofSummary !== 'function' || typeof ports.claimHealthSnapshot !== 'function') throw new TypeError('native state needs the explicit upper presentation ports');
-  const { openBoard, verifiedPasskeyRowDecision, pendingFit, projectFit, projectState, personRequestStatuses, personSigningPresentation, activeViewAgents, viewProofSummary, claimHealthSnapshot } = ports;
+export function buildLocalBoardState(root, boardId, board, codeIsMain, { previous = null, previousHistory = null, fullItemRebuild = true, refreshVerdicts = false, afterSequence = 0, changedLeases = new Set(), onItemBuild, projects = listApiProjects, scopeCommonDir = null, observedAt = Date.now(), freshnessReader = null, stopRules = null, localCapacity = false, hotState = hotStateEnabled() } = {}, ports) {
+  if (!ports || typeof ports.openBoard !== 'function' || typeof ports.pendingFit !== 'function' || typeof ports.projectFit !== 'function' || typeof ports.projectState !== 'function' || typeof ports.activeViewAgents !== 'function' || typeof ports.viewProofSummary !== 'function' || typeof ports.claimHealthSnapshot !== 'function') throw new TypeError('native state needs the explicit upper presentation ports');
+  const { openBoard, pendingFit, projectFit, projectState, activeViewAgents, viewProofSummary, claimHealthSnapshot } = ports;
   if (!Number.isSafeInteger(observedAt) || observedAt < 0) throw new TypeError('native projection needs an observation timestamp');
   board = Object.assign(Object.create(board), { clock: { ...board.clock, now: () => new Date(observedAt) } });
   board.db.exec('BEGIN');
@@ -145,7 +145,6 @@ export function buildLocalBoardState(root, boardId, board, codeIsMain, { previou
     state.clock = boardStateClock(board.db);
     const projectData = {
       requests: store.openRequests(board),
-      personRequests: personRequestStatuses(board),
       milestones: scopeCommonDir === null
         ? milestoneRoadmap(root, board, { landedFromMain: config.landing?.landedFromMain === true, ports: { ...store, roadmap, openBoard, workQueue, listApiProjects } })
         : milestoneRoadmap(root, board, { projects, hideOutOfScope: true, landedFromMain: config.landing?.landedFromMain === true, ports: { ...store, roadmap, openBoard, workQueue } }),
@@ -154,15 +153,11 @@ export function buildLocalBoardState(root, boardId, board, codeIsMain, { previou
     };
     state.proofStats = projectData.proofStats;
     state.requests = projectData.requests;
-    state.personRequests = projectData.personRequests;
-    Object.assign(state, personSigningPresentation(root, board, config));
     state.milestones = milestoneItemIds(projectData.milestones.map(milestoneWithoutClock));
     state.blocks = personBlockWords(repoInfo(root).commonDir, board.clock.now(), localCapacity ? machineBudgetState(board, observedAt) : undefined); // Needs you below is recomputed with them [C6].
-    // Only the local HTTP host supplies its private telemetry; sealed projections omit it entirely.
-    if (localRelayHealth !== null) state.relayHealthAlerts = localRelayHealth;
     // The forecast reads this machine's derived proof-counter index, which sealed exports omit, so only the local host adds it.
     if (localCapacity) state.capacityForecast = readCapacity(board, observedAt, { currentProofCounters, proofCounter });
-    const decorated = projectSpecApprovals(projectFit(pendingFit(repoInfo(root).commonDir), projectRowDecisions(projectData.rowDecisions, state)), specApprovalState(root, { board, config }, { store, verifiedPasskeyRowDecision }));
+    const decorated = projectSpecApprovals(projectFit(pendingFit(repoInfo(root).commonDir), projectRowDecisions(projectData.rowDecisions, state)), specApprovalState(root, { board, config }, { store }));
     decorated.ruleCounts = ruleProofCounts(root, board, decorated.spec);
     const bases = new Map(decorated.items.map((item) => [item.id, item]));
     // The whole event list is read here, once, and the dirty items' threads cut from it: a state build kept one query per item, and

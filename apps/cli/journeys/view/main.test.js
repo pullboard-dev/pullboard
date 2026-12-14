@@ -21,6 +21,7 @@ import {
 } from 'node:fs';
 import {
   delimiter,
+  dirname,
   join,
   resolve,
 } from 'node:path';
@@ -42,7 +43,13 @@ import {
   runningView,
   rememberView,
   forgetView,
+  keepViewRunning,
+  backgroundViewLine,
+  stopOtherVersionView,
 } from '../../../view/index.js';
+import { VERSION } from '../../../../packages/config/index.js';
+import { spawn } from 'node:child_process';
+import { registryFile } from '../../../../packages/seats/index.js';
 import { fetchFresh } from '../../tests/fixtures/http.js';
 import { parseSpec } from '../../../../packages/spec/index.js';
 import { standardDoctrine } from '../../../../packages/doctrine/index.js';
@@ -469,15 +476,110 @@ test('cli.journeys-view-main.view-listener-reuse-requires-the-exact: view listen
   const port = server.address().port;
   t.after(async () => { const done = new Promise((resolveClosed) => server.close(resolveClosed)); server.closeAllConnections(); await done; });
   const commonDir = join(box.dir, 'registered-common-dir');
-  const scopedRecord = { port, secret: 'fixture-secret', pid: process.pid, boundAt: new Date(0).toISOString(), scopeCommonDir: commonDir };
+  const scopedRecord = { port, secret: 'fixture-secret', pid: process.pid, boundAt: new Date(0).toISOString(), version: VERSION, scopeCommonDir: commonDir };
   rememberView(scopedRecord);
-  assert.equal(Boolean(await runningView(port, commonDir)), true, 'the same project can reuse its listener');
-  assert.equal(await runningView(port, null), null, 'the plain all-project view cannot reuse a scoped listener');
-  assert.equal(await runningView(port, `${commonDir}-other`), null, 'another scoped project cannot reuse this listener');
+  assert.equal(Boolean(await runningView(port, commonDir, VERSION)), true, 'the same project can reuse its listener');
+  assert.equal(await runningView(port, null, VERSION), null, 'the plain all-project view cannot reuse a scoped listener');
+  assert.equal(await runningView(port, `${commonDir}-other`, VERSION), null, 'another scoped project cannot reuse this listener');
 
   forgetView(port);
-  rememberView({ port, secret: 'fixture-secret', pid: process.pid, boundAt: new Date(0).toISOString() });
-  assert.equal(Boolean(await runningView(port, null)), true, 'a pre-scope session without scope metadata remains unscoped');
-  assert.equal(await runningView(port, commonDir), null, 'a scoped view cannot reuse a legacy unscoped listener');
+  rememberView({ port, secret: 'fixture-secret', pid: process.pid, boundAt: new Date(0).toISOString(), version: VERSION });
+  assert.equal(Boolean(await runningView(port, null, VERSION)), true, 'a pre-scope session without scope metadata remains unscoped');
+  assert.equal(await runningView(port, commonDir, VERSION), null, 'a scoped view cannot reuse a legacy unscoped listener');
   forgetView(port);
+});
+
+test('cli.journeys-view-main.a-view-from-another-version-is-never: a view from another Pullboard version, or a versionless 0.9.5 record, is never reused; the same version still is [N26]', async (t) => {
+  const box = privateBox();
+  const restore = usePrivateEnvironment(box.env);
+  t.after(restore);
+  const server = createServer((_request, response) => {
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify({ boards: [], warnings: [] }));
+  });
+  await new Promise((ready, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', ready); });
+  const port = server.address().port;
+  t.after(async () => { const done = new Promise((resolveClosed) => server.close(resolveClosed)); server.closeAllConnections(); await done; });
+  const record = { port, secret: 'fixture-secret', pid: process.pid, boundAt: new Date(0).toISOString() };
+
+  rememberView(record);
+  assert.equal(await runningView(port, null, VERSION), null, 'a versionless record, as every 0.9.5 view wrote, is not reusable');
+  rememberView({ ...record, version: '0.0.1' });
+  assert.equal(await runningView(port, null, VERSION), null, 'a record another version wrote is not reusable');
+  assert.equal(await runningView(port, null), null, 'a caller that names no version reuses nothing');
+  rememberView({ ...record, version: VERSION });
+  assert.equal((await runningView(port, null, VERSION))?.pid, process.pid, 'a record this version wrote is still reused');
+  const kept = await keepViewRunning({ ...box.env, PULLBOARD_VIEW_BACKGROUND: '1', PULLBOARD_VIEW_PORT: String(port) });
+  assert.deepEqual([kept.state, kept.pid], ['running', process.pid], 'init and resume still reuse a running view of this version');
+  forgetView(port);
+});
+
+test('cli.journeys-view-main.an-unconfirmed-other-version-view-is-named: an other-version view whose pid is not the port listener is named with its stop action and never signalled [N26]', async (t) => {
+  const box = privateBox();
+  const restore = usePrivateEnvironment(box.env);
+  t.after(restore);
+  const server = createServer((_request, response) => {
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify({ boards: [], warnings: [] }));
+  });
+  await new Promise((ready, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', ready); });
+  const port = server.address().port;
+  t.after(async () => { const done = new Promise((resolveClosed) => server.close(resolveClosed)); server.closeAllConnections(); await done; });
+  // The recorded pid is alive but is not what listens on the port, as when a pid was reused.
+  const bystander = spawn('sleep', ['120'], { stdio: 'ignore' });
+  t.after(() => bystander.kill('SIGKILL'));
+  rememberView({ port, secret: 'fixture-secret', pid: bystander.pid, boundAt: new Date(0).toISOString() });
+  const kept = await keepViewRunning({ ...box.env, PULLBOARD_VIEW_BACKGROUND: '1', PULLBOARD_VIEW_PORT: String(port) });
+  assert.deepEqual([kept.state, kept.pid], ['old', bystander.pid], 'an unconfirmed old view is reported, not replaced on another port');
+  const line = backgroundViewLine(kept);
+  assert.match(line, new RegExp(`still running on port ${port} \\(pid ${bystander.pid}\\) and could not be stopped safely here: stop it with (kill|taskkill /PID) ${bystander.pid}`));
+  assert.equal(line.includes('\n'), false, 'one line');
+  assert.equal(pidAlive(bystander.pid), true, 'a pid that is not confirmed as the view is never signalled');
+});
+
+test('cli.journeys-view-main.init-and-resume-stop-a-view-another: init and resume stop a view an older Pullboard left running and start a fresh one on the same port [N26]', async (t) => {
+  if (!['/usr/sbin/lsof', '/usr/bin/lsof'].some((file) => existsSync(file))) { t.skip('this machine has no lsof, so a listener cannot be confirmed'); return; }
+  const box = privateBox();
+  const restore = usePrivateEnvironment(box.env);
+  t.after(restore);
+  // A test runner's own context would make the started views behave as test children, so they get a plain environment.
+  const testContext = process.env.NODE_TEST_CONTEXT;
+  delete process.env.NODE_TEST_CONTEXT;
+  t.after(() => { if (testContext !== undefined) process.env.NODE_TEST_CONTEXT = testContext; });
+  const probe = createServer();
+  await new Promise((ready, fail) => { probe.once('error', fail); probe.listen(0, '127.0.0.1', ready); });
+  const port = probe.address().port;
+  await new Promise((closed) => probe.close(closed));
+  const env = { ...box.env, PULLBOARD_VIEW_BACKGROUND: '1', PULLBOARD_VIEW_PORT: String(port) };
+  const recordFile = join(dirname(registryFile()), `view-${port}.json`);
+  const saved = () => JSON.parse(readFileSync(recordFile, 'utf8'));
+  /** The body stops both views itself; this only signals one a failed assertion left running. */
+  const stopFixtureView = (pid) => { if (pid && pid !== process.pid && pidAlive(pid)) process.kill(pid, 'SIGTERM'); };
+
+  const first = await keepViewRunning(env);
+  t.after(() => stopFixtureView(first.pid));
+  assert.equal(first.state, 'started', first.message ?? '');
+  assert.equal(saved().version, VERSION, 'a view records the version that started it');
+  const again = await keepViewRunning(env);
+  assert.deepEqual([again.state, again.pid], ['running', first.pid], 'a view of this version is still reused');
+
+  // Exactly what a 0.9.5 view leaves: the same record with no version.
+  const { version: _version, ...legacy } = saved();
+  rememberView(legacy);
+  assert.equal(await runningView(port, null, VERSION), null, 'a versionless record is not reusable');
+  const replaced = await keepViewRunning(env);
+  t.after(() => stopFixtureView(replaced.pid));
+  assert.equal(replaced.state, 'started', replaced.message ?? '');
+  assert.equal(replaced.port, port, 'the fresh view takes the same port, not another');
+  assert.deepEqual(replaced.replaced, { pid: first.pid, version: null });
+  assert.equal(pidAlive(first.pid), false, 'the old view has exited before the fresh one starts');
+  assert.match(backgroundViewLine(replaced), new RegExp(`^Stopped the view an older Pullboard left running \\(pid ${first.pid}\\)\\. Pullboard view is running in the background`));
+  assert.equal((await runningView(port, null, VERSION))?.pid, replaced.pid, 'the fresh view records this version, so the next init or resume reuses it');
+
+  // A record another version wrote is stopped the same way.
+  rememberView({ ...saved(), version: '0.0.1' });
+  const stopped = await stopOtherVersionView(port, VERSION);
+  assert.deepEqual([stopped.state, stopped.pid, stopped.version], ['stopped', replaced.pid, '0.0.1']);
+  assert.equal(pidAlive(replaced.pid), false, 'the other-version view has exited');
+  assert.equal(existsSync(recordFile), false, 'its record is gone');
 });

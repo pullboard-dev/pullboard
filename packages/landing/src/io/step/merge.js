@@ -29,6 +29,7 @@ import { composeOnRunner } from './compose.js';
 import { deriveOnRunner } from './derive.js';
 import { commitDerived } from './derive.js';
 import { deriveRidesRunner } from './derive.js';
+import { writeLandingBadges } from './derive.js';
 import { staleVerdictRefusal } from '../../../../verify/index.js';
 import { verdictProjector } from '../../../../verify/index.js';
 import { landingHooks } from './selection.js';
@@ -189,7 +190,7 @@ export async function mergeGroup(state, items) {
   if (merged.length && onRunner) for (const file of composed ? composed.writes : await commitDerived(state, merged, hooks)) landingWrites.add(file);
   // A named batch writes its badge documents inside the runner job (above); only the local path writes them here [C7,#5583].
   if (merged.length && !onRunner) {
-    const changed = state.landingPorts.writeBadges(batch.root, state.landingPorts.badgeCounts(state.board));
+    const changed = writeLandingBadges(state, batch.root);
     for (const file of changed) landingWrites.add(file);
     if (changed.length) {
       git(batch.root, ['add', '--', ...changed]);

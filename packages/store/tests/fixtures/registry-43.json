@@ -1,0 +1,53 @@
+{
+  "store.review-lease.job-lease-follows-reservation": {
+    "proves": {
+      "specs": [
+        "C7",
+        "V15"
+      ],
+      "claim": "A reviewer whose agent still runs (its seat beating) keeps a 30-minute reservation against another reviewer's reserve, and its job lease runs to the reservation deadline."
+    },
+    "why": "Without it a reviewer waiting on a long check lost its item after two minutes and another reviewer started over (#43).",
+    "kind": "cell unit",
+    "inputs": [
+      "packages/store/tests/io/board/review/lease.test.js",
+      "packages/store/src/io/board/query.js",
+      "packages/store/src/io/board/review/lease.js",
+      "packages/store/src/io/board/reserve/review.js"
+    ]
+  },
+  "store.review-lease.silent-reviewer-loses-after-review-lease": {
+    "proves": {
+      "specs": [
+        "C7",
+        "V15"
+      ],
+      "claim": "A reviewer whose agent is gone (no beat after its reserve) loses the reservation to another reviewer within 2 minutes, though the job lease runs 30 minutes."
+    },
+    "why": "Without it a dead reviewer would hold an item for the whole reservation, past the liveness bound (#43).",
+    "kind": "cell unit",
+    "inputs": [
+      "packages/store/tests/io/board/review/lease.test.js",
+      "packages/store/src/io/board/query.js",
+      "packages/store/src/io/board/review/lease.js",
+      "packages/store/src/io/board/reserve/review.js"
+    ]
+  },
+  "store.review-lease.renewal-extends-job-lease": {
+    "proves": {
+      "specs": [
+        "C7",
+        "V15"
+      ],
+      "claim": "A reviewer that reserves again renews the job lease for the full reservation, so while its agent runs it still holds the item past the first deadline."
+    },
+    "why": "Without it a renewal kept the old job lease and the item lapsed at the first deadline (#43).",
+    "kind": "cell unit",
+    "inputs": [
+      "packages/store/tests/io/board/review/lease.test.js",
+      "packages/store/src/io/board/query.js",
+      "packages/store/src/io/board/review/lease.js",
+      "packages/store/src/io/board/reserve/review.js"
+    ]
+  }
+}

@@ -7,7 +7,7 @@ import { jobView } from '../../../jobs/index.js';
 /**
  * The queue an offer goes through while the board's runs_store flag is on, or null while it is off.
  * Why: every offer reads this one answer, so with the flag off nothing about an offer changes and a board that never
- * turned the flag on never creates a runs file (~/pbseat/coord/runner-store-design.md, section 2).
+ * turned the flag on never creates a runs file (the runner store design, section 2).
  *
  * @param {any} board - An open board.
  * @param {string} by - The agent the run's event is logged under.

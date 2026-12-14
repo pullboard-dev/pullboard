@@ -26,8 +26,6 @@
       "packages/items/src/logic/decision/queue.js",
       "packages/items/src/logic/outside/source.js",
       "packages/landing/src/io/worker.js",
-      "packages/link/src/io/relay/requests.js",
-      "packages/person/src/io/signing.js",
       "packages/rigor/src/io/counters.js",
       "packages/roadmap/src/logic/milestones.js",
       "packages/sandbox/src/io/source/advance.js",
@@ -94,16 +92,6 @@
       "kind": "dir",
       "disk": "other",
       "owner": "packages/store/src/io/home.js"
-    },
-    "board": {
-      "kind": "dir",
-      "disk": "other",
-      "owner": "packages/keys/src/io/relay.js"
-    },
-    "board-links": {
-      "kind": "dir",
-      "disk": "other",
-      "owner": "apps/cli/src/io/link/ports.js"
     },
     "census": {
       "kind": "dir",
@@ -355,10 +343,6 @@
       "kind": "sqlite",
       "owner": "packages/gate/src/io/refusal/trial.js"
     },
-    "*.lease.sqlite": {
-      "kind": "sqlite",
-      "owner": "packages/link/src/io/relay/lock.js"
-    },
     "*.lock.sqlite": {
       "kind": "sqlite",
       "owner": "packages/codemap/src/io/accepted.js",
@@ -486,10 +470,6 @@
     }
   },
   "stores": {
-    ".journal.sqlite": {
-      "kind": "sqlite",
-      "owner": "apps/relay/src/io/retention.js"
-    },
     ".lease.sqlite": {
       "kind": "sqlite",
       "owner": "packages/sync/src/io/git/lock.js"
@@ -501,6 +481,10 @@
     ".pullboard-runner-source.json": {
       "kind": "json",
       "owner": "packages/runners/src/io/source/scan.js"
+    },
+    "board-beater.json": {
+      "kind": "json",
+      "owner": "apps/cli/src/io/beater.js"
     },
     "activation.guard.sqlite": {
       "kind": "sqlite",
@@ -542,10 +526,6 @@
       "kind": "repo-data",
       "owner": "packages/codemap/src/io/cell/rule.js"
     },
-    "auth.sqlite": {
-      "kind": "sqlite",
-      "owner": "apps/relay/src/io/auth.js"
-    },
     "baseline.json": {
       "kind": "repo-data",
       "owner": "packages/store/src/io/board/hold/ratchet.js"
@@ -585,10 +565,6 @@
     "board-holds.jsonl": {
       "kind": "jsonl",
       "owner": "packages/store/src/io/board/hold/log.js"
-    },
-    "board-links.sqlite": {
-      "kind": "sqlite",
-      "owner": "apps/relay/src/io/board/links.js"
     },
     "board-writes.jsonl": {
       "kind": "jsonl",
@@ -658,17 +634,9 @@
       "kind": "json",
       "owner": "packages/github/src/io/flakes.js"
     },
-    "citations.jsonl": {
-      "kind": "repo-data",
-      "owner": "packages/spec/src/io/boards.js"
-    },
     "cla-signatures.json": {
       "kind": "json",
       "owner": "packages/gate/src/io/check/cla.js"
-    },
-    "claim.sqlite": {
-      "kind": "sqlite",
-      "owner": "packages/outbox/src/io/relay/worker.js"
     },
     "cleanup-state.json": {
       "kind": "json",
@@ -729,10 +697,6 @@
     "deferred-notices.jsonl": {
       "kind": "jsonl",
       "owner": "packages/landing/src/io/deferred/notices.js"
-    },
-    "devices.sqlite": {
-      "kind": "sqlite",
-      "owner": "apps/relay/src/io/store/device.js"
     },
     "disk-policy.json": {
       "kind": "json",
@@ -822,11 +786,11 @@
     "keys.json": {
       "kind": "json",
       "owner": "packages/gate/src/io/test/action/cache.js"
-    },    "lookup-cache.json": {
+    },
+    "lookup-cache.json": {
       "kind": "json",
       "owner": "apps/cli/src/io/pinned/tool/build.js"
     },
-
     "landing-file-times.json": {
       "kind": "json",
       "owner": "apps/view/src/io/live/read.js"
@@ -858,10 +822,6 @@
     "load-bearing.json": {
       "kind": "repo-data",
       "owner": "packages/gate/src/logic/load/bearing.js"
-    },
-    "lock.sqlite": {
-      "kind": "sqlite",
-      "owner": "packages/link/src/io/relay/machine.js"
     },
     "main-red.json": {
       "kind": "json",
@@ -954,6 +914,10 @@
     "path-map.json": {
       "kind": "repo-data",
       "owner": "packages/codemap/src/logic/path/map.js"
+    },
+    "paused.json": {
+      "kind": "json",
+      "owner": "packages/drive/src/io/local.js"
     },
     "pending.json": {
       "kind": "json",
@@ -1067,25 +1031,9 @@
       "kind": "json",
       "owner": "packages/config/src/io/settings/inventory.js"
     },
-    "relay-health.sqlite": {
-      "kind": "sqlite",
-      "owner": "packages/link/src/io/relay/canary/health.js"
-    },
-    "relay-outbox.guard.sqlite": {
-      "kind": "sqlite",
-      "owner": "packages/outbox/src/io/relay/guard.js"
-    },
-    "relay-outbox.summary.json": {
-      "kind": "json",
-      "owner": "packages/link/src/io/relay/relink.js"
-    },
-    "relay-outbox.unsealed.json": {
-      "kind": "json",
-      "owner": "packages/outbox/src/io/relay.js"
-    },
     "relay-relink.json": {
-      "kind": "json",
-      "owner": "packages/link/src/io/relay/relink.js"
+      "kind": "repo-data",
+      "owner": "packages/api/src/io/main.js"
     },
     "relay.json": {
       "kind": "repo-data",
@@ -1227,10 +1175,6 @@
       "kind": "jsonl",
       "owner": "packages/stats/src/io/time/history.js"
     },
-    "storage-quota.sqlite": {
-      "kind": "sqlite",
-      "owner": "apps/relay/src/io/quota.js"
-    },
     "board-writers.json": {
       "kind": "json",
       "owner": "packages/gate/src/io/board-writers.js"
@@ -1238,6 +1182,10 @@
     "store-homes.json": {
       "kind": "json",
       "owner": "packages/gate/src/io/stores.js"
+    },
+    "known-duplicate-ids.json": {
+      "kind": "repo-data",
+      "owner": "apps/cli/src/io/commands/spec.js"
     },
     "stores.json": {
       "kind": "repo-data",
@@ -1263,17 +1211,9 @@
       "kind": "table",
       "owner": "packages/store/src/io/board/register.js"
     },
-    "table:board_link_delivery": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/board/inbox.js"
-    },
     "table:board_meta": {
       "kind": "table",
       "owner": "packages/store/src/io/board/meta.js"
-    },
-    "table:canary_schedule": {
-      "kind": "table",
-      "owner": "packages/link/src/io/relay/canary/health.js"
     },
     "table:decision_handoff_v1": {
       "kind": "table",
@@ -1283,18 +1223,6 @@
       "kind": "table",
       "owner": "packages/health/src/io/derived.js"
     },
-    "table:device": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/store/device.js"
-    },
-    "table:device_session": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/store/device.js"
-    },
-    "table:enrollment": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/store/device.js"
-    },
     "table:event": {
       "kind": "table",
       "owner": "packages/store/src/io/board/event/log.js"
@@ -1302,14 +1230,6 @@
     "table:event_archive": {
       "kind": "table",
       "owner": "packages/store/src/io/board/event/log.js"
-    },
-    "table:excluded_inventory": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/store/excluded.js"
-    },
-    "table:excluded_inventory_wrap": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/store/excluded.js"
     },
     "table:facts": {
       "kind": "table",
@@ -1330,10 +1250,6 @@
     "table:file_waiter": {
       "kind": "table",
       "owner": "packages/gate/src/io/test/file/pool.js"
-    },
-    "table:fingerprint": {
-      "kind": "table",
-      "owner": "packages/pages/src/io/relay/cache.js"
     },
     "table:gate_hop": {
       "kind": "table",
@@ -1371,89 +1287,17 @@
       "kind": "table",
       "owner": "packages/jobs/src/io/lease.js"
     },
-    "table:job_object": {
-      "kind": "table",
-      "owner": "packages/pages/src/io/relay/cache.js"
-    },
     "table:job_step": {
       "kind": "table",
       "owner": "packages/jobs/src/io/store.js"
-    },
-    "table:journal_head": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/journal.js"
-    },
-    "table:journal_meta": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/journal.js"
-    },
-    "table:journal_record": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/journal.js"
-    },
-    "table:journal_registration": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/journal.js"
-    },
-    "table:journal_snapshot": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/journal.js"
-    },
-    "table:journal_upload_status": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/journal.js"
     },
     "table:liveness_event": {
       "kind": "table",
       "owner": "packages/resources/src/io/liveness.js"
     },
-    "table:machine_lock": {
-      "kind": "table",
-      "owner": "packages/link/src/io/relay/machine.js"
-    },
-    "table:meta": {
-      "kind": "table",
-      "owner": "packages/pages/src/io/relay/cache.js"
-    },
-    "table:notice": {
-      "kind": "table",
-      "owner": "packages/pages/src/io/relay/cache.js"
-    },
-    "table:object": {
-      "kind": "table",
-      "owner": "packages/pages/src/io/relay/cache.js"
-    },
     "table:package_seal": {
       "kind": "table",
       "owner": "packages/gate/src/io/seals.js"
-    },
-    "table:page_meta": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/store/page.js"
-    },
-    "table:page_object": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/store/page.js"
-    },
-    "table:page_pin": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/store/page.js"
-    },
-    "table:page_upload": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/store/page.js"
-    },
-    "table:page_upload_object": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/store/page.js"
-    },
-    "table:person_enrollment": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/store/enrollment.js"
-    },
-    "table:phone_approval": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/store/device.js"
     },
     "table:program": {
       "kind": "table",
@@ -1463,57 +1307,9 @@
       "kind": "table",
       "owner": "packages/seats/src/io/projects.js"
     },
-    "table:relay_action_grants": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/auth.js"
-    },
-    "table:relay_board_off": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/auth.js"
-    },
-    "table:relay_boards": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/auth.js"
-    },
-    "table:relay_cleanup": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/auth.js"
-    },
-    "table:relay_coordinator_events": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/auth.js"
-    },
-    "table:relay_credentials": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/auth.js"
-    },
-    "table:relay_deleted_credentials": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/auth.js"
-    },
-    "table:relay_health": {
-      "kind": "table",
-      "owner": "packages/link/src/io/relay/canary/health.js"
-    },
     "table:relay_lease": {
       "kind": "table",
       "owner": "packages/sync/src/io/git/lock.js"
-    },
-    "table:relay_passkeys": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/auth.js"
-    },
-    "table:relay_person_authority": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/auth.js"
-    },
-    "table:relay_seats": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/auth.js"
-    },
-    "table:relay_users": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/auth.js"
     },
     "table:resource": {
       "kind": "table",
@@ -1579,13 +1375,9 @@
       "kind": "table",
       "owner": "packages/store/src/io/exchange.js"
     },
-    "table:storage_warning": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/quota.js"
-    },
     "table:temp": {
       "kind": "table",
-      "owner": "packages/outbox/src/io/relay/undo.js"
+      "owner": "packages/store/src/io/board.js"
     },
     "table:test_result": {
       "kind": "table",
@@ -1599,17 +1391,9 @@
       "kind": "table",
       "owner": "packages/verify/src/io/review/independence.js"
     },
-    "table:vault": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/store/vault.js"
-    },
     "table:waiter": {
       "kind": "table",
       "owner": "packages/resources/src/io/main.js"
-    },
-    "table:wrapped_key": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/store/device.js"
     },
     "temporary-edges.json": {
       "kind": "repo-data",
@@ -1663,10 +1447,6 @@
       "kind": "repo-data",
       "owner": "packages/codemap/src/io/cell/lint/inventory.js"
     },
-    "vault.sqlite": {
-      "kind": "sqlite",
-      "owner": "apps/relay/src/io/store/vault.js"
-    },
     "vendors.json": {
       "kind": "repo-data",
       "owner": "packages/items/src/logic/vendors.js"
@@ -1719,17 +1499,13 @@
       "kind": "json",
       "owner": "packages/moves/src/io/selection.js"
     },
-    "push.sqlite": {
-      "kind": "sqlite",
-      "owner": "apps/relay/src/io/push/subscriptions.js"
-    },
-    "table:push_subscription": {
-      "kind": "table",
-      "owner": "apps/relay/src/io/push/subscriptions.js"
-    },
     "runs.json": {
       "kind": "repo-data",
       "owner": "packages/gate/src/io/conformance-rows.js"
+    },
+    "video.json": {
+      "kind": "repo-data",
+      "owner": "packages/docs/src/io/shots/video.mjs"
     }
   },
   "exceptions": [],

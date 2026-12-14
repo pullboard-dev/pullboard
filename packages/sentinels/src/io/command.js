@@ -2,7 +2,6 @@ import { wakeReviewCapacity } from './wake.js';
 import { shoutConflictedReviews } from "../../../health/index.js";
 import { shoutLandingSelfCheck } from "../../../health/index.js";
 import { specApprovalBaselineExists } from "../../../store/index.js";
-import { relayRecovered } from "../../../link/index.js";
 import { prepareStaleObservation } from "../../../health/index.js";
 import { sweepClaims } from "../../../health/index.js";
 import { sweepLapsedClaims } from "../../../health/index.js";
@@ -23,10 +22,6 @@ import { planStaleState } from "../../../store/index.js";
 import { releaseGoneClaims } from "../logic/gone.js";
 /** CLI proposal and exact person decisions for board-owned watches [A6,D3]. */
 import { PERSON } from "../../../store/index.js";
-import {
-  requireSignedPerson,
-  signsPersonMoves,
-} from "../../../person/index.js";
 import { requirePersonChannel } from "../../../person/index.js";
 import { Refused } from "../../../kernel/index.js";
 import { dueSentinels } from "./main.js";
@@ -38,6 +33,7 @@ import { landingSelfCheckEnabled } from "../../../config/index.js";
 import { recordedHealthFindings } from "./findings.js";
 import { scanHealthSentinel } from "./findings.js";
 import { readScratchMemory } from "./memory.js";
+import { HEALTH_FINDINGS_CAP } from "../../../store/index.js";
 import { initialSpecApprovalBaseline } from "../../../spec/index.js";
 
 /** The watch command's existing string options, shared with the CLI parser. */
@@ -76,7 +72,7 @@ export function sweepDerivedWhenMainMoved(ctx, board, { trunkRef, derived = {} }
 }
 
 /** Scan health, then run due approved watches on pinned trunk unless the observer requests health only. */
-async function runSentinels({ ctx, withBoard, whoAmI, ordered, parseProcessCensus, sweepSubmitHandoffs, stalledGateDrives, landingSelfCheck, trunkRef, derived, healthOnly = false, lapsedOnly = false }) {
+async function runSentinels({ ctx, withBoard, whoAmI, ordered, parseProcessCensus, sweepSubmitHandoffs, stalledGateDrives, landingSelfCheck, trunkRef, derived, healthOnly = false, lapsedOnly = false, scan = scanHealthSentinel, runDue = runDueSentinels }) {
   if (lapsedOnly) {
     // The one-minute lapsed pass: expire lapsed claims and stop, so it stays cheap beside the ten-minute scan [C7,#8923].
     return withBoard(ctx, async board => {
@@ -97,7 +93,7 @@ async function runSentinels({ ctx, withBoard, whoAmI, ordered, parseProcessCensu
     refreshCapacityOutsideWrite(board, atomic);
     checkpointBoard(board.db);
     if (me.id === 'coordinator') {
-      const snapshot = await prepareStaleObservation(ctx, board, ordered, { relayRecovered: (root, options) => relayRecovered(root, options, ctx.io), specApprovalBaselineExists });
+      const snapshot = await prepareStaleObservation(ctx, board, ordered, { specApprovalBaselineExists });
       const plan = planStaleState(snapshot);
       if (plan.holdWarnings.length || plan.holdExpiries.length || plan.reviewReleases.length) {
         await ordered(ctx, board, 'maintainStaleState', [{ agentId: me.id, snapshot, health: ctx.config.health ?? {} }]);
@@ -106,18 +102,17 @@ async function runSentinels({ ctx, withBoard, whoAmI, ordered, parseProcessCensu
     const enabled = healthSentinelEnabled(ctx.config);
     if (enabled) {
       // Preserve bootstrap-before-observation ordering so the compatibility move cannot stale the scan.
-      const baseline = initialSpecApprovalBaseline(ctx, board, 'recordHealthFindings', { relayRecovered: (root, options) => relayRecovered(root, options, ctx.io), specApprovalBaselineExists });
+      const baseline = initialSpecApprovalBaseline(ctx, board, 'recordHealthFindings', { specApprovalBaselineExists });
       if (baseline) {
-        const io = ctx.io.personRequest || ctx.io.personRequestMoveId
-          ? { ...ctx.io, personRequest: undefined, personRequestMoveId: undefined } : ctx.io;
-        await ordered({ ...ctx, io }, board, 'recordSpecApprovalBaseline', [{ agentId: 'coordinator', baseline }]);
+        await ordered(ctx, board, 'recordSpecApprovalBaseline', [{ agentId: 'coordinator', baseline }]);
       }
-      const observation = scanHealthSentinel(ctx.file, { root: ctx.info.root, config: ctx.config, now: ctx.clock.now(), returnRejected: me.id === 'coordinator', memory: readScratchMemory,
-        ...(stalledGateDrives ? { gateDrives: stalledGateDrives } : {}) });
-      if (observation) {
-        try { await ordered(ctx, board, 'recordHealthFindings', [{ agentId: me.id, ...observation }]); }
-        catch (error) { if (!(error instanceof Refused) || error.code !== 'HEALTH_SCAN_STALE') throw error; }
-      }
+      // A stale scan, refused while scanning or while recording, skips this run's findings and never stops the due sentinels below (#47).
+      try {
+        const observation = scan(ctx.file, { root: ctx.info.root, config: ctx.config, now: ctx.clock.now(), returnRejected: me.id === 'coordinator', memory: readScratchMemory,
+          onCapped: count => ctx.io.say(`Health: ${count} findings past the cap of ${HEALTH_FINDINGS_CAP} were left out of this scan; pullboard health lists every finding.`),
+          ...(stalledGateDrives ? { gateDrives: stalledGateDrives } : {}) });
+        if (observation) await ordered(ctx, board, 'recordHealthFindings', [{ agentId: me.id, ...observation }]);
+      } catch (error) { if (!(error instanceof Refused) || error.code !== 'HEALTH_SCAN_STALE') throw error; }
     }
     if (enabled && me.id === 'coordinator' && ctx.info.isMain) { await wakeReviewCapacity(ctx, board, ordered); await shoutConflictedReviews(ctx, board, ordered); }
     // Landing notices its own broken checks (#10125); behind sentinels.landingSelfCheck, off by default.
@@ -128,7 +123,7 @@ async function runSentinels({ ctx, withBoard, whoAmI, ordered, parseProcessCensu
       ctx.io.say(healthOnly ? 'Health scan complete; approved watches require an explicit pullboard sentinel run.' : 'No enabled sentinel is due.');
       return 0;
     }
-    const { results, trunk } = await withSentinelTrunk(ctx.info.root, root => runDueSentinels({ root, board, agentId: me.id, parseProcessCensus,
+    const { results, trunk } = await withSentinelTrunk(ctx.info.root, root => runDue({ root, board, agentId: me.id, parseProcessCensus,
       ordered: (operation, args) => ordered(ctx, board, operation, args) }));
     ctx.io.result?.({ sentinels: results, trunk, health });
     ctx.io.say(`Sentinels: ${results.length} run from trunk ${trunk.branch}@${trunk.commit.slice(0, 12)}.`);
@@ -140,14 +135,15 @@ async function runSentinels({ ctx, withBoard, whoAmI, ordered, parseProcessCensu
 /**
  * Keep command parsing separate from the CLI's process and server setup. `stalledGateDrives(db, now)` is the drive
  * cell's detector for gate drives that renew their lease with no step; the health scan shouts each as Stuck.
+ * `scan` and `runDue` replace the health scan and the due-watch runner, so a test needs no process census (#47).
  */
-export async function sentinelCommand({ ctx, words, values, withBoard, whoAmI, ordered, parseProcessCensus, sweepSubmitHandoffs, stalledGateDrives, landingSelfCheck, trunkRef, derived }) {
+export async function sentinelCommand({ ctx, words, values, withBoard, whoAmI, ordered, parseProcessCensus, sweepSubmitHandoffs, stalledGateDrives, landingSelfCheck, trunkRef, derived, scan, runDue }) {
   const [verb, name, ...extra] = words;
-  if (verb === 'run' && !name && !extra.length) return runSentinels({ ctx, withBoard, whoAmI, ordered, parseProcessCensus, sweepSubmitHandoffs, stalledGateDrives, landingSelfCheck, trunkRef, derived, healthOnly: Boolean(values['health-only']), lapsedOnly: Boolean(values['lapsed-only']) });
+  if (verb === 'run' && !name && !extra.length) return runSentinels({ ctx, withBoard, whoAmI, ordered, parseProcessCensus, sweepSubmitHandoffs, stalledGateDrives, landingSelfCheck, trunkRef, derived, scan, runDue, healthOnly: Boolean(values['health-only']), lapsedOnly: Boolean(values['lapsed-only']) });
   if (extra.length || !['propose', 'approve', 'decline'].includes(verb) || !name) {
     throw new Refused('USAGE', 'use pullboard sentinel run, sentinel propose <name> --check "<command>" --every 10m --owner <seat or lane>, sentinel approve <name>, sentinel decline <name> --reason "<why>", or pullboard sentinels');
   }
-  if (verb !== 'propose' && !signsPersonMoves(ctx.info.root)) requirePersonChannel(ctx.io.personChannel);
+  if (verb !== 'propose') requirePersonChannel(ctx.io.personChannel);
   return withBoard(ctx, async board => {
     const me = whoAmI(ctx, board);
     let row;
@@ -162,8 +158,6 @@ export async function sentinelCommand({ ctx, words, values, withBoard, whoAmI, o
       if (!current) throw new Refused('STALE_SENTINEL', 'read the current proposals with pullboard sentinels');
       const digest = values.digest ?? current.digest;
       if (digest !== current.digest) throw new Refused('STALE_SENTINEL', 'this proposal changed after it was shown; refresh the pending watch and decide its current command, directory and schedule');
-      const confirmed = await requireSignedPerson(ctx, board, me, { verb: `sentinel-${verb}`, args: { name, digest, ...(verb === 'decline' ? { reason: String(values.reason ?? '') } : {}) } });
-      if (confirmed !== null) return confirmed;
       requirePersonChannel(ctx.io.personChannel);
       row = await ordered(ctx, board, 'decideSentinel', [{ agentId: PERSON, channel: ctx.io.personChannel ?? 'terminal',
         name, digest, decision: verb, reason: (values.reason ?? '').trim() }]);

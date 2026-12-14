@@ -6,7 +6,6 @@ import {
   doctrineProblems,
   reviewFamilyCover,
 } from '../../../../../packages/health/index.js';
-import { boardRemote } from '../../../../../packages/config/index.js';
 import { roleHosts } from '../../../../../packages/config/index.js';
 import { trunkRemote } from '../../../../../packages/config/index.js';
 import { withBoard } from '../context.js';
@@ -18,16 +17,6 @@ import {
   bareWorktreeFinding,
   tryGit,
 } from '../../../../../packages/git/index.js';
-import {
-  outdatedSender,
-  outdatedSenderLine,
-  unlinkedRelayProjects,
-} from '../../../../../packages/link/index.js';
-import {
-  formatSnapshotLimit,
-  pendingCheckpointProblem,
-  pendingSnapshotSize,
-} from '../../../../../packages/link/index.js';
 import {
   skillProblems,
 } from '../skills.js';
@@ -69,7 +58,7 @@ function jestProblem(root) {
 
 /** `pullboard doctor --hosts`: one line per role naming the hosts and ports it needs, for a sandbox allowlist [P7]. */
 function runHosts(io) {
-  const roles = roleHosts({ boardUrl: boardRemote()?.url, trunk: trunkRemote(io.cwd) });
+  const roles = roleHosts({ trunk: trunkRemote(io.cwd) });
   io.result?.({ hosts: roles });
   for (const [role, hosts] of Object.entries(roles)) io.say(`${role}: ${hosts.join(' ') || 'no network host'}`);
   return 0;
@@ -92,7 +81,7 @@ export async function run(io, { values = {} } = {}) {
   io.nativeBoard ??= await io.loadNativeBoard();
   const ctx = context(io);
   const agentHooks = agentHookStatus(ctx.info.root);
-  const problems = [...doctorProblems(ctx.file, ctx.info.root, tryGit, ctx.config, { isMain: ctx.allowSchemaUpgrade, checkAtCommit, release: packageData.version }), ...skillProblems(ctx.info.root), ...doctrineProblems(ctx.info.root, ctx.config), ...unlinkedRelayProjects(), ...runnerServiceProblems()];
+  const problems = [...doctorProblems(ctx.file, ctx.info.root, tryGit, ctx.config, { isMain: ctx.allowSchemaUpgrade, checkAtCommit, release: packageData.version }), ...skillProblems(ctx.info.root), ...doctrineProblems(ctx.info.root, ctx.config), ...runnerServiceProblems()];
   // Preserve doctor's read-only diagnosis of a missing or incompatible board before projecting its rows.
   const incompatible = new Set(['BOARD_MISSING', 'BOARD_TOO_OLD', 'SCHEMA_VERSION', 'EVENT_LOG_VERSION', 'TABLE_MISSING', 'COLUMN_MISSING', 'ITEM_FIELDS']);
   const cover = problems.some(problem => incompatible.has(problem.code)) ? { missingFamilies: [] }
@@ -105,6 +94,9 @@ export async function run(io, { values = {} } = {}) {
     message: `gate job ${job.id} waited over 2 min with no runner`,
     next: 'run pullboard runner add <ssh-host> or pullboard submit again to start the local runner' });
   problems.push(...appDaemonProblems({ daemons: residentDaemons(ctx.info.root), runners: loadMachineSettings().runners ?? [] }));
+  // A machine that once used a board on another host keeps board.url in its settings; 0.9.6 ignores it [P2].
+  if (loadMachineSettings().board?.url) problems.push({ code: 'REMOTE_BOARD_REMOVED', message: 'machine settings still name board.url, a board on another host; Pullboard 0.9.6 removed remote boards and ignores it',
+    next: 'remove url, token and commits from board in ~/.pullboard/settings.json' });
   const { detectLanguages, languageToolchains } = await import('../../../../../packages/gate/heavy.js');
   problems.push(...toolchainProblems(languageToolchains(detectLanguages(ctx.info.root)).toolchains, loadMachineSettings().runners ?? []));
   const packageText = textAt(ctx.info.root, 'package.json');
@@ -118,15 +110,6 @@ export async function run(io, { values = {} } = {}) {
   if (maintenanceProblem) problems.push(maintenanceProblem);
   const trunkProblem = trunkUpdateInsteadProblem(trunkRemote(io.cwd), ctx.info.root, 'refs/heads/main');
   if (trunkProblem) problems.push(trunkProblem);
-  const outdated = outdatedSender();
-  if (outdated) problems.push({ code: 'RELAY_SENDER_OUTDATED', message: outdatedSenderLine(outdated),
-    next: 'run pullboard relay recover to stop it and start this version\'s sender' });
-  const checkpointProblem = pendingCheckpointProblem(ctx.info.root);
-  if (checkpointProblem) problems.push(checkpointProblem);
-  const oversizedSnapshot = checkpointProblem ? null : pendingSnapshotSize(ctx.info.root);
-  if (oversizedSnapshot) problems.push({ code: 'RELAY_SNAPSHOT_LIMIT',
-    message: formatSnapshotLimit(oversizedSnapshot),
-    next: 'reduce the sealed board snapshot below the relay limit, then run pullboard status' });
   // With --reconcile and the runs_store flag on, one reconciler tick settles board-and-runs disagreements and names what it settled [B2,P7].
   const incompatibleBoard = problems.some(problem => incompatible.has(problem.code));
   const settled = values.reconcile && !incompatibleBoard && withBoardRead(ctx, board => runsStoreOn(board.db)) ? withBoard(ctx, board => settleOnce(board, ctx.file)) : null;
@@ -137,6 +120,6 @@ export async function run(io, { values = {} } = {}) {
     io.say('board is clean');
     return 0;
   }
-  for (const problem of problems) if (problem !== checkpointProblem) io.say(`problem: ${problem.message}; repair: ${problem.next}`);
+  for (const problem of problems) io.say(`problem: ${problem.message}; repair: ${problem.next}`);
   return 1;
 }

@@ -22,11 +22,7 @@ import {
 import {
   Refused,
 } from '../../../../../packages/kernel/index.js';
-import {
-  relayLinked,
-} from '../../../../../packages/link/index.js';
 import * as store from '../../../../../packages/store/index.js';
-import { gitExecFileSync } from '../../../../../packages/git/light.js';
 import { itemFolderSeat } from '../item/folder/identity.js';
 import { canonicalVendorFamily } from '../../../../../packages/items/index.js';
 import { seatFamily } from '../../../../../packages/items/light.js';
@@ -37,7 +33,6 @@ import { modelTierRoute } from '../route.js';
 import {
   context,
   ordered,
-  refuseRemoteCoordinatorModel,
   requiredModel,
   shellWord,
   withBoard,
@@ -51,32 +46,6 @@ import {
  */
 function registeredFamily(label) {
   return reviewCanonicalFamilies() ? canonicalVendorFamily(label) : label;
-}
-
-/**
- * Join a lane on the board host board.url names [P7]. The served board registers the seat with a remote marker in
- * place of a path here, and this worktree's git config keeps its name (pullboard.agent) and its own key
- * (pullboard.seatKey), which every later move as this seat carries [#10790].
- * @param {any} io
- * @param {{ positionals: string[], values: any }} parsed
- * @param {string} origin The board host, as the seat prints it.
- * @param {(move: object) => Promise<any>} postMove Posts one move to the served board.
- */
-export async function joinRemote(io, { positionals, values }, origin, postMove) {
-  const lane = positionals[1];
-  if (!lane) throw new Refused('NO_LANE', 'name a lane: pullboard join <lane> --model "<model name>" (see: pullboard lanes)');
-  const model = requiredModel(values.model, environmentAdapter().all(), `join ${shellWord(lane)}`);
-  const ctx = context(io);
-  const route = values.route ?? environmentAdapter().get('PULLBOARD_ROUTE') ?? modelTierRoute(model, ctx.config.modelTiers);
-  const { result } = await postMove({ verb: 'join', args: { lane, model, route, ...(values.family === undefined ? {} : { family: registeredFamily(values.family) }), ...(values.abilities === undefined ? {} : { abilities: abilitiesOf(values.abilities) }) } });
-  // Per-worktree config, so each seat's worktree in one clone keeps its own name.
-  gitExecFileSync(['config', 'extensions.worktreeConfig', 'true'], { cwd: ctx.info.root, stdio: 'ignore' });
-  gitExecFileSync(['config', '--worktree', 'pullboard.agent', result.agent], { cwd: ctx.info.root, stdio: 'ignore' });
-  // A board host from before seat keys issues none: the old key is removed so it is never sent as the new seat's.
-  if (result.key) gitExecFileSync(['config', '--worktree', 'pullboard.seatKey', result.key], { cwd: ctx.info.root, stdio: 'ignore' });
-  else try { gitExecFileSync(['config', '--worktree', '--unset', 'pullboard.seatKey'], { cwd: ctx.info.root, stdio: 'ignore' }); } catch { /* none was kept */ }
-  io.result?.({ agent: result.agent, lane, route, model, board: origin, ...(values.abilities === undefined ? {} : { abilities: abilitiesOf(values.abilities) }) });
-  io.say(`joined as ${result.agent} in the ${lane} lane via ${origin}${route === 'light' ? ', on the light route' : ''}`);
 }
 
 /** Run `pullboard join` and return its exit code. */
@@ -100,7 +69,6 @@ export async function run(io, { first: named, values }) {
     if (first !== COORDINATOR) throw new Refused('MAIN_IS_COORDINATOR', 'the main checkout is the coordinator; join from a worktree: git worktree add ../<dir>');
     const model = requiredModel(values.model, environmentAdapter().all(), `join ${shellWord(COORDINATOR)}${values.route ? ` --route ${shellWord(values.route)}` : ''}${values.family ? ` --family ${shellWord(values.family)}` : ''}`);
     const route = values.route ?? 'strong'; // The coordinator is always strong, whatever tier its model name maps to.
-    if (relayLinked(ctx.info.root)) refuseRemoteCoordinatorModel(ctx, 'join coordinator');
     const joined = await withBoard(ctx, async (board) => {
       const id = await ordered(ctx, board, 'register', [
         { lane: COORDINATOR, path: ctx.info.root, route, family: registeredFamily(values.family), model, parentDigest, sessionDigest },

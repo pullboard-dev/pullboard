@@ -59,8 +59,11 @@ function socketChild(mode, home) {
     };
     try {
       if (mode === 'view') {
-        rememberView({ port, pid: process.pid, secret: 'local-test', boundAt: new Date().toISOString() });
-        assert.equal(await runningView(port), null);
+        // runningView reuses only a record from this same version, so the record and the lookup
+        // carry one; without it the lookup returns null before it opens any socket.
+        const version = 'local-test';
+        rememberView({ port, pid: process.pid, secret: 'local-test', boundAt: new Date().toISOString(), version });
+        assert.equal(await runningView(port, null, version), null);
       } else {
         const transport = mode === 'native' ? fetch : mode === 'fixture' ? fetchFresh : fetchLocal;
         await assert.rejects(transport('http://127.0.0.1:' + port + '/', { signal: AbortSignal.timeout(2000) }),

@@ -12,7 +12,7 @@ const INDEX = 'packages/codemap/data/plan/cells.json';
 const TIERS = 'packages/gate/data/tests/tiers.json';
 const cell = (name, order) => ({ order, name, file: `packages/${name}/index.js` });
 const tier = file => ({ file, tier: 'T1', packages: ['packages/verify'], reasons: [`verify: ${file}`] });
-const index = cells => JSON.stringify({ version: 1, item: 1473, rfc: 'docs/rfcs/0006-cells.md', cells }, null, 2) + '\n';
+const index = cells => JSON.stringify({ version: 1, item: 1473, design: 'docs/architecture.md', cells }, null, 2) + '\n';
 const tiers = files => JSON.stringify({ version: 1, files }, null, 2) + '\n';
 
 /** Run git in a fixture repository and fail immediately if fixture setup is invalid. */

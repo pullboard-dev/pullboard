@@ -1,7 +1,7 @@
 /** Foreign prerequisites use only the authenticated receiving board's canonical E32 state [B24,E32,H16]. */
-import { boardLinkRecord } from "../../../../kernel/index.js";
-import { Refused } from "../../../../kernel/index.js";
-import { boardLinkStates } from "../../../../kernel/index.js";
+import { boardLinkRecord } from "../../../../kernel/light.js";
+import { Refused } from "../../../../kernel/light.js";
+import { boardLinkStates } from "../../../../kernel/light.js";
 import { foreignDependencies } from "../dependencies.js";
 
 /** The one live signed states link from this board to the child named `repo`, or the cause there is none: 'no link' or 'revoked'. */
@@ -28,7 +28,7 @@ function linkFor(board, repo) {
 export function requireLinkedForeign(board, after) {
   for (const ref of foreignDependencies(after)) {
     const { cause } = linkFor(board, ref.repo);
-    if (cause) throw new Refused('FOREIGN_UNLINKED', `${ref.repo}#${ref.id} names a repository this board has no live link to (${cause})`, `pullboard link ${ref.repo}`);
+    if (cause) throw new Refused('FOREIGN_UNLINKED', `${ref.repo}#${ref.id} names a repository this board has no live link to (${cause})`, 'drop that repo#id from --after; cross-repository links were removed with the relay in Pullboard 0.9.6');
   }
 }
 

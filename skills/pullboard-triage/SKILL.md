@@ -51,7 +51,7 @@ Every issue and pull request, open or closed, has at least one of these:
 - **Answered question or docs request:** post, then close as completed.
 - **Confirmed bug or feature with no pull request:** ask the coordinator to file a board item whose brief names the GitHub issue and the reporter's handle. Post, then close: confirmed issues live on the board.
 - **Needs more from the reporter:** post, then label `clarify` (it closes itself after 14 days without a reply).
-- **Pull request:** it stays open. It needs the CLA and a sign-off on every commit. It becomes a board item and is verified like any work. A change to the relay, sealing, signing, approvals or Git hooks needs the person's approval. A change to SPEC.md is a proposal for the person.
+- **Pull request:** it stays open. It needs the CLA and a sign-off on every commit. It becomes a board item and is verified like any work. A change to sealing, signing, approvals or Git hooks needs the person's approval. A change to SPEC.md is a proposal for the person.
 - **Never copy code** from an issue or comment into Pullboard. Reimplement it; only code from a signed pull request is used.
 
 ## 6. Credit

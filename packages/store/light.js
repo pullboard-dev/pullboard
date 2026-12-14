@@ -6,8 +6,8 @@ export { landingMayWait, openBoardReadOnly, boardId, listItems, busyRefusal, rea
 export { landingTestDefects } from './src/logic/board/landing/test/history.js';
 export { hasPendingCpuNotices, hasPendingDispatchNotices } from './src/logic/board/receipts.js';
 export { awaitingGateOrReview, pendingSubmitHandoff, submitHandoff } from './src/io/submit/handoff/records.js';
-export { syncMayAct, baselineReceiptsPending, relayStateExists, gitSyncLinked, relayMachineDirectory } from './src/io/home.js';
-/** The received-state read the status route needs, taken from the logic file the relay barrel re-exports so the light door adds no relay transport [C7,#12198]. */
+export { syncMayAct, baselineReceiptsPending, gitSyncLinked } from './src/io/home.js';
+/** The received-state read the status route needs, from the pure logic file, so the light door adds no transport [C7,#12198]. */
 export { readReceivedBoardState } from './src/logic/board/link.js';
 export { openBoardForRead, closeBoard } from './src/io/board/read/snapshot.js';
 export { schemaMissing, writeRefused } from './src/io/board/migrate.js';

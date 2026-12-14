@@ -106,7 +106,7 @@ test('cli.io-cli-main-run.beat-reads-command-clock: clause 3: a command run thro
   assert.equal(beat.at(), box.clock.now().toISOString(), 'the beat carries the injected clock\'s time');
 });
 
-test('cli.io-cli-main-run.io-carries-github-keys: clause 1: the io object that run.js builds carries io.githubKeys beside io.checkpointInBackground, and it reads a member\'s keys exactly as the github front door\'s githubKeys does [C7,#12428]', async t => {
+test('cli.io-cli-main-run.io-carries-github-keys: clause 1: the io object that run.js builds carries io.githubKeys, and it reads a member\'s keys exactly as the github front door\'s githubKeys does [C7,#12428]', async t => {
   const box = await fixture(t);
   const key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOnlyATestKeyForTheCarryingCase';
   const server = createServer((request, response) => {
@@ -127,7 +127,6 @@ test('cli.io-cli-main-run.io-carries-github-keys: clause 1: the io object that r
   const ran = await cli(box, box.seats.actor.path, ['version']);
   assert.equal(ran.code, 0, ran.out + ran.err);
   assert.equal(typeof seen.io.githubKeys, 'function', 'run.js puts githubKeys on the io object');
-  assert.ok('checkpointInBackground' in seen.io, 'beside io.checkpointInBackground');
   assert.deepEqual(await seen.io.githubKeys('carrier'), [key]);
   assert.deepEqual(await seen.io.githubKeys('carrier'), await githubKeys('carrier'), 'the same answer the github front door gives');
 });

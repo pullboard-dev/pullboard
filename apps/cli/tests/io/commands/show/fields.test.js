@@ -10,11 +10,7 @@ import { FIXTURE_BRIEF } from '../../../fixtures/api.js';
 import { withFixtureBoard } from '../../../fixtures/board.js';
 import { runCliInProcess } from '../../../fixtures/process.js';
 import { relateItems } from '../../../../../../packages/store/index.js';
-import { generateBoardKey } from '../../../../../../packages/kernel/index.js';
-import { openPagedSnapshot } from '../../../../../../packages/pages/index.js';
-import { writePagedSnapshot } from '../../../../../../packages/pages/index.js';
 
-const ENGINE = 56;
 
 /** A fixture repo with three items, items.typedFields on, two declared fields and values on the first two. */
 async function fixture(t) {
@@ -45,28 +41,7 @@ async function fixture(t) {
   return { box, ids, run, json, setting };
 }
 
-/** Seal one item row the way the relay writer does and open it as a phone reader would. */
-async function viewOf(row) {
-  const objects = new Map();
-  const context = {
-    key: await generateBoardKey(), boardId: 'c'.repeat(32), sequence: 7,
-    put(object) { objects.set(object.id, object); },
-    get(id) { return objects.get(id).bytes; },
-    lookup() { return undefined; },
-    remember() {},
-  };
-  const item = { title: 'Alpha item', lane: 'app', specs: ['G1'], status: 'open', criterion: 'c', brief: 'b', verdicts: [], history: [], thread: [], ...row };
-  const document = { version: 1, tables: {
-    board_meta: [{ meta_key: 'board_id', meta_value: context.boardId }, { meta_key: 'relay_applied_sequence', meta_value: '7' }, { meta_key: 'relay_engine_version', meta_value: String(ENGINE) }],
-    shout: [], event: [], item: [{ item_id: item.id }], agent: [], verdict: [], sqlite_sequence: [],
-  }, presentation: { version: 1, config: { name: 'Fixture board' }, state: {
-    items: [item], agents: [], shouts: [], decisions: [], asked: [], events: [], holds: [], spec: [], practice: [], lanes: ['app'], owning: ['app'],
-  }, shouts: [] } };
-  const root = await writePagedSnapshot(document, context);
-  return openPagedSnapshot(root, context, { maxEngine: ENGINE });
-}
-
-test('cli.journeys-show-fields.a-typed-field-shows-in-show: clause 1: a typed field shows in show, export and the view [C7,#9365]', async t => {
+test('cli.journeys-show-fields.a-typed-field-shows-in-show: clause 1: a typed field shows in show and export [C7,#9365]', async t => {
   const { ids: [a], run, json } = await fixture(t);
   const shown = await run(['show', String(a)]);
   assert.match(shown.stdout, /^fields:\n {2}points \(number\): 5\n {2}priority \(choice\): high$/mu);
@@ -74,10 +49,6 @@ test('cli.journeys-show-fields.a-typed-field-shows-in-show: clause 1: a typed fi
   assert.deepEqual((await json(['show', String(a)])).body.fields, fields);
   const exported = JSON.parse((await run(['export'])).stdout);
   assert.deepEqual(exported.fields[a], fields);
-  const page = await viewOf({ id: a, fields: (await json(['show', String(a)])).body.fields });
-  const boot = await page.presentation();
-  assert.deepEqual(boot.state.items[0].fields, fields, 'the view first screen shows the field');
-  assert.deepEqual((await page.item(a)).fields, fields);
 });
 
 test('cli.journeys-show-fields.list-and-roadmap-filter-by-a: clause 2: list and roadmap filter by a field, and with items.typedFields off the same filter refuses [C7,#9365]', async t => {

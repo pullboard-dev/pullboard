@@ -32,23 +32,23 @@ test('config.submit-guards.registry-policy-validates-paths-and: registry policy 
   }
   const box = registryRepo(t);
   const base = box.git('rev-parse', 'HEAD').trim();
-  const rules = [{ inputs: ['src/moves/**'], tests: ['apps/cli/journeys/relay/credential.test.js'] }];
+  const rules = [{ inputs: ['src/moves/**'], tests: ['apps/cli/journeys/move/registry.test.js'] }];
   assert.deepEqual(selectRegistryGuards(box.root, rules, { base, changed: ['web/unrelated.js'] }), []);
   box.git('mv', 'src/moves/known.js', 'web/renamed.js');
   box.commit('chore: rename the fixture move out of its registry');
-  assert.deepEqual(selectRegistryGuards(box.root, rules, { base, git }), ['apps/cli/journeys/relay/credential.test.js']);
+  assert.deepEqual(selectRegistryGuards(box.root, rules, { base, git }), ['apps/cli/journeys/move/registry.test.js']);
   assert.deepEqual(selectRegistryGuards(box.root, rules, { trunk: 'main', changed: ['web/unrelated.js'], git }),
-    ['apps/cli/journeys/relay/credential.test.js'], 'the real trunk merge base overrides caller-supplied changes');
+    ['apps/cli/journeys/move/registry.test.js'], 'the real trunk merge base overrides caller-supplied changes');
   const renamedOut = box.git('rev-parse', 'HEAD').trim();
   box.git('mv', 'web/renamed.js', 'src/moves/renamed.js');
   box.commit('chore: rename the fixture move into its registry');
-  assert.deepEqual(selectRegistryGuards(box.root, rules, { base: renamedOut, git }), ['apps/cli/journeys/relay/credential.test.js']);
+  assert.deepEqual(selectRegistryGuards(box.root, rules, { base: renamedOut, git }), ['apps/cli/journeys/move/registry.test.js']);
   const beforeDelete = box.git('rev-parse', 'HEAD').trim();
   box.git('rm', 'src/moves/renamed.js');
   box.commit('chore: delete the fixture registry input');
-  assert.deepEqual(selectRegistryGuards(box.root, rules, { base: beforeDelete, git }), ['apps/cli/journeys/relay/credential.test.js']);
-  assert.deepEqual(selectRegistryGuards(box.root, rules, { base, changed: ['src/moves/deleted.js'] }), ['apps/cli/journeys/relay/credential.test.js']);
-  assert.deepEqual(selectRegistryGuards(box.root, rules), ['apps/cli/journeys/relay/credential.test.js'], 'an unknown base retains every obligation');
+  assert.deepEqual(selectRegistryGuards(box.root, rules, { base: beforeDelete, git }), ['apps/cli/journeys/move/registry.test.js']);
+  assert.deepEqual(selectRegistryGuards(box.root, rules, { base, changed: ['src/moves/deleted.js'] }), ['apps/cli/journeys/move/registry.test.js']);
+  assert.deepEqual(selectRegistryGuards(box.root, rules), ['apps/cli/journeys/move/registry.test.js'], 'an unknown base retains every obligation');
 });
 
 

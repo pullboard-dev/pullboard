@@ -6,12 +6,11 @@ import {
 import {
   barActorForCommand,
   launchBaseline,
-  main,
   ordered,
   whoAmI,
   withBoard,
 } from '../entry.js';
-import { personCommandContext } from '../context.js';
+import { context } from '../context.js';
 import { recordTimeCheckpoint } from '../../../../../packages/stats/index.js';
 import { retainedReceipts } from '../../../../../packages/gate/index.js';
 import { events } from '../../../../../packages/store/index.js';
@@ -24,7 +23,7 @@ import { landingSelfCheckPorts } from '../landing/sentinel-landing.js';
 
 /** Run `pullboard sentinel` and return its exit code. */
 export async function run(io, { first, second, rest, values }) {
-  const ctx = personCommandContext(io, { main, ordered });
+  const ctx = context(io);
   const result = await sentinelCommand({ ctx, words: [first, second, ...rest].filter(value => value !== undefined), values, withBoard, whoAmI, ordered, parseProcessCensus,
     // The comparison cache and landing batches the health cell's landing self-check reads, behind sentinels.landingSelfCheck (#10125).
     landingSelfCheck: landingSelfCheckPorts,

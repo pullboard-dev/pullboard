@@ -14,7 +14,6 @@ import { headCommit } from '../../../git/index.js';
 import { tryGit } from '../../../git/index.js';
 import { Refused } from '../../../kernel/index.js';
 import { criterionClauses } from '../../../state/index.js';
-import { verifiedPasskeyRowDecision } from '../../../person/index.js';
 import { itemPolicy } from '../../../sandbox/index.js';
 import { mainPolicy } from '../../../sandbox/index.js';
 import { policyAt } from '../../../sandbox/index.js';
@@ -97,7 +96,7 @@ export function criterionFreezer({ root, isMain, config: checkoutConfig }, { cap
       return exact ? { ...record, applied: true } : record;
     }) : [];
     const rules = board ? agentDoctrine(reader, board, { facts, decisions }) : loadDoctrine(root, config);
-    if (board) refuseAgentApprovedRows(root, { board, config: facts?.config ?? config, item }, { store, verifiedPasskeyRowDecision });
+    if (board) refuseAgentApprovedRows(root, { board, config: facts?.config ?? config, item }, { store });
     const spec = board && facts ? liveCriterionSpec(root, facts, item, decisions) : loadSpec(root, config);
     const frozen = frozenCriterion(spec, item, rules);
     const signed = board && barReadinessRequired(board, item) ? barReadiness(board, item, {}, { itemCheckBaseline }).signed : null;

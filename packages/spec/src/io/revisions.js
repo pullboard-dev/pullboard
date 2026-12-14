@@ -142,12 +142,31 @@ export function markAppliedRevisions(board, records, at, { rowDrafts }) {
   board.db.prepare('UPDATE board_meta SET meta_value=? WHERE meta_key=?').run(JSON.stringify(drafts), 'row_drafts');
 }
 
-/** Expose both sides of each outstanding revision through the shared person projection. */
-export function projectSpecRevisions(state, drafts, decisions) {
+/**
+ * Whether an approved revision's proposed row already stands in SPEC.md word for word: the row it revises now has the
+ * proposed text, gate and status. Why: approvals applied by an older engine, or whose decision record a later decision on
+ * the same row replaced, kept applied unset and sat in Rulings as "pending spec apply" forever, with nothing left to apply (#57).
+ *
+ * @param {{ revises: string, replacement: string }} draft
+ * @param {{ id: string, text: string, gate?: string, status: string }[]} rows SPEC.md's current rows.
+ */
+export function revisionInSpec(draft, rows) {
+  const proposed = parseSpec(`## Revision\n${draft.replacement}\n`).rows[0];
+  const current = rows.filter(row => row.id === draft.revises);
+  return Boolean(proposed) && current.length === 1 && current[0].text === proposed.text
+    && (current[0].gate ?? '') === (proposed.gate ?? '') && current[0].status === proposed.status;
+}
+
+/**
+ * Expose both sides of each outstanding revision through the shared person projection. An approved revision whose
+ * proposed row is already in SPEC.md (`specRows`, the state's spec rows by default) counts as applied and leaves it [#57].
+ */
+export function projectSpecRevisions(state, drafts, decisions, specRows = state.spec ?? []) {
   const approvals = new Map(decisions.filter(record => record.decision === 'approve' && record.revision)
     .map(record => [record.revision.proposal, record]));
+  const approved = draft => draft.decision === 'approve' || approvals.has(draft.id);
   const revisions = drafts.filter(draft => draft.revises && !draft.applied && draft.decision !== 'decline'
-    && !approvals.get(draft.id)?.applied)
+    && !approvals.get(draft.id)?.applied && !(approved(draft) && typeof draft.replacement === 'string' && revisionInSpec(draft, specRows)))
     .map(draft => ({ ...draft, ...(approvals.has(draft.id) ? { decision: 'approve', decisionEvent: approvals.get(draft.id).event } : {}),
       old: parseSpec(`## Revision\n${draft.source}\n`).rows[0],
       proposed: parseSpec(`## Revision\n${draft.replacement}\n`).rows[0] }));

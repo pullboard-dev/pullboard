@@ -466,7 +466,7 @@ export function buildCellsPlan({ paths, edges, sources, seed, base }) {
   return {
     version: 1,
     item: 1473,
-    rfc: 'docs/rfcs/0006-cells.md',
+    design: 'docs/architecture.md',
     base,
     seed: { source: seed.source, sha256: seed.sha256, paths: Object.keys(seed.files).length, tests: Object.keys(seed.tests ?? {}).length },
     names: CELL_NAMES,

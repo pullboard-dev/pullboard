@@ -1,5 +1,5 @@
 /**
- * The command line's entry: parse the arguments, bind the checkout, run the relay and baseline work around the
+ * The command line's entry: parse the arguments, bind the checkout, run the Git sync and baseline work around the
  * command when there is any, and dispatch through the lazy command table. It loads a module only when the command
  * in hand needs it, so --version and a read pay for nothing they do not run [C7].
  */
@@ -51,8 +51,8 @@ const NO_SCRATCH = new Set(['list', 'show', 'whoami', 'status', 'inbox', 'roadma
  */
 export function writesBoard([command, first]) {
   return WRITES.has(command) || (command === 'tool-build' && first === 'promote') || (command === 'patch' && ['attach', 'remove', 'object'].includes(first))
-    || (command === 'request' && Boolean(first) && first !== 'list') || (command === 'lane' && first === 'add') || (command === 'settings' && Boolean(first) && !['board.url', 'board.token'].includes(first))
-    || (command === 'spec' && first === 'apply') || (command === 'relay' && ['on', 'off'].includes(first));
+    || (command === 'request' && Boolean(first) && first !== 'list') || (command === 'lane' && first === 'add') || (command === 'settings' && Boolean(first))
+    || (command === 'spec' && first === 'apply');
 }
 
 /**
@@ -60,7 +60,7 @@ export function writesBoard([command, first]) {
  * person channels keep their identity and load nothing for it.
  */
 async function bindCheckoutSession(io, positionals, values) {
-  if (values.help || values.version || io.personChannel === 'view' || io.personRequest) return;
+  if (values.help || values.version || io.personChannel === 'view') return;
   const [command] = positionals;
   if (command === 'takeover' && (positionals.length !== 1 || Object.keys(values).some((key) => key !== 'json'))) {
     throw new Refused('USAGE', 'pullboard takeover takes no arguments; run pullboard takeover [--json]');
@@ -147,9 +147,6 @@ export async function main(rawArgv, streams) {
   return status;
 }
 
-// The commands a seat with board.url set sends to the board host: two reads, the worker loop's moves and shout [P7].
-const REMOTE_COMMANDS = new Set(['show', 'whoami', 'next', 'claim', 'fact', 'release', 'submit', 'done', 'verify', 'shout', 'test']);
-
 /** Parse and execute one CLI command, binding its checkout session and Git-fact scope. */
 async function runMain(argv, streams) {
   const io = commandOutput(argv, streams, {
@@ -162,26 +159,12 @@ async function runMain(argv, streams) {
     io.refusal = (error, ...rest) => { streams.traceRecord.refusal = error; return report.call(io, error, ...rest); };
   }
   io.loadNativeBoard = streams.loadNativeBoard;
-  // Only the served API sets this, for a seat joined over it from another machine [P7].
-  io.remoteAgent = streams.remoteAgent;
   io.afterDeferred = streams.afterDeferred;
-  io.withOutboxGuard = streams.withOutboxGuard;
-  io.replayConflictRecord = streams.replayConflictRecord;
-  io.remoteBoardMissing = streams.remoteBoardMissing;
-  io.uncertainUploadFailure = streams.uncertainUploadFailure;
-  io.decideUncertainBaseline = streams.decideUncertainBaseline;
-  io.checkpointPublisher = streams.checkpointPublisher;
-  io.relayOrdering = streams.relayOrdering;
   io.markWriter = streams.markWriter;
-  io.checkpointInBackground = streams.checkpointInBackground;
   /** The github door's key reader, loaded at its first call so a command that never reads keys pays for no github module [C7,#12428]. */
   io.githubKeys = async login => (await import('../../../../../packages/github/index.js')).githubKeys(login);
-  io.scheduleCheckpoint = streams.scheduleCheckpoint;
-  io.requestCheckpointCheck = streams.requestCheckpointCheck;
-  io.checkpointWorker = streams.checkpointWorker;
   io.openBoard = streams.openBoard ?? ((...args) => io.nativeBoard.openBoard(...args));
   io.nativeBoardPorts = streams.nativeBoardPorts ?? ((...args) => io.nativeBoard.nativeBoardPorts(...args));
-  io.outboxFields = streams.outboxFields; io.outboxPolicy = streams.outboxPolicy; io.flushOutbox = streams.flushOutbox; io.queueMove = streams.queueMove; io.outboxHasPendingCreatedItem = streams.outboxHasPendingCreatedItem;
   io.loadProcessPorts = streams.loadProcessPorts;
   /** A queue-wait reporter supplied by the composition root; a caller that supplies none gets a silent one. */
   io.gateWaitReporter = streams.gateWaitReporter ?? (() => () => {});
@@ -197,9 +180,7 @@ async function runMain(argv, streams) {
   // In-process tests replace the detached audit launch; production always starts apps/cli/src/io/landing/audit.js.
   io.nudgeMainAudit = streams.nudgeMainAudit;
   /** Bind recursive CLI operations to this process root's native provider. */
-  io.runCommand = (args, nextStreams) => main(args, { ...nextStreams, gateWaitReporter: io.gateWaitReporter, loadProcessPorts: io.loadProcessPorts, loadNativeBoard: io.loadNativeBoard, hookWorker: io.hookWorker, launchRelaySender: io.launchRelaySender, withOutboxGuard: io.withOutboxGuard, replayConflictRecord: io.replayConflictRecord, remoteBoardMissing: io.remoteBoardMissing, uncertainUploadFailure: io.uncertainUploadFailure, decideUncertainBaseline: io.decideUncertainBaseline, checkpointPublisher: io.checkpointPublisher, relayOrdering: io.relayOrdering, checkpointInBackground: io.checkpointInBackground, githubKeys: io.githubKeys, scheduleCheckpoint: io.scheduleCheckpoint, requestCheckpointCheck: io.requestCheckpointCheck, checkpointWorker: io.checkpointWorker, openBoard: io.openBoard, nativeBoardPorts: io.nativeBoardPorts, outboxFields: io.outboxFields, outboxPolicy: io.outboxPolicy, flushOutbox: io.flushOutbox, queueMove: io.queueMove, outboxHasPendingCreatedItem: io.outboxHasPendingCreatedItem });
-  // Background launch is a CLI operation; lower relay code receives it explicitly.
-  io.launchRelaySender = streams.launchRelaySender;
+  io.runCommand = (args, nextStreams) => main(args, { ...nextStreams, gateWaitReporter: io.gateWaitReporter, loadProcessPorts: io.loadProcessPorts, loadNativeBoard: io.loadNativeBoard, hookWorker: io.hookWorker, githubKeys: io.githubKeys, openBoard: io.openBoard, nativeBoardPorts: io.nativeBoardPorts });
   let sync = true;
   let needsRepo = true;
   let parsed;
@@ -220,7 +201,7 @@ async function runMain(argv, streams) {
       // A private item never makes an otherwise unrelated repo transport on the way in or out.
       && !(command === 'add' && parsed.values.private === true)
       && !(command === 'verify' && parsed.values.compare)
-      // A coordinator declaration on a linked clone must refuse before auto-link or relay sync.
+      // A coordinator declaration never waits on the Git sync around it.
       && !(command === 'join' && parsed.positionals[1] === (await import('../../../../../packages/config/index.js')).COORDINATOR);
     needsRepo = !(parsed.values.help || parsed.values.version || command === 'help' || command === 'version');
   } catch { sync = false; needsRepo = false; }
@@ -230,42 +211,14 @@ async function runMain(argv, streams) {
     await io.prepareProcessPorts();
     return (await import('../../../../../packages/seats/index.js')).runAgentHook(io, parsed.positionals[1], io.hookWorker);
   }
-  // A seat whose board lives on another host joins, reads and moves it over HTTP and opens no board.sqlite [P7].
-  // A command the board host runs for a channel (api, view, mcp) is already on the board, so it never posts back to itself.
-  const remoteJoin = parsed?.positionals[0] === 'join' && parsed.positionals[1] !== 'coordinator';
-  if (parsed && !parsed.values.help && !parsed.values.version && !io.personChannel && (remoteJoin || REMOTE_COMMANDS.has(parsed.positionals[0]))) {
-    const remote = await import('../remote/board.js');
-    let target;
-    // A malformed machine settings file is an ordinary refusal, JSON under --json, not a thrown Refused [N2].
-    try { target = remote.remoteBoard(); } catch (error) {
-      if (!(error instanceof Refused)) throw error;
-      await io.prepareRefusal();
-      io.refusal(error);
-      io.flush(1);
-      return 1;
-    }
-    if (target && (remoteJoin || ['show', 'whoami'].includes(parsed.positionals[0]))) return remote.runRemoteRead(io, parsed, target);
-    // A seat's test runs here and posts only its receipt, so the board host never runs a test on its request path.
-    if (target && parsed.positionals[0] === 'test') return (await import('../test/remote.js')).runRemoteTest(io, parsed.positionals.slice(1), parsed.values, target);
-    if (target) return (await import('../remote/moves.js')).runRemoteMove(io, parsed, target);
-  }
   const git = needsRepo ? await import('../../../../../packages/git/light.js') : null;
   git?.setResumeSourceFacts(parsed?.positionals[0] === 'resume');
   if (parsed) {
     try {
       // Checkout identity supplies the display role even if a person-channel check refuses first.
       try { const info = needsRepo ? git.repoInfo(io.cwd) : null; if (info?.isMain) io.caller('coordinator', info.root); } catch { /* Unknown checkouts retain existing guidance. */ }
-      let preflightRelay;
-      if (parsed.values.as === 'person' && !parsed.values.help && !parsed.values.version) {
-        await io.prepareProcessPorts();
-        io.nativeBoard ??= await io.loadNativeBoard();
-        preflightRelay = (({ DEFAULT_RELAY, relayStatus }) => ({ DEFAULT_RELAY, relayStatus }))(await import('../../../../../packages/link/index.js'));
-      }
-      const [command, verb] = parsed.positionals;
-      const remoteRelayOn = command === 'relay' && verb === 'on' && !parsed.values.all;
-      if (!parsed.values.help && !parsed.values.version &&
-          (parsed.values.as === 'person' && command !== 'decisions' && !await (await import('../../../../../packages/person/index.js')).personMovesSigned(io.cwd, io, { ...preflightRelay, relayStatus: root => preflightRelay.relayStatus(root, io),
-            openBoard: (await import('../context.js')).nativeBoardOpeners(io).openBoard }) || command === 'relay' && ['on', 'join', 'revoke', 'members'].includes(verb) && !remoteRelayOn)) {
+      const [command] = parsed.positionals;
+      if (!parsed.values.help && !parsed.values.version && parsed.values.as === 'person' && command !== 'decisions') {
         (await import('../../../../../packages/person/index.js')).requirePersonChannel(io.personChannel);
         io.caller('person');
       }
@@ -285,7 +238,7 @@ async function runMain(argv, streams) {
       await rememberTrunk(io, git);
     }
     traceServeStartup('cli-command-preamble-start');
-    // The relay and baseline work loads only where a relay token, relay state, a link or a pending result exists.
+    // The Git sync and baseline work loads only where a Git-synced board or a pending result exists.
     /** Load the work around the command when any of it could act here, or null. */
     const syncWork = async () => {
       if (!sync || !(await import('../../../../../packages/store/light.js')).syncMayAct(io.cwd)) return null;
@@ -293,7 +246,7 @@ async function runMain(argv, streams) {
       io.nativeBoard ??= await io.loadNativeBoard();
       return import('../sync.js');
     };
-    await (await syncWork())?.syncBefore(io, io.runCommand);
+    await (await syncWork())?.syncBefore(io);
     traceServeStartup('cli-command-preamble-ready');
     const code = await (await import('./run/command.js')).runCommand(argv, io);
     if (io.submitToolingAttempt?.retry) return code;

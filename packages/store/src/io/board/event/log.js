@@ -285,5 +285,33 @@ export function moveEventsToArchive(board, itemIds, archivedAt) {
   });
 }
 
+/** Health-scan events a board keeps: every reader takes only the newest, so older scans are dead weight [C7,#13126]. */
+export const HEALTH_SCANS_KEPT = 10;
+
+/**
+ * Delete every health-scan event but the newest `keep`, and return how many went; a dry run deletes nothing and
+ * returns how many would go.
+ * Why: each scan stores its whole finding list and nothing removed the old ones, so a board grew by hundreds of MB a
+ * day of scans no reader looks at. Like the archive move, this module is the one writer of the event tables, so it
+ * lifts the append-only guards for this one delete and puts them back in the same transaction.
+ * @param {any} board
+ * @param {{ keep?: number, dryRun?: boolean }} [options]
+ * @returns {number}
+ */
+export function pruneHealthScans(board, { keep = HEALTH_SCANS_KEPT, dryRun = false } = {}) {
+  if (!Number.isSafeInteger(keep) || keep < 1) throw new Refused('USAGE', 'keep at least the newest health scan');
+  const oldest = board.db.prepare("SELECT event_id FROM event WHERE event_kind = 'health-scan' ORDER BY event_id DESC LIMIT 1 OFFSET ?").get(keep - 1);
+  if (!oldest) return 0;
+  const old = "FROM event WHERE event_kind = 'health-scan' AND event_id < ?";
+  const count = board.db.prepare(`SELECT COUNT(*) AS n ${old}`).get(oldest.event_id).n;
+  if (!count || dryRun) return count;
+  return atomic(board, () => {
+    const restore = suspendStoreGuards(board);
+    const deleted = board.db.prepare(`DELETE ${old}`).run(oldest.event_id).changes;
+    restore();
+    return Number(deleted);
+  });
+}
+
 /** Preserve the native clock fallback when conditional holds write item fields [M1,C7]. */
 function setItem(board, id, fields, at) { return writeItemFields(board, id, fields, at, now); }

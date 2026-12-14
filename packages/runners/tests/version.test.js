@@ -1,4 +1,4 @@
-/** @pullboard-test-input package.json apps/cli/pullboard.js packages/store/src/io/board/schema/source.js packages/pages/src/io/relay/presentation.js */
+/** @pullboard-test-input package.json apps/cli/pullboard.js packages/store/src/io/board/schema/source.js */
 /** Unmerged source protects both shared formats, including indirect openers and real hooks [A5,A6]. */
 import { copyPackageFiles } from '../index.js';
 import { packageFiles } from '../index.js';
@@ -152,24 +152,6 @@ test('runners.version.a-newer-lane-can-make-a: clause 1: a newer lane can make a
   const finding = JSON.parse(r.stdout).problems.find(p => p.code === 'SCHEMA_VERSION');
   assert.ok(finding); assert.match(finding.next, /merge.*main checkout.*status there/);
   assert.doesNotMatch(finding.next, /^run pullboard status/); assert.deepEqual(box.versions(), before);
-});
-
-test('runners.version.relay-snapshot-guards-its-native-board: clause 1: relay snapshot guards its native board open even when presentation is already supplied [A5,A6]', t => {
-  const box = fixture(t); const before = box.versions(); box.bump('EVENT_LOG_VERSION', 1, 2);
-  const relay = toolSourcePath(box.lane, 'packages/pages/src/io/relay/presentation.js');
-  const original = readFileSync(relay, 'utf8');
-  const supplied = original.replace(/^export function relayPresentation\([^\n]+\) \{[\s\S]*?^\}/mu,
-    'export function relayPresentation() { return {version:1,state:{events:[]}}; }');
-  assert.notEqual(supplied, original, 'supply presentation without replacing the actual snapshot opener');
-  writeFileSync(relay, supplied);
-  const result = box.probe(`import { nativeBoardPorts } from './apps/lib/index.js'; import { relaySnapshot } from './packages/pages/index.js'; try { relaySnapshot(${JSON.stringify(box.root)}, {}, nativeBoardPorts().presentation); console.log(JSON.stringify({code:'OPENED'})); } catch(e) { console.log(JSON.stringify({code:e.code})); }`);
-  assert.equal(result.code, 'UNMERGED_SCHEMA'); assert.deepEqual(box.versions(), before);
-});
-
-test('runners.version.relay-presentation-refuses-before-asking-the: clause 1: relay presentation refuses before asking the view projection to open a newer board [A5,A6]', t => {
-  const box = fixture(t); const before = box.versions(); box.bump('EVENT_LOG_VERSION', 1, 2);
-  const result = box.probe(`import { nativeBoardPorts } from './apps/lib/index.js'; import { relayPresentation } from './packages/pages/index.js'; try { relayPresentation(${JSON.stringify(box.root)}, {}, nativeBoardPorts().presentation); console.log(JSON.stringify({code:'OPENED'})); } catch(e) { console.log(JSON.stringify({code:e.code})); }`);
-  assert.equal(result.code, 'UNMERGED_SCHEMA'); assert.deepEqual(box.versions(), before);
 });
 
 test('runners.version.a-roadmap-external-board-open-refuses: clause 1: a roadmap external-board open refuses unmerged event-log source [A5,A6]', t => {

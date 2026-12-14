@@ -1,0 +1,4 @@
+{
+  "health.io-main-shouts.resolved-notice-needs-no-answer": {"proves":{"specs":["A6","H16"],"claim":"A sentinel's Resolved health notice to the coordinator is not reported as SHOUT_UNANSWERED, while a sentinel shout that asks a decision still is."},"why":"Without it every Resolved notice became an unanswered-shout finding nobody needed to answer (#45).","kind":"cell unit","inputs":["packages/health/src/io/main.js"]},
+  "health.io-main-shouts.stuck-notice-closes-with-its-finding": {"proves":{"specs":["A6","H16"],"claim":"A sentinel's Stuck health notice asks no decision, so it is not SHOUT_UNANSWERED while its finding is active in the last health scan or once that finding resolves."},"why":"Without it a Stuck notice was an unanswered shout no command could answer (#45, GitHub #65).","kind":"cell unit","inputs":["packages/health/src/io/main.js"]}
+}

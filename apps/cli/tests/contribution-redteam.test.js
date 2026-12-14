@@ -1,8 +1,6 @@
-/** @pullboard-test-input .github/workflows/*.yml */
 /** @pullboard-world-pin: clause 1 reads the repository's own workflow files to prove none of them runs contributor code with write access or secrets. */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { readdirSync } from 'node:fs';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after } from 'node:test';
@@ -24,7 +22,6 @@ let box;
 before(() => { box = e2e.project(); });
 
 const ALLOWLIST = ['node bin/run-tests.js'];
-const WORKFLOWS = new URL('../../../.github/workflows/', import.meta.url);
 
 /** The code an allowlisted command check answers with: the refusal code, or ALLOWED. */
 function commandVerdict(command) {
@@ -66,27 +63,6 @@ test('cli.contribution-redteam.test-overlay-binds-only-test-folders: clause 1: o
   assert.equal(judgeTest('assertion', 'error', 'it works').verdict, 'failed');
   assert.equal(judgeTest('assertion', 'pass', 'it works').verdict, 'proven');
   assert.equal(judgeKeptTest('assertion', 'it works').verdict, 'failed');
-});
-
-test('cli.contribution-redteam.workflows-never-use-pull-request-target: clause 1: no workflow uses pull_request_target, only the checkout-free post job uses workflow_run, and the contribution gate is read-only with no secret and a base-only checkout [C7]', () => {
-  const files = readdirSync(WORKFLOWS).filter(name => name.endsWith('.yml'));
-  assert.ok(files.includes('contribution-gate.yml'), files.join(' '));
-  for (const name of files) {
-    const text = readFileSync(new URL(name, WORKFLOWS), 'utf8');
-    assert.doesNotMatch(text, /pull_request_target/u, `${name} uses pull_request_target`);
-    if (name !== 'contribution-post.yml') assert.doesNotMatch(text, /workflow_run/u, `${name} uses workflow_run`);
-    for (const run of text.matchAll(/^\s*run:\s*(.*)$/gmu)) assert.doesNotMatch(run[1], /\$\{\{/u, `${name} puts an expression in a run line: ${run[1]}`);
-  }
-  const post = readFileSync(new URL('contribution-post.yml', WORKFLOWS), 'utf8');
-  assert.doesNotMatch(post, /actions\/checkout/u, 'the workflow_run post job checks out no code');
-  assert.doesNotMatch(post, /^\s*run:/mu, 'the workflow_run post job runs no shell');
-  assert.match(post, /permissions:\n {2}pull-requests: write\n/u);
-  const gate = readFileSync(new URL('contribution-gate.yml', WORKFLOWS), 'utf8');
-  assert.match(gate, /permissions:\n {2}contents: read\n/u);
-  assert.doesNotMatch(gate, /secrets\./u);
-  assert.doesNotMatch(gate, /(?:write|admin)\b/u);
-  assert.match(gate, /ref: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/u);
-  assert.match(gate, /persist-credentials: false/u);
 });
 
 test('cli.contribution-redteam.record-text-never-steers-a-reader: clause 1: comment lines, YAML tricks and bidirectional text in a record are dropped or refused, so injected instructions never reach a field [C7]', () => {

@@ -29,15 +29,18 @@ export async function runSample(mode, { journey, cases }) {
 }
 
 /**
- * A timing field (how long a call waited in a queue) differs between any two runs for a reason that is not a behaviour difference, so it is
- * blanked before the compare: as a JSON key, and as the `queueWaitSeconds: <n>` line show prints [C7].
+ * A timing field (how long a call waited in a queue, or how many whole minutes an item has sat idle) differs between any two runs for a
+ * reason that is not a behaviour difference: the idle count can cross a minute boundary in one runtime and not the other. So it is blanked
+ * before the compare: as a JSON key, as the `queueWaitSeconds: <n>` line and as the `idle <n>m` text of the progress line show prints [C7].
  */
-const TIMING_FIELDS = new Set(['queueWaitSeconds']);
+const TIMING_FIELDS = new Set(['queueWaitSeconds', 'idleMinutes']);
 const TIMING_LINES = /\b(queueWaitSeconds): [\d.]+/gu;
+const IDLE_TEXT = /\bidle \d+m\b/gu;
 function withoutTiming(value) {
   const normalize = inner => {
     if (Array.isArray(inner)) return inner.map(normalize);
-    if (inner === null || typeof inner !== 'object') return typeof inner === 'string' ? inner.replace(TIMING_LINES, '$1: <seconds>') : inner;
+    if (inner === null || typeof inner !== 'object') return typeof inner === 'string'
+      ? inner.replace(TIMING_LINES, '$1: <seconds>').replace(IDLE_TEXT, 'idle <minutes>m') : inner;
     const result = {};
     for (const [key, nested] of Object.entries(inner)) {
       if (TIMING_FIELDS.has(key)) continue;

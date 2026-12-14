@@ -1,6 +1,6 @@
 # File formats
 
-Every table on this page is generated from source declarations by `node docs/tools/update-docs.js`; change the declarations, not the page. `--check` reports a stale copy without writing.
+Every table on this page is generated from source declarations by `node apps/cli/src/io/generated/update-docs.js`; change the declarations, not the page. `--check` reports a stale copy without writing.
 
 ## SPEC.md and DOCTRINE.md
 
@@ -25,7 +25,7 @@ The `whatsNew` field and the per-checkout version record are on [docs/formats/re
 | `row grammar` | `1` | `SPEC_GRAMMAR_VERSION` in `packages/spec/src/logic/grammar.js`; optional `<!-- pullboard-grammar N -->` line in either file (absence means the current grammar) | Both files share the version. A declared version must match; an incompatible grammar change requires a coordinated version bump and compatible files. No automatic conversion occurs. |
 | `board schema` | `3` | `SCHEMA_VERSION` in `packages/store/src/io/board/schema/source.js`, persisted as `PRAGMA user_version` | On a write open of a board whose version is behind: create missing tables and indexes (version 3 adds the hot-path indexes), add missing columns in place with declared defaults, restore missing or changed triggers, and remove stale machine triggers without replacing rows. Read opens never migrate; a board at the current version whose shape differs is reported once on stderr and left as it is. |
 | `event log` | `1` | `EVENT_LOG_VERSION` in `packages/store/src/io/board/schema/source.js`, persisted in `board_meta` as `event_log_version` | Older event-log versions upgrade in place; newer versions are refused with `EVENT_LOG_VERSION`. Preserve event rows when the board schema changes. |
-| `move engine` | `282` | `ENGINE_VERSION` in `src/machine.js`, carried as `engine` in every sealed executable move | Bump when a move's meaning changes, independently of the event log and sealed envelope. A newer engine is refused with `ENGINE_VERSION`, naming both versions and asking you to upgrade Pullboard. |
+| `move engine` | `283` | `ENGINE_VERSION` in `packages/state/src/logic/engine/constants.js`, carried as `engine` in every recorded move | Bump when a move's meaning changes, independently of the event log. A newer engine is refused with `ENGINE_VERSION`, naming both versions and asking you to upgrade Pullboard. |
 <!-- format-versions:end -->
 
 ### Upgrade rules
@@ -259,8 +259,6 @@ The `whatsNew` field and the per-checkout version record are on [docs/formats/re
 | `status_through_moves` | `item` |
 <!-- temp-triggers:end -->
 
-## Local board identities and cross-board moves
-
 ## Event log
 
 <!-- events:start -->
@@ -276,8 +274,7 @@ The `whatsNew` field and the per-checkout version record are on [docs/formats/re
 | `edit` | editor | `brief`, `route`, `criterion`, `check`, `unfrozen`, optional `title` and `previousTitle` (the new title and the one it replaced), optional `after`, optional `pendingRefreeze`, engine-19 `reason`, `barCorrection`, optional `widenedCheck` (present only when a claim holder widens its own check: the test files added), optional `correctedFrozen` (digest of the bar frozen atomically with a correction), optional `reviewFamily`, optional `reviewPolicy`, optional `checkTiming` (coordinator boolean, frozen with the criterion), optional `machineVerification` (coordinator-only reversible authorization, exact bar digest and numbered commands) |
 | `escalate` | builder, or coordinator | `from`, `to`, `note`, `attempt`, `rejections` |
 | `attempt` | reporting agent | `n`, `seconds`, `result` |
-| `relay_exclusion` | person | `action` (exclude, the durable opt-out intent), `path` (relayOff), `reason`, `channel`; event time and actor identify the request before machine settings persist it |
-| `board_members` | coordinator | `document` (exact version-1 body with board, repository, revision and complete members, approving login and SSH signature; native moves and checkpoints carry it sealed) |
+| `board_members` | coordinator | `document` (exact version-1 body with board, repository, revision and complete members, approving login and SSH signature) |
 | `fact` | author | `id`, `kind`, `text`, `ref`, `supersedes`, engine-20 `implies`, `decision`, `supersededBy`, engine-30 `cause`, `neverAgain`, `channel` |
 | `claim` | builder | `leaseUntil`, `digest`, optional `grantEngine` |
 | `renew` | builder | `leaseUntil`, `digest`, optional `grantEngine`, admitted-submit `submitAdmission` (native id, commit, tree), typed-pipeline `submitOutcome` (original refusal code/text, frozen digest, derived pipelineCause) |
@@ -340,28 +337,14 @@ The `whatsNew` field and the per-checkout version record are on [docs/formats/re
 | `coordinator-usage` | coordinator | `session`, `observedAt`, `records`, `estimate` (one coordinator session's usage, kept under the board key coordinator:session with no item) |
 <!-- events:end -->
 
-## Flow report and captured submission size
-
-## Submit test selection
-
 ## Static view export
 
-The exported files, the replay page and the landing, Rigor and release-receipt engine notes are on [docs/formats/static-view.md](formats/static-view.md).
-
-## Native proof provenance
-
-## Approval provenance
-
-## Offline flow replay
+The files `pullboard view --export DIR` writes are listed on [docs/formats/static-view.md](formats/static-view.md).
 
 ## Recorded board line settings
 
-The eight line settings and their ranges, the ordering and landing engine notes, outside intake and sandbox receipts, capacity decisions, item decision options and signed board membership are on [docs/formats/settings.md](formats/settings.md).
-
-## Seat addresses
+The eight line settings and their ranges, outside intake and sandbox receipts, capacity decisions and item decision options are on [docs/formats/settings.md](formats/settings.md).
 
 ## Machine-local runner rate card
 
 A runner's rate card (`runnerRates`, set with `pullboard settings runnerRates`) is described on [docs/formats/rate-card.md](formats/rate-card.md).
-
-## Machine-local relay canary

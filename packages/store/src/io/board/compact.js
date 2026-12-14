@@ -7,6 +7,7 @@ import { dropSteps } from '../../../../jobs/index.js';
 import { jobView } from '../../../../jobs/index.js';
 import { readPayload } from '../../../../jobs/index.js';
 import { compactBoard } from './blobs.js';
+import { pruneHealthScans } from './event/log.js';
 import { fileSystemAdapter } from '../../../../fs/index.js';
 const fileSystem = fileSystemAdapter();
 
@@ -70,21 +71,22 @@ function appendMember(file, rows) {
 
 /**
  * Move the job steps of items landed or withdrawn more than `days` ago into the gzip archive beside the board, keeping
- * each job's last step and the steps its receipts read, then rewrite the board file without the freed pages. The item,
- * event and job rows are never touched.
+ * each job's last step and the steps its receipts read, then rewrite the board file without the freed pages. Given the
+ * open `board`, it also deletes the health-scan events older than the newest few, which no reader takes [#13127]. The
+ * item and job rows and every other event are never touched.
  *
  * Why: run telemetry has no retention, and a finished item's step-by-step log is read only by history. Each batch is
  * archived and made durable before its rows are deleted, so a crash leaves at worst a duplicate in the archive, which
  * the reader drops by step id; each batch is its own short write.
  *
  * @param {import('node:sqlite').DatabaseSync} db
- * @param {{ days?: number, now?: number, dryRun?: boolean, vacuum?: boolean }} [options]
- * @returns {{ days: number, jobs: number, rows: number, payloadBytes: number, archive: string | null, archiveBytes: number, before: number, after: number, vacuumed: boolean, dryRun: boolean }}
+ * @param {{ days?: number, now?: number, dryRun?: boolean, vacuum?: boolean, board?: any }} [options]
+ * @returns {{ days: number, jobs: number, rows: number, payloadBytes: number, healthScans: number, archive: string | null, archiveBytes: number, before: number, after: number, vacuumed: boolean, dryRun: boolean }}
  */
-export function compactJobSteps(db, { days = COMPACT_AFTER_DAYS, now = Date.now(), dryRun = false, vacuum = true } = {}) {
+export function compactJobSteps(db, { days = COMPACT_AFTER_DAYS, now = Date.now(), dryRun = false, vacuum = true, board } = {}) {
   const file = boardFileOf(db);
   const archive = file ? stepArchivePath(file) : null;
-  const report = { days, jobs: 0, rows: 0, payloadBytes: 0, archive, archiveBytes: 0, before: pageBytes(db), after: 0, vacuumed: false, dryRun };
+  const report = { days, jobs: 0, rows: 0, payloadBytes: 0, healthScans: 0, archive, archiveBytes: 0, before: pageBytes(db), after: 0, vacuumed: false, dryRun };
   if (archive && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='job_step'").get()) {
     const cutoff = new Date(now - days * DAY_MS).toISOString();
     const jobs = oldJobs(db, cutoff, now);
@@ -99,7 +101,9 @@ export function compactJobSteps(db, { days = COMPACT_AFTER_DAYS, now = Date.now(
       dropSteps(db, rows.map(row => row.job_step_id));
     }
   }
-  if (!dryRun && report.rows && vacuum) report.vacuumed = compactBoard(db, { minFreeBytes: 1 }).compacted;
+  // A board that grew before scans pruned their own predecessors sheds its old scans here (GitHub #65).
+  if (board) report.healthScans = pruneHealthScans(board, { dryRun });
+  if (!dryRun && (report.rows || report.healthScans) && vacuum) report.vacuumed = compactBoard(db, { minFreeBytes: 1 }).compacted;
   report.after = pageBytes(db);
   if (archive && fileSystem.exists(archive)) report.archiveBytes = fileSystem.stat(archive).size;
   return report;

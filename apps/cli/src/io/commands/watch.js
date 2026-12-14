@@ -6,7 +6,10 @@ import { refusalDocument } from '../../logic/step/words.js';
 import {
   watchCommand,
 } from '../../../../../packages/shouts/index.js';
-import { watchQuietReadsEnabled } from '../../../../../packages/config/index.js';
+import {
+  VERSION,
+  watchQuietReadsEnabled,
+} from '../../../../../packages/config/index.js';
 import {
   context,
   main,
@@ -15,5 +18,7 @@ import {
 
 /** Run `pullboard watch` and return its exit code. */
 export async function run(io, { first, second, rest, values }) {
-  return await watchCommand({ viewPorts: viewApiPorts, boardOpeners: nativeBoardOpeners(io), io, values, words: [first, second, ...rest], ctx: context(io), primaryCheckoutRoot, runCommand: io.runCommand, runningView, refusalDocument, quietReads: watchQuietReadsEnabled() });
+  return await watchCommand({ viewPorts: viewApiPorts, boardOpeners: nativeBoardOpeners(io), io, values, words: [first, second, ...rest], ctx: context(io), primaryCheckoutRoot, runCommand: io.runCommand,
+    // Only a view of this version is a stream source; a view another version left running is passed over for the board itself.
+    runningView: (port, scope) => runningView(port, scope, VERSION), refusalDocument, quietReads: watchQuietReadsEnabled() });
 }

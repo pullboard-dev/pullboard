@@ -2,7 +2,6 @@
 /** @pullboard-test-gui */
 /** Cockpit references checks, using the shared real-board fixtures [N26]. */
 import { main as nativeTestMain } from '../../tests/fixtures/native.js';
-import { nativeBoardPorts as relayPresentationNativePorts } from '../../../lib/index.js';
 import assert from 'node:assert/strict';
 import {
   existsSync,
@@ -25,7 +24,6 @@ import {
   test,
 } from 'node:test';
 import { exportView } from '../../src/io/commands/view.js';
-import { relayPresentation } from '../../../../packages/pages/index.js';
 import {
   openShoutConversation,
   pressTab,
@@ -42,8 +40,6 @@ import {
   closeSnapshotChrome,
 } from '../../tests/fixtures/cockpit/harness.js';
 
-/** Bind the real canonical presentation providers once for this fixture module. */
-const RELAY_PRESENTATION_PORTS = relayPresentationNativePorts().presentation;
 
 
 /** The two cases build their own machines and share nothing, so they run side by side: the file takes as long as its slower case [C7,#8367]. */
@@ -189,9 +185,6 @@ describe('code references in shouts and facts [B23,N26]', { concurrency: true },
       await page.click({ item: '1' });
       assert.match(page.show('detail'), /Referenced code/);
       assert.ok(page.show('detail').includes(button(`web/greeting.html:1-2@${second}`, false, '', false, 12)), 'typed thread refs reuse the collapsed reference block');
-      const relay = JSON.stringify(relayPresentation(alpha.repo, {}, RELAY_PRESENTATION_PORTS));
-      assert.ok(relay.includes('"path":"web/greeting.html"') && relay.includes('"commit":"' + second + '"'), 'the relay presentation retains only the typed reference fields');
-      assert.ok(!relay.includes('  hello <b>there</b>'), 'the relay presentation never contains committed source text');
 
       page.run("openTab('shouts'); view.shoutThread = 'item:1'; render();");
       // Expansion stays attached to the repo that owned the reference if the selected project changes mid-flight.
@@ -217,7 +210,7 @@ describe('code references in shouts and facts [B23,N26]', { concurrency: true },
     }
   });
 
-  test('committed shout and fact references stay local, expand safely at phone and desktop widths, and explain relay snapshots [N26,B33]', { timeout: 180_000 }, async (t) => {
+  test('committed shout and fact references stay local, expand safely at phone and desktop widths, and explain snapshots [N26,B33]', { timeout: 180_000 }, async (t) => {
     const executable = chromeExecutable();
     if (!executable) return t.skip('Install Chrome or set PULLBOARD_CHROME to run code-reference viewport checks.');
     const box = machine();
@@ -234,9 +227,6 @@ describe('code references in shouts and facts [B23,N26]', { concurrency: true },
     await box.inProcess(alpha.web, 'shout', 'all', 'missing commit: web/reference.js:1@deadbee');
     await box.inProcess(alpha.web, 'shout', 'all', `missing path: :1@${sha.slice(0, 7)}`);
 
-    const presentation = JSON.stringify(relayPresentation(alpha.repo, {}, RELAY_PRESENTATION_PORTS));
-    assert.ok(presentation.includes('"path":"web/reference.js"') && presentation.includes('"commit":"' + sha + '"'), 'relay projection carries the typed reference');
-    assert.ok(!presentation.includes('localOnlyFixture') && !presentation.includes('row99'), 'relay projection contains no source code');
 
     const view = await startView(box);
     let chrome;
@@ -320,8 +310,8 @@ describe('code references in shouts and facts [B23,N26]', { concurrency: true },
       await openShoutConversation(snapshotChrome);
       await snapshotChrome.click(`document.querySelector('#feed button[data-code^="web/reference.js:1-100@"]')`);
       await snapshotChrome.waitFor(`document.querySelector('#feed button[data-code^=\"web/reference.js:1-100@\"]')?.getAttribute('aria-expanded') === 'true'`);
-      assert.match(await snapshotChrome.stable(`document.querySelector('#feed button[data-code^=\"web/reference.js:1-100@\"] + .code-ref .code, #feed button[data-code^=\"web/reference.js:1-100@\"] + .code')?.textContent || ''`), /Source code is not included in this relay snapshot/);
-      assert.ok(snapshotChrome.requests.every((request) => !request.url.includes('/code?')), 'relay snapshot serves only the reference and sends no code read');
+      assert.match(await snapshotChrome.stable(`document.querySelector('#feed button[data-code^=\"web/reference.js:1-100@\"] + .code-ref .code, #feed button[data-code^=\"web/reference.js:1-100@\"] + .code')?.textContent || ''`), /Source code is not included in this snapshot/);
+      assert.ok(snapshotChrome.requests.every((request) => !request.url.includes('/code?')), 'a snapshot serves only the reference and sends no code read');
     } finally {
       if (snapshotChrome) await closeSnapshotChrome(snapshotChrome);
       await new Promise((resolve) => snapshotServer.close(resolve));

@@ -1,5 +1,4 @@
 import { tabTitle } from "../tab.js";
-import { mergeBoards } from "../hosted.js";
 
 /** Shorten a displayed project path; keep the original root for tooltips and native actions. */
 export function compactProjectPath(root) {
@@ -12,7 +11,6 @@ export function cockpitSidebar(sections) {
   const { COMMAND_SOURCE, groupActivityModel, groupNeedsHtml, groupEventHtml } = sections;
   return `const compactProjectPath = ${compactProjectPath.toString()};
 const tabTitle = (${tabTitle.toString()});
-const mergeBoards = (${mergeBoards.toString()});
 /**
  * The sidebar: every project, the one shown, and what needs the person elsewhere. A switch draws only
  * this until the new board arrives, so the main column never mixes the old board with the new pick.
@@ -25,7 +23,7 @@ function renderSide() {
     const specHint = on && data.project ? specDecisions(data.project).decisionTitle : '';
     const parts = doing(x).split(' · '), asks = [x.decisions, x.pending, x.drafts, x.holds].filter(Boolean).length;
     const line = x.loading ? 'Loading…' : (asks ? '<span class="asks">' + esc(parts.slice(0, asks).join(' · ')) + '</span>' + (parts.length > asks ? ' · ' : '') : '') + esc(parts.slice(asks).join(' · '));
-    return '<button class="proj repo' + (on ? ' on' : '') + '"' + (on ? ' aria-current="true"' : '') + ' data-root="' + esc(x.root) + '" title="' + esc(x.root + (specHint ? ' · Spec: ' + specHint : '')) + '" type="button"><span class="pname">' + (x.owner ? '<span class="owner">' + esc(x.owner) + '/</span>' : '') + esc(x.name) + '</span><small>' + (hosted.local && x.source ? '<span class="src">' + (x.source === 'relay' ? 'shared' : 'this computer') + '</span> · ' : '') + line + '</small></button>';
+    return '<button class="proj repo' + (on ? ' on' : '') + '"' + (on ? ' aria-current="true"' : '') + ' data-root="' + esc(x.root) + '" title="' + esc(x.root + (specHint ? ' · Spec: ' + specHint : '')) + '" type="button"><span class="pname">' + (x.owner ? '<span class="owner">' + esc(x.owner) + '/</span>' : '') + esc(x.name) + '</span><small>' + line + '</small></button>';
   };
   const readableProjects = data.projects.filter((repo) => repo.ok);
   const unreadableProjects = data.projects.filter((repo) => !repo.ok && repo.warningCode === 'BOARD_UNAVAILABLE');
@@ -42,20 +40,7 @@ function renderSide() {
     }).join('');
     return grouped + boards.filter((repo) => !groupedRoots.has(repo.root)).map(repoButton).join('');
   };
-  // With any relay board listed, boards sit under one heading per machine: this computer's own, then each relay machine.
-  const boardList = readableProjects.some((repo) => repo.source === 'relay') ? (() => {
-    const byId = new Map(readableProjects.map((repo) => [repo.id, repo]));
-    const here = readableProjects.filter((repo) => repo.source !== 'relay');
-    const relayed = new Map();
-    for (const repo of readableProjects.filter((entry) => entry.source === 'relay')) {
-      const machine = repo.machine || 'shared';
-      if (!relayed.has(machine)) relayed.set(machine, []);
-      relayed.get(machine).push({ id: repo.id, name: repo.name });
-    }
-    const merged = mergeBoards({ machine: here.find((repo) => repo.machine)?.machine || 'this computer', here: true, boards: here.map((repo) => ({ id: repo.id, name: repo.name })) },
-      [...relayed].map(([machine, boards]) => ({ machine, boards })));
-    return merged.filter((group) => group.boards.length).map((group) => '<section class="side-machine" data-machine="' + esc(group.machine) + '"><h3>' + esc(group.label) + '</h3>' + listing(group.boards.map((board) => byId.get(board.id))) + '</section>').join('');
-  })() : listing(readableProjects);
+  const boardList = listing(readableProjects);
   const canForget = !snapshot && !readOnly;
   const unreadable = unreadableProjects.length ? '<details class="unreadable-projects"><summary>' + unreadableProjects.length + ' ' + (unreadableProjects.length === 1 ? 'board can' : 'boards can') + ' no longer be found</summary>'
     + (canForget ? '<button type="button" class="ghost" data-forget-unreadable>Forget all</button>' : '') + '<ul>'
@@ -139,7 +124,7 @@ function writeChrome(paint = true) {
   const roadmap = view.tab === 'roadmap' && p && !selectedGroup;
   const next = tabTitle({ shown: Boolean(p || selectedGroup), name: $('proj-name').textContent, tab: view.tab, group: Boolean(selectedGroup),
     needs: data.projects.reduce((n, x) => n + needCount(x), 0), remaining: roadmap ? store.select('roadmap-remaining', [p, data.projects, view.roadmapOnly], (project) => roadmapRemainingCount(roadmapReads(project))) : null,
-    cost: privateCost && !snapshot && !hosted.local && !readOnly && !data.group });
+    cost: privateCost && !snapshot && !readOnly && !data.group });
   const shown = p && data.root === view.root ? p : null;
   if (!paint) {
     if (shown) { store.select('status-bar', [shown, view.allAgents, Math.floor(Date.now() / 60_000)], statusBarHtml); store.select('nav-numbers', [shown, view.allAgents, Math.floor(Date.now() / 60_000)], navNumbers); }

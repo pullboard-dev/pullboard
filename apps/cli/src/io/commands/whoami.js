@@ -1,7 +1,6 @@
 /** The pullboard whoami command, in its own module so an item adding another command never edits these lines. */
 import { boardId } from '../../../../../packages/store/light.js';
 import { gitSyncLinked } from '../../../../../packages/store/light.js';
-import { relayStateExists } from '../../../../../packages/store/light.js';
 import { seatAddress } from '../../../../../packages/seats/light.js';
 import { readThinCommands } from '../../../../../packages/config/light.js';
 import { thinWhoami } from '../whoami/thin.js';
@@ -25,11 +24,9 @@ export async function run(io) {
   return 0;
 }
 
-/** The full path: the caller's identity under every rule, including the relay and the coordinator seat. */
+/** The full path: the caller's identity under every rule, including a Git-synced board and the coordinator seat. */
 async function fullWhoami(ctx) {
-  // The relay client loads only where a relay token or link could name this seat.
-  const relay = relayStateExists(ctx.info.commonDir) ? await import('../../../../../packages/link/index.js') : null;
-  const linked = { environmentAgent: relay?.environmentAgent ?? (() => null), relayLinked: root => Boolean(relay?.relayLinked(root)) || gitSyncLinked(root) };
+  const linked = { sharedBoard: gitSyncLinked };
   return withBoardRead(ctx, (board, readers) => {
     const agent = identifyCaller(ctx, board, linked, readers);
     return { ...agent, address: seatAddress(boardId(board), agent.id) };

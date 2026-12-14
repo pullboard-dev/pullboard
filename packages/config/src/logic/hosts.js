@@ -21,12 +21,12 @@ export function hostOf(address) {
 }
 
 /**
- * The exact hosts the agent, runner and lander roles each need: the board URL and the git remote of record, nothing else.
+ * The exact hosts the agent, runner and lander roles each need: the git remote of record, nothing else.
  * Why: every role is a client of one board API and only pulls, so one pair of hosts covers all three.
- * @param {{ boardUrl?: string | null, trunk?: string | null }} sources - board.url and trunk.remote.
+ * @param {{ trunk?: string | null }} sources - trunk.remote (0.9.6 has no board on another host).
  * @returns {{ agent: string[], runner: string[], lander: string[] }}
  */
-export function roleHosts({ boardUrl, trunk }) {
-  const hosts = [...new Set([hostOf(boardUrl), hostOf(trunk)].filter(Boolean))];
+export function roleHosts({ trunk }) {
+  const hosts = [hostOf(trunk)].filter(Boolean);
   return { agent: [...hosts], runner: [...hosts], lander: [...hosts] };
 }

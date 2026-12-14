@@ -1,7 +1,9 @@
+/** @pullboard-test-input source-cell sentinels */
 /** The wait audit sees each surface over budget, files one item per cause, and reclaims dead holders [C7]. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { spawn } from 'node:child_process';
+import { copyFileSync } from 'node:fs';
 import { mkdirSync } from 'node:fs';
 import { existsSync } from 'node:fs';
 import { rmSync } from 'node:fs';
@@ -368,6 +370,50 @@ test('sentinels.waits.scratch-loops-within-budget: clause 2: the held scratch-wo
   assert.deepEqual(held, [], 'the scratch-workspace loops hold no wait, so none can stay over orphanMs');
   const seatDuplicate = judged.find(row => row.surface === 'heartbeat-loop');
   assert.ok(seatDuplicate, 'the claimed seat\'s duplicate is still judged');
+});
+
+/**
+ * Leave a hot rollback journal on the SQLite file `file`, as a writer killed mid-transaction does: a writer on a copy
+ * spills a large uncommitted insert to disk, and the copy's pages and journal are put back at `file` while that
+ * transaction is still open, so neither its commit nor its rollback ever reaches them; no child process is launched [P7,#41].
+ */
+function leaveHotJournal(file) {
+  const work = `${file}.writer`;
+  copyFileSync(file, work);
+  const writer = new DatabaseSync(work);
+  try {
+    writer.exec('PRAGMA cache_size=1; BEGIN');
+    const insert = writer.prepare('INSERT INTO heartbeat(seat,at) VALUES (?,?)');
+    for (let i = 0; i < 20000; i++) insert.run(`killed-writer-${i}`, 'x'.repeat(200));
+    copyFileSync(work, file);
+    copyFileSync(`${work}-journal`, `${file}-journal`);
+  } finally {
+    writer.close();
+    rmSync(work, { force: true });
+    rmSync(`${work}-journal`, { force: true });
+  }
+}
+
+test('sentinels.waits.heartbeat-claim-hot-journal: a hot rollback journal on the presence sidecar is rolled back, and the claim\'s fresh heartbeat still reads [P7,#41]', t => {
+  const m = machine(t);
+  const worktree = join(m.root, 'seat');
+  mkdirSync(worktree);
+  const seat = register(m.board, { lane: 'core', path: worktree });
+  const id = addItem(m.board, { by: 'coordinator', lane: 'core', title: 'Held work', criterion: 'It works.' });
+  claim(m.board, id, { agentId: seat, lane: 'core', leaseMs: 4 * 3_600_000, head: 'a'.repeat(40),
+    freeze: item => ({ text: JSON.stringify({ title: item.item_title, criterion: 'work', check: 'true', rows: [] }), digest: 'fixture' }) });
+  const sidecar = `${m.paths.boardFile}.presence.sqlite`;
+  const presence = new DatabaseSync(sidecar);
+  presence.exec('CREATE TABLE IF NOT EXISTS heartbeat(seat TEXT PRIMARY KEY, at TEXT NOT NULL)');
+  presence.prepare('INSERT OR REPLACE INTO heartbeat (seat, at) VALUES (?, ?)').run(seat, new Date().toISOString());
+  presence.close();
+  // A writer killed mid-transaction leaves its rollback journal, which a read-only open cannot replay.
+  leaveHotJournal(sidecar);
+  assert.ok(existsSync(`${sidecar}-journal`), 'the killed writer left a hot journal');
+  const rows = readHeartbeatClaims(m.paths.boardFile, Date.now(), new Map(), { cwds: () => new Map(), commitMs: () => 0 });
+  assert.deepEqual(rows.filter(row => row.surface === 'heartbeat-claim').map(row => row.key), [`heartbeat-claim:${seat}`],
+    'the fresh heartbeat is read, not lost to the journal');
+  assert.equal(existsSync(`${sidecar}-journal`), false, 'the read rolled the journal back');
 });
 
 test('sentinels.waits.view-runs-audit-every-minute: the view runs the wait audit every minute, one pass at a time per board [C7]', async () => {

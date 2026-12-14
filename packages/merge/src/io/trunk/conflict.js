@@ -9,8 +9,8 @@
  * frozen check at the new head and nothing else.
  */
 import { Refused } from '../../../../kernel/light.js';
-import { conflictNote } from '../../../../kernel/index.js';
-import { shownPaths } from '../../../../kernel/index.js';
+import { conflictNote } from '../../../../kernel/light.js';
+import { shownPaths } from '../../../../kernel/light.js';
 import { carriesConflict } from '../../logic/carriage.js';
 
 export { carriesConflict };

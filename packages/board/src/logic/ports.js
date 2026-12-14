@@ -21,6 +21,19 @@ import { ENGINE_VERSION } from '../../../state/index.js';
 import { PIPELINE_CAUSE_ENGINE } from '../../../state/light.js';
 import { SUBMIT_HANDOFF_ENGINE } from '../../../state/light.js';
 import { firstRefusalDetail } from '../../../items/index.js';
+import { personProposals } from './relay-removed.js';
+import { personSigning } from './relay-removed.js';
+import { proposePersonMove } from './relay-removed.js';
+import { setPersonSigning } from './relay-removed.js';
+import { signedMoveProblem } from './relay-removed.js';
+import { exportedMeta } from './relay-removed.js';
+import { guardRestore } from './relay-removed.js';
+import { validPresence } from './relay-removed.js';
+import { requestMoveProblem } from './relay-removed.js';
+import { recordRequestMove } from './relay-removed.js';
+import { relayPerson } from './relay-removed.js';
+import { requestPerson } from './relay-removed.js';
+import { beginCommandPhase } from './relay-removed.js';
 import { itemPatchDigest } from '../../../items/index.js';
 /** Supply current native engine thresholds without duplicating their values. */
 function submitHandoffEngines() { return { current: ENGINE_VERSION, handoff: SUBMIT_HANDOFF_ENGINE }; }
@@ -157,8 +170,6 @@ const healthPackage = onDemand(() => requireModule('../../../health/index.js'));
 const gatePackage = onDemand(() => requireModule('../../../gate/heavy.js'));
 const sandboxPackage = onDemand(() => requireModule('../../../sandbox/index.js'));
 const flakesPackage = onDemand(() => requireModule('../../../flakes/index.js'));
-const personPackage = onDemand(() => requireModule('../../../person/index.js'));
-const linkPackage = onDemand(() => requireModule('../../../link/index.js'));
 const blueprintsPackage = onDemand(() => requireModule('../../../blueprints/index.js'));
 const sentinelsPackage = onDemand(() => requireModule('../../../sentinels/index.js'));
 const githubPackage = onDemand(() => requireModule('../../../github/index.js'));
@@ -170,8 +181,6 @@ const { claimHealthSnapshot, conditionalHoldFloor } = deferred(healthPackage, ['
 const { submitGateConfig, submitGatePlan, sealKnownMainAutofile, submitImportEdges, receiptFields, boardReceiptStore, readGateReceipt, receiptBody, recordReceipt } = deferred(gatePackage, ['submitGateConfig', 'submitGatePlan', 'sealKnownMainAutofile', 'submitImportEdges', 'receiptFields', 'boardReceiptStore', 'readGateReceipt', 'receiptBody', 'recordReceipt']);
 const { policyAt, mainPolicy, frozenCheck, itemPolicy, requireTrunkMerge, submitHandoffBoardRoot, sealSubmitHandoffQueue, advanceItemSource, sourceAdvanceCASProblem, sealSourceAdvance, sealSourceAdvanceReturn } = deferred(sandboxPackage, ['policyAt', 'mainPolicy', 'frozenCheck', 'itemPolicy', 'requireTrunkMerge', 'submitHandoffBoardRoot', 'sealSubmitHandoffQueue', 'advanceItemSource', 'sourceAdvanceCASProblem', 'sealSourceAdvance', 'sealSourceAdvanceReturn']);
 const { validateQuarantineProofIds, quarantineVerdictSnapshot, validateQuarantineGate, validateQuarantineLandingProof, validateQuarantineVerdict, recordSealedGateRun, sealQuarantineVerdict, flakeQuarantines, gateRuns, recordGateRun, requireBound, flakeLedger, recordFlakeObservation, landingFlakeRatchet } = deferred(flakesPackage, ['validateQuarantineProofIds', 'quarantineVerdictSnapshot', 'validateQuarantineGate', 'validateQuarantineLandingProof', 'validateQuarantineVerdict', 'recordSealedGateRun', 'sealQuarantineVerdict', 'flakeQuarantines', 'gateRuns', 'recordGateRun', 'requireBound', 'flakeLedger', 'recordFlakeObservation', 'landingFlakeRatchet']);
-const { personSigningPresentation, verifiedPasskeyRowDecision, personProposals, personSigning, proposePersonMove, setPersonSigning, signedMoveProblem, exportedMeta, guardRestore, validPresence } = deferred(personPackage, ['personSigningPresentation', 'verifiedPasskeyRowDecision', 'personProposals', 'personSigning', 'proposePersonMove', 'setPersonSigning', 'signedMoveProblem', 'exportedMeta', 'guardRestore', 'validPresence']);
-const { personRequestStatuses, requestMoveProblem, recordRequestMove, relayPerson, requestPerson, beginCommandPhase } = deferred(linkPackage, ['personRequestStatuses', 'requestMoveProblem', 'recordRequestMove', 'relayPerson', 'requestPerson', 'beginCommandPhase']);
 const { projectFit, pendingFit, fitFile } = deferred(blueprintsPackage, ['projectFit', 'pendingFit', 'fitFile']);
 const { proposeSentinel, decideSentinel, beginSentinelRun, finishSentinelRun, normalizedDispatch, rejectedWorkReturns } = deferred(sentinelsPackage, ['proposeSentinel', 'decideSentinel', 'beginSentinelRun', 'finishSentinelRun', 'normalizedDispatch', 'rejectedWorkReturns']);
 const { recordPublishFinding } = deferred(githubPackage, ['recordPublishFinding']);
@@ -245,7 +254,7 @@ export function nativeBoardPorts({ openBoard, openBoardForRead, draftSpecRow, de
   });
   return Object.freeze({
     nativePorts, enginePorts, operations: enginePorts.operations, logEvent,
-    presentation: Object.freeze({ openBoard, verifiedPasskeyRowDecision, pendingFit, projectFit, projectState, personRequestStatuses, personSigningPresentation, activeViewAgents, viewProofSummary, claimHealthSnapshot, fitFile }),
+    presentation: Object.freeze({ openBoard, pendingFit, projectFit, projectState, activeViewAgents, viewProofSummary, claimHealthSnapshot, fitFile }),
     sourceAdvanceReceipts: Object.freeze({ boardReceiptStore, readGateReceipt, receiptBody, receiptFields, guardLandingWrite, recordReceipt }),
 
     verification: Object.freeze({ agentAt, itemById, itemCheckBaseline, events, acceptedVerdict, verdictReviewProblem, boardId, appendRigorCounter, ensureRigorCounters, withLocalSeatPresence }),

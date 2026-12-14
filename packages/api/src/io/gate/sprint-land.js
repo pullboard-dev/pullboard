@@ -21,7 +21,7 @@ export function greenScreenAt(db, item, base) {
 }
 
 /** The primary checkout's trunk tip, read from its ref files without spawning Git; null when it cannot be read. */
-function trunkTip(root) {
+export function trunkTip(root) {
   try { return trunkRevisionReader(repoInfo(root))() ?? null; } catch { return null; }
 }
 

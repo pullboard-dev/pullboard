@@ -1,0 +1,15 @@
+{
+ "order": 50,
+ "name": "docs",
+ "kind": "package",
+ "root": "packages/docs",
+ "frontDoor": "packages/docs/index.js",
+ "paths": [],
+ "reexports": [],
+ "imports": [
+  {"cell":"kernel","imports":2,"before":true},
+  {"cell":"state","imports":2,"before":true},
+  {"cell":"gate","imports":1,"before":true}
+ ],
+ "cuts": []
+}

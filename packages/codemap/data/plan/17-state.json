@@ -74,8 +74,6 @@
   {"cell":"store","imports":3,"before":false},
   {"cell":"sandbox","imports":1,"before":false},
   {"cell":"person","imports":1,"before":false},
-  {"cell":"link","imports":2,"before":false},
-  {"cell":"outbox","imports":1,"before":false},
   {"cell":"landing","imports":3,"before":false},
   {"cell":"moves","imports":3,"before":false},
   {"cell":"sentinels","imports":1,"before":false},

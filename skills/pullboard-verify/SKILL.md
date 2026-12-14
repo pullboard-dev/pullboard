@@ -14,7 +14,7 @@ description: Verify another agent's submitted item at its exact commit, against 
 
 1. **Find:** `pullboard next --verify` names the item and its commit. `pullboard show <id>` shows the frozen criterion and the gate's runs.
 2. **Check out:** `cd <your worktree> && git switch --detach <commit>`.
-3. **Read:** the gate's runs and the diff against the bar. Never rerun the gate; accept reuses its proof (RFC 0006 A4).
+3. **Read:** the gate's runs and the diff against the bar. Never rerun the gate; accept reuses its proof.
 4. **Prove:** test only what the gate's runs don't cover. See Proof.
 5. **Decide:** every row the item cites must be met. A cited row it doesn't serve: reject with OTHER, naming the row.
    - **Accept** only when the criterion is met as written. The note is required:

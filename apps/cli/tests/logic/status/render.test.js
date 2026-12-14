@@ -11,7 +11,6 @@ import { main } from '../../fixtures/native.js';
 const format = {
   capacityLines: (forecast) => [`forecast ${forecast.weeks} weeks`],
   usefulBuilderLines: (builders) => [`useful builders ${builders.max}`],
-  signingLine: (person) => `signing: ${person.signed ? 'signed' : 'unsigned'}`,
   staleStateLine: (entry) => `${entry.id} ${entry.expired ? 'expired' : 'open'}`,
   runnerDeadlineLine: (run) => `deadline ${run.deadline}`,
   submitInvariantLine: (proposal) => `invariant ${proposal}`,
@@ -56,10 +55,10 @@ const summary = () => ({
   disk: { used: '3 GB' },
   submitInvariantProposals: ['p1'],
   needs: [{ kind: 'agent-approved', text: 'row C1 needs a look', what: 'approve or reject it' }, { kind: 'other', text: 'skipped', what: 'skipped' }],
-  relay: { linked: false },
+  relayRemoved: true,
 });
 
-const options = (extra = {}) => ({ all: false, reviewQueue: 'review queue: 2 waiting', landing: 'landing: idle', originHint: true, format, ...extra });
+const options = (extra = {}) => ({ all: false, reviewQueue: 'review queue: 2 waiting', landing: 'landing: idle', format, ...extra });
 
 test('cli.logic-status-render.a-summary-with-every-section-filled-renders-the-recorded-lines: clause 1: a fixed summary with every section filled renders the recorded status lines [C7,#10760]', () => {
   assert.deepEqual(statusLines(summary(), options()), [
@@ -74,7 +73,6 @@ test('cli.logic-status-render.a-summary-with-every-section-filled-renders-the-re
     'landing batch: 3',
     'forecast 4 weeks',
     'useful builders 6',
-    'signing: unsigned',
     'past half limit: hold-1 expired',
     'past half limit: claim-2 open; inactivity unproven (evidence unknown); blocker classification unknown; shown at shortest possible half-limit',
     'needs re-scope: #12 is not offered to core at the light route; too wide; no test; edit, refreeze or re-route it',
@@ -95,26 +93,26 @@ test('cli.logic-status-render.a-summary-with-every-section-filled-renders-the-re
     'disk 3 GB',
     'invariant p1',
     'row C1 needs a look; approve or reject it',
-    'optional: add a GitHub origin and run pullboard relay on to link this board',
+    'relay: removed in Pullboard 0.9.6; this board was linked to it and now runs local-only, with nothing lost',
   ]);
 });
 
 test('cli.logic-status-render.a-quiet-summary-prints-only-the-always-on-lines: clause 1: a quiet summary prints only the always-on lines and the optional ones stay out [C7,#10760]', () => {
   const quiet = {
     ...summary(),
+    relayRemoved: undefined,
     mine: [], noRunnerGates: [], specApprovalBaseline: null, landingBatch: null, usefulBuilders: null,
     staleState: { holds: [], claims: [], reviews: [] }, needsRescope: undefined, stalledGates: [],
     runnerUtilization: { warnings: [] }, capacity: { liveAgents: 0, idleAgents: 0, readyItems: 2 },
     agents: [], memoryHeld: null, runnerDeadlines: null, longestHolds: undefined, submitInvariantProposals: [], needs: [],
   };
-  assert.deepEqual(statusLines(quiet, options({ originHint: false })), [
+  assert.deepEqual(statusLines(quiet, options()), [
     'core-1 (sonnet): 2 unread shouts; holding nothing',
     'board: 5 open, 2 building',
     'verdicts: 9 accepted, 1 rejected',
     'review queue: 2 waiting',
     'landing: idle',
     'forecast 4 weeks',
-    'signing: unsigned',
     'seats: 2 live, 1 idle, 3 gone',
     'capacity: 0 live, 0 idle, 2 ready items',
     'local memory hold status unavailable; pullboard resources shows the queue',

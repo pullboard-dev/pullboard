@@ -6,9 +6,6 @@ import {
   requirePersonChannel,
 } from '../../../../../packages/person/index.js';
 import {
-  requireSignedPerson,
-} from '../../../../../packages/person/index.js';
-import {
   Refused,
 } from '../../../../../packages/kernel/index.js';
 import * as store from '../../../../../packages/store/index.js';
@@ -50,13 +47,6 @@ export async function run(io, { first, second, rest, values }) {
   const implies = parseImplies(values.implies);
   const asPerson = values.as === 'person' && personMode(ctx, me, values);
   if (second === 'urgent' && !asPerson) throw new Refused('B26_PERSON_APPROVAL', 'only the person marks urgency from the main checkout: pullboard fact <id> urgent on --as person');
-  if (asPerson || values['never-again'] || values.cause !== undefined) {
-    const confirmed = await requireSignedPerson(ctx, board, me, { verb: 'fact', item: id, args: { kind: second, text: rest[0], as: 'person',
-      ...(values.supersedes === undefined ? {} : { supersedes: String(values.supersedes) }), ...(values.ref === undefined ? {} : { ref: String(values.ref) }),
-      ...(values.implies === undefined ? {} : { implies: String(values.implies) }), ...(values.cause === undefined ? {} : { cause: String(values.cause) }),
-      ...(values['never-again'] ? { 'never-again': true } : {}) } });
-    if (confirmed !== null) return confirmed;
-  }
   if (asPerson) requirePersonChannel(ctx.io.personChannel);
   const marked = asPerson || values['never-again'] || values.cause !== undefined
     ? { cause: values.cause ?? null, neverAgain: Boolean(values['never-again']), asPerson, channel: ctx.io.personChannel ?? 'terminal' } : {};

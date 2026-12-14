@@ -16,8 +16,7 @@ const ROOT = join(DIR, '..', '..', '..');
 const SELF = 'apps/view/tests/inputs.test.js';
 // The tests that read repo files by path, and the header each carries: exact files (or one folder glob), never a cell and never the whole tree.
 const READERS = {
-  'apps/view/tests/cockpit/relay-cause-message.test.js': ['apps/view/src/io/main.css', 'apps/view/src/io/item/rows.css', 'apps/view/src/io/stage.css', 'apps/view/src/io/dashboard.css', 'apps/view/src/io/activity.css', 'apps/view/src/io/project-menu.css', 'apps/view/src/io/palette/palette.css', 'apps/view/src/io/nav.css', 'apps/view/src/io/shouts.css', 'apps/view/src/io/notch.css'],
-  'apps/view/tests/doctrine.test.js': ['docs/rfcs/0001-standard-doctrine.md', 'packages/doctrine/src/io/standard.md'],
+  'apps/view/tests/doctrine.test.js': ['packages/doctrine/src/io/standard.md'],
   'apps/view/tests/io/activity-narrow.test.js': ['apps/view/src/io/activity.css'],
   'apps/view/tests/io/cost/density.test.js': ['apps/view/src/io/cost.css', 'apps/view/src/io/cost/overview.js'],
   'apps/view/tests/io/cost/frame.test.js': ['apps/view/src/io/cost.css', 'apps/view/src/io/main.css', 'apps/view/src/io/cost/overview.js'],
@@ -26,10 +25,8 @@ const READERS = {
   'apps/view/tests/io/dashboard-leftovers.test.js': ['apps/view/src/io/page/actions.js'],
   'apps/view/tests/io/headings.test.js': ['apps/view/src/io/main.css', 'apps/view/src/io/cost.css', 'apps/view/src/io/page/render.js'],
   'apps/view/tests/io/no-inline-style.test.js': ['apps/view/src/**'],
-  'apps/view/tests/io/page/after-paint.test.js': ['apps/view/src/io/page/account.js', 'apps/view/src/io/page/actions.js', 'apps/view/src/io/page/boards.js', 'apps/view/src/io/page/connect.js', 'apps/view/src/io/page/menu.js', 'apps/view/src/io/page/render.js', 'apps/view/src/io/page/shouts.js'],
-  'apps/view/tests/io/page/boards.test.js': ['apps/view/src/io/main.css', 'apps/view/src/io/item/rows.css', 'apps/view/src/io/stage.css', 'apps/view/src/io/dashboard.css', 'apps/view/src/io/activity.css', 'apps/view/src/io/project-menu.css', 'apps/view/src/io/palette/palette.css', 'apps/view/src/io/nav.css', 'apps/view/src/io/shouts.css', 'apps/view/src/io/notch.css'],
+  'apps/view/tests/io/page/after-paint.test.js': ['apps/view/src/io/page/actions.js', 'apps/view/src/io/page/boards.js', 'apps/view/src/io/page/connect.js', 'apps/view/src/io/page/menu.js', 'apps/view/src/io/page/render.js', 'apps/view/src/io/page/shouts.js'],
   'apps/view/tests/io/page/dismiss.test.js': ['apps/view/src/io/page/actions.js'],
-  'apps/view/tests/io/page/new-item-control.test.js': ['apps/view/src/io/page/actions.js'],
   'apps/view/tests/io/page/render-names.test.js': ['apps/view/data/ceilings/model-names.json', 'apps/view/src/io/page/render.js'],
   'apps/view/tests/io/palette/palette.test.js': ['apps/view/src/io/palette/client.js', 'apps/view/src/io/palette/palette.css', 'apps/view/src/io/palette/index.js', 'apps/view/src/logic/cockpit/prose.js', 'apps/view/src/io/cockpit/page.js', 'apps/view/src/io/page/actions.js'],
   'apps/view/tests/io/phone-leftovers.test.js': ['apps/view/src/io/main.css', 'apps/view/src/io/item/rows.css', 'apps/view/src/io/stage.css', 'apps/view/src/io/dashboard.css', 'apps/view/src/io/activity.css', 'apps/view/src/io/project-menu.css', 'apps/view/src/io/palette/palette.css', 'apps/view/src/io/nav.css', 'apps/view/src/io/shouts.css', 'apps/view/src/io/notch.css'],

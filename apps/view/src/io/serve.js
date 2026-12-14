@@ -22,9 +22,8 @@ import { machineRead } from "./pipeline/machine.js";
  *
  * By default it listens on loopback only; explicit LAN mode binds one assigned private IPv4 interface [H19].
  * It answers nothing without its own Host, and no board without the session's secret or its HttpOnly session cookie,
- * so another site in the browser cannot reach it. Besides its own page, it answers one other origin,
- * the hosted page at https://app.pullboard.dev, which gets the secret by a round trip that only ever returns there.
- * Idle reads open no outbound connection (P5); an explicit person sign-in reuses the existing relay linking flow.
+ * so another site in the browser cannot reach it. It answers its own page only (0.9.6 has no hosted page).
+ * Idle reads open no outbound connection (P5).
  */
 import {
   createHash,
@@ -68,8 +67,6 @@ import {
 } from "../../../../packages/seats/index.js";
 import { fetchLocal } from "../../../../packages/sync/index.js";
 import { Refused } from "../../../../packages/kernel/index.js";
-import { relayLinkAvailability } from "../../../../packages/link/index.js";
-import { relayMachineContext } from "../../../../packages/link/index.js";
 import { sentinels } from "../../../../packages/sentinels/index.js";
 import { viewLanAddress } from "./address.js";
 import { publicSnapshot } from "../logic/public.js";
@@ -92,13 +89,6 @@ const SHARED_ITEM_PANEL_CSS_MARKER = '/* @shared-view-css src/view/item-panel.cs
 const VIEW_CSS = SHARED_VIEW_CSS.replace(SHARED_DOCTRINE_CSS_MARKER, SHARED_DOCTRINE_CSS).replace(SHARED_ITEM_PANEL_CSS_MARKER, SHARED_ITEM_PANEL_CSS).replace(PRIVATE_VIEW_CSS_MARKER, PRIVATE_COST_CSS);
 const SNAPSHOT_VIEW_CSS = SHARED_VIEW_CSS.replace(SHARED_DOCTRINE_CSS_MARKER, SHARED_DOCTRINE_CSS).replace(SHARED_ITEM_PANEL_CSS_MARKER, SHARED_ITEM_PANEL_CSS).replace(PRIVATE_VIEW_CSS_MARKER, '');
 export const LOOPBACK = '127.0.0.1';
-/**
- * The hosted page's origin (N26, A2): the one origin besides the view's own page that may call the view, and the only
- * place the view's round trip ever sends its secret.
- */
-export const HOSTED_ORIGIN = 'https://app.pullboard.dev';
-/** The request headers the hosted page may send across origins: the secret, a JSON body's type, and a stream's cursor. */
-const HOSTED_HEADERS = ['x-pullboard-key', 'content-type', 'last-event-id'];
 
 /**
  * Replace only board-recorded filesystem fields in exported API documents. Event details are
@@ -413,11 +403,8 @@ export async function serveView({ port = 0, secret = randomBytes(18).toString('b
   // Load the API transport factory when the view starts, after the shared projection exports
   // initialize, and use the real CLI entry point without adding a second move implementation.
   const { apiBoardListing, createLocalApiHandler } = await import("../../../../packages/api/index.js");
-  const { startViewSignIn, viewSignInStatus, viewSignInPairingNavigation, cancelViewSignIn } = await import("../../../../packages/link/index.js");
-  const signIns = new Set();
-  const signInLifetime = new AbortController();
   const apiHandler = createLocalApiHandler({ viewPorts: { projectState: liveProjectState, activeViewAgents, viewProofSummary, compactItemSummaries, viewFlowSummary, projectSummary, machineName }, ...(projects === undefined ? {} : { projects }), statePorts, secret, getPort: () => bound, runCommand, stateDetail: 'summary', refusalDocument, costModelPresentation: modelPresentation, boardOpeners, settingsProviders: { performanceCores, defaultViewPort, DEFAULT_VIEW_PORT },
-    allowedOrigins: lan ? [] : [HOSTED_ORIGIN], allowedHosts: lan ? [address] : [],
+    allowedOrigins: [], allowedHosts: lan ? [address] : [],
     sessionCookie: { name: cookieName, value: session }, ...(projectRoot === undefined ? {} : { scope: { projectRoot } }) });
   const reply = (res, code, type, body, headers = {}) => {
     res.writeHead(code, {
@@ -457,39 +444,6 @@ export async function serveView({ port = 0, secret = randomBytes(18).toString('b
     return reply(res, 200, type, compressed.get(key), { ...headers, 'content-encoding': encoding });
   };
   const json = (res, code, value) => reply(res, code, 'application/json; charset=utf-8', JSON.stringify(value));
-  // A page that only sends the browser on, and only when it is the top page: framed, it never runs and never shows.
-  const onward = (res, destination) => {
-    res.setHeader('x-frame-options', 'DENY');
-    return reply(res, 200, 'text/html; charset=utf-8', '<!doctype html><meta charset="utf-8"><title>Opening Pullboard</title><script>if (window.top === window.self) location.replace(' + JSON.stringify(destination).replace(/</g, '\\u003c') + ');</script>');
-  };
-  /** The invitation is a local read: it neither signs in nor opens a relay connection. */
-  function sharingAvailable() {
-    if (projectRoot !== undefined) return false;
-    const projects = listApiProjects();
-    return projects.length > 0 && projects.every(project => {
-      const state = relayLinkAvailability(project.root);
-      return !state.linked && !state.unlinking;
-    });
-  }
-
-  /** Read one bounded JSON object; no arbitrary CLI words or relay address enter this route. */
-  async function sharingBody(req) {
-    if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/iu.test(String(req.headers['content-type'] ?? ''))) {
-      throw new Refused('VIEW_SIGN_IN_JSON', 'send a JSON object to this view');
-    }
-    let length = 0;
-    const chunks = [];
-    for await (const chunk of req) {
-      length += chunk.length;
-      if (length <= 4096) chunks.push(chunk);
-    }
-    if (length > 4096) throw new Refused('VIEW_SIGN_IN_JSON', 'send only the sign-in action and its intent id');
-    let body;
-    try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* Refuse below. */ }
-    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Refused('VIEW_SIGN_IN_JSON', 'send a JSON object to this view');
-    return body;
-  }
-
   /** Read explicit confirmation and an optional opaque selector; never accept filesystem paths. */
   async function forgetUnreadableBody(req) {
     if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/iu.test(String(req.headers['content-type'] ?? ''))) {
@@ -560,43 +514,6 @@ export async function serveView({ port = 0, secret = randomBytes(18).toString('b
     return json(res, 200, compatCells(conformanceRows({ root: projectRoot ?? process.cwd(), pathValue: HOST_ENV.PATH ?? '' })));
   }
 
-  /** Run only the existing person-channel adapter, with per-view intent ownership and header authentication. */
-  async function sharingRequest(req, res, url) {
-    const given = Buffer.from(String(req.headers['x-pullboard-key'] ?? ''));
-    if ((!credentialMatches(given, key) && !cookieMatches(req)) || url.search || req.headers.authorization !== undefined) {
-      return json(res, 403, refusalDocument(new Refused('VIEW_SIGN_IN_AUTH', 'open the view link and send its session key in the x-pullboard-key header only')));
-    }
-    try {
-      if (req.method === 'GET') {
-        // Whether any board is linked, and as whom: the account control's initial and menu. The login is display text only.
-        const linked = listApiProjects().filter(project => relayLinkAvailability(project.root).linked);
-        const login = linked.map(project => relayMachineContext(project.root)?.login).find(name => typeof name === 'string' && name) || '';
-        return json(res, 200, { version: 1, available: sharingAvailable(), linked: linked.length > 0, login });
-      }
-      if (req.method !== 'POST') return json(res, 405, refusalDocument(new Refused('VIEW_SIGN_IN_METHOD', 'use GET for the invitation or a JSON POST for sign-in')));
-      if (projectRoot !== undefined) throw new Refused('VIEW_SIGN_IN_SCOPE', 'open the full machine view to link every registered board');
-      const body = await sharingBody(req);
-      if (body.action === 'start' && Object.keys(body).length === 1) {
-        const instructions = await startViewSignIn({ signal: signInLifetime.signal, relayPorts: boardOpeners });
-        signIns.add(instructions.intentId);
-        return json(res, 200, { version: 1, ...instructions });
-      }
-      if (!['status', 'cancel', 'pairing'].includes(body.action) || Object.keys(body).some(name => !['action', 'intentId'].includes(name))
-        || !signIns.has(body.intentId)) throw new Refused('VIEW_SIGN_IN_UNKNOWN', 'start sign-in in this view before reading or stopping it');
-      if (body.action === 'pairing') {
-        const destination = viewSignInPairingNavigation(body.intentId).url.replace(/[&<>"']/gu, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
-        return reply(res, 200, 'text/html; charset=utf-8', '<!doctype html><meta charset="utf-8"><a href="' + destination + '">Continue device pairing</a>');
-      }
-      const status = body.action === 'cancel' ? await cancelViewSignIn(body.intentId) : viewSignInStatus(body.intentId);
-      // Names and reasons are public progress; machine paths remain on this computer.
-      const boards = status.boards.map(({ root, ...board }) => board);
-      return json(res, 200, { version: 1, ...status, boards });
-    } catch (error) {
-      const refusal = error instanceof Refused ? error : new Refused('VIEW_SIGN_IN_FAILED', 'sign-in could not finish; check this view and try again');
-      return json(res, 400, refusalDocument(refusal));
-    }
-  }
-
   const server = createServer(async (req, res) => {
     // A request line no URL parser accepts cannot carry the secret, so it gets the same 403, and it
     // must not be able to stop the server.
@@ -610,60 +527,23 @@ export async function serveView({ port = 0, secret = randomBytes(18).toString('b
     // API refuses another Host in its own words.
     const isOwnHost = req.headers.host === `${address}:${bound}` || !lan && req.headers.host === `localhost:${bound}`;
     if (!isOwnHost) {
-      if (url.pathname.startsWith('/api/') && url.pathname !== '/api/v1/view-link' && req.method !== 'OPTIONS') return apiHandler(req, res);
+      if (url.pathname.startsWith('/api/') && req.method !== 'OPTIONS') return apiHandler(req, res);
       return json(res, 403, { error: lan ? 'this view answers only at its own LAN address and port: open the private link pullboard view --lan printed'
         : 'this view answers only at 127.0.0.1 or localhost on its own port: open the link pullboard view printed' });
     }
-    // A browser names the page a request comes from; the view answers its own page and the hosted one, nothing else.
+    // A browser names the page a request comes from; the view answers its own page, nothing else (no hosted page since 0.9.6).
     const origin = req.headers.origin;
-    const hosted = !lan && origin === HOSTED_ORIGIN;
-    if (origin !== undefined && !hosted && origin !== `http://${address}:${bound}` && (lan || origin !== `http://localhost:${bound}`)) {
-      return json(res, 403, { error: lan ? 'this LAN view answers its own page only'
-        : 'this view answers its own page and https://app.pullboard.dev only' });
+    if (origin !== undefined && origin !== `http://${address}:${bound}` && (lan || origin !== `http://localhost:${bound}`)) {
+      return json(res, 403, { error: lan ? 'this LAN view answers its own page only' : 'this view answers its own page only' });
     }
     res.setHeader('vary', 'Origin');
-    if (hosted) {
-      res.setHeader('access-control-allow-origin', HOSTED_ORIGIN);
-      res.setHeader('access-control-expose-headers', 'x-pullboard-report-validator');
-    }
-    if (req.method === 'OPTIONS') {
-      const asked = String(req.headers['access-control-request-headers'] ?? '').toLowerCase().split(',').map((name) => name.trim()).filter(Boolean);
-      const route = url.pathname.startsWith('/api/') || url.pathname === '/local/protocol';
-      if (!hosted || !route || !['GET', 'POST'].includes(req.headers['access-control-request-method']) || asked.some((name) => !HOSTED_HEADERS.includes(name))) {
-        return json(res, 403, { error: 'from https://app.pullboard.dev, ask for a GET or a JSON POST to /api/, sending only x-pullboard-key, content-type and last-event-id' });
-      }
-      res.setHeader('access-control-allow-methods', 'GET, POST');
-      res.setHeader('access-control-allow-headers', HOSTED_HEADERS.join(', '));
-      res.setHeader('access-control-allow-private-network', 'true');
-      res.setHeader('access-control-max-age', '600');
-      return reply(res, 204, 'text/plain; charset=utf-8', '');
-    }
-    // The round trip (N26): any page may send the browser here, and the secret goes back to the hosted page only, in
-    // the address's fragment, which no request carries. /local/view opens this view itself, as its printed link does.
-    // Each is a page of its own: a script's read or a frame gets nothing.
-    if (lan && (url.pathname === '/local/connect' || url.pathname === '/local/view')) {
-      return json(res, 403, { error: 'open the private LAN link printed by pullboard view --lan' });
-    }
-    if (req.method === 'GET' && (url.pathname === '/local/connect' || url.pathname === '/local/view')) {
-      const destination = req.headers['sec-fetch-dest'];
-      if (origin !== undefined || (destination !== undefined && destination !== 'document')) return json(res, 403, { error: 'open this address as a page of its own, never from a script or inside a frame' });
-      if (url.pathname === '/local/view') return onward(res, `http://${LOOPBACK}:${bound}/?k=${secret}`);
-      return onward(res, HOSTED_ORIGIN + '/#' + new URLSearchParams({ 'pullboard-local': JSON.stringify({ version: 1, origin: `http://${LOOPBACK}:${bound}`, key: secret }) }));
-    }
-    // What the hosted page needs to know this view can take it: no secret, and no board data.
-    if (req.method === 'GET' && url.pathname === '/local/protocol') return json(res, 200, { version: 1, apiVersion: 1, hostedOrigin: HOSTED_ORIGIN, connect: '/local/connect', view: '/local/view' });
+    if (req.method === 'OPTIONS') return json(res, 403, { error: 'this view answers its own page only; it takes no cross-origin requests' });
     if (url.pathname.startsWith('/api/')) {
-      // The hosted page sends the secret in its header only, never in an address a history or a log could keep.
-      if (hosted && (url.searchParams.has('k') || req.headers.authorization !== undefined || req.headers['x-pullboard-key'] === undefined)) {
-        return json(res, 403, { error: 'from https://app.pullboard.dev, send the session secret in the x-pullboard-key header only' });
-      }
-      if (url.pathname === '/api/v1/view-link') return sharingRequest(req, res, url);
       if (url.pathname === '/api/v1/machine') return machineRequest(req, res, url);
       if (url.pathname === '/api/v1/compat-cells') return compatCellsRequest(req, res, url);
       if (projectRoot === undefined && url.pathname === '/api/v1/projects/forget-unreadable') return forgetUnreadableRequest(req, res, url);
       return apiHandler(req, res);
     }
-    if (hosted) return json(res, 403, { error: 'open the printed view link for local pages; the hosted page uses the API' });
     // The no-link page's stylesheet: the view's tokens and that page's rules only, so it opens before the link does.
     if (req.method === 'GET' && url.pathname === NO_LINK_STYLESHEET) return reply(res, 200, 'text/css; charset=utf-8', NO_LINK_CSS);
     const given = Buffer.from(String(req.headers['x-pullboard-key'] ?? url.searchParams.get('k') ?? ''));
@@ -673,7 +553,7 @@ export async function serveView({ port = 0, secret = randomBytes(18).toString('b
       const browserPage = req.method === 'GET' && url.pathname === '/' && !url.searchParams.has('k') && req.headers['x-pullboard-key'] === undefined
         && /(?:^|,)\s*text\/html(?:\s*;|\s*,|\s*$)/iu.test(String(req.headers.accept ?? ''))
         && (destination === undefined || destination === 'document');
-      if (browserPage) return reply(res, 401, 'text/html; charset=utf-8', noLinkPage(HOSTED_ORIGIN, { remoteAddress: req.socket.remoteAddress, host: req.headers.host }));
+      if (browserPage) return reply(res, 401, 'text/html; charset=utf-8', noLinkPage({ remoteAddress: req.socket.remoteAddress, host: req.headers.host }));
       return json(res, 403, { error: 'this view needs its own address and secret: open the link pullboard view printed' });
     }
     if (req.method === 'GET' && url.searchParams.has('k')) {
@@ -741,14 +621,6 @@ export async function serveView({ port = 0, secret = randomBytes(18).toString('b
           port: bound,
           ...(lan ? { lan: true } : {}),
           close: async () => {
-            signInLifetime.abort();
-            await Promise.all([...signIns].map(async intentId => {
-              // An in-flight linking batch cannot be rolled back. Wait until core can cleanly stop its pairing stage.
-              try {
-                while (viewSignInStatus(intentId).state === 'linking') await new Promise(done => setTimeout(done, 100));
-                await cancelViewSignIn(intentId);
-              } catch (error) { if (!(error instanceof Refused) || error.code !== 'VIEW_SIGN_IN_UNKNOWN') throw error; }
-            }));
             await new Promise((closed) => { apiHandler.close(); server.close(() => closed()); server.closeIdleConnections(); });
           },
         });

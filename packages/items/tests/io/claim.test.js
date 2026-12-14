@@ -28,14 +28,16 @@ test('items.claim.plan-and-edges-pass: clause 2: the cells plan check and the ce
 
 test('items.io-claim.show-read-boundary: clause 1: selected dependency, timing, identity and derived-family exports preserve synchronous family projection and live claim identity [C7]', t => {
   const light = readFileSync(join(ROOT, 'packages/items/light.js'), 'utf8');
+  // The pure dependency and timing readers moved to the browser door with #13101, so the store light door stays narrow.
+  const browser = readFileSync(join(ROOT, 'packages/items/browser.js'), 'utf8');
   const definingLeaves = {
-    dependencyReferences: './src/logic/dependencies.js', dependencyLabel: './src/logic/dependencies.js', dependencyValues: './src/logic/dependencies.js',
-    frozenCheckTiming: './src/logic/check/timing.js', ITEM_MARKER_FILE: './src/io/claim.js', itemFolderIdentity: './src/io/claim.js', itemFolderPath: './src/io/claim.js',
-    seatFamily: './src/io/declaration.js', withDerivedFamily: './src/io/declaration.js', withDerivedFamilies: './src/io/declaration.js',
+    dependencyReferences: [browser, './src/logic/dependencies.js'], dependencyLabel: [browser, './src/logic/dependencies.js'], dependencyValues: [browser, './src/logic/dependencies.js'],
+    frozenCheckTiming: [browser, './src/logic/check/timing.js'], ITEM_MARKER_FILE: [light, './src/io/claim.js'], itemFolderIdentity: [light, './src/io/claim.js'], itemFolderPath: [light, './src/io/claim.js'],
+    seatFamily: [light, './src/io/declaration.js'], withDerivedFamily: [light, './src/io/declaration.js'], withDerivedFamilies: [light, './src/io/declaration.js'],
   };
-  for (const [name, sourcePath] of Object.entries(definingLeaves)) {
+  for (const [name, [door, sourcePath]] of Object.entries(definingLeaves)) {
     const leafExport = new RegExp(String.raw`export\s+\{[^}]*\b${name}\b[^}]*\}\s+from ['"]${sourcePath.replaceAll('.', '\\.') }['"]`, 'su');
-    assert.match(light, leafExport, `${name} is exported from its defining leaf`);
+    assert.match(door, leafExport, `${name} is exported from its defining leaf`);
   }
   const board = { executionEngineVersion: 0, db: { prepare: () => ({ get: () => ({ family: 'OpenAI' }) }) } };
   const projected = read.withDerivedFamily(board, { agent_id: 'core-1', name: 'seat' });

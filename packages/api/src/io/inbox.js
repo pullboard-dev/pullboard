@@ -8,7 +8,7 @@ import { applyQueuedReceipt } from './gate.js';
  * and runs the same applier a posted receipt reaches; the receipt is acked afterwards. A receipt already applied, or
  * one for an older attempt, changes nothing but its ack.
  * Why: SQLite commits no two files together, so a crash between the move and the ack leaves the receipt in the inbox,
- * and the repeat is a no-op (~/pbseat/coord/runner-store-design.md, section 2).
+ * and the repeat is a no-op (the runner store design, section 2).
  *
  * @param {any} board
  * @param {NonNullable<ReturnType<typeof import('./queue.js').queueFor>>} queue

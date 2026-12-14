@@ -1,9 +1,12 @@
 /** Argument and lane helpers for `pullboard add` and `pullboard edit`. Split from src/cli.js, which re-exports it [C7]. */
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { main } from './main.js';
 import { COORDINATOR } from '../../../../packages/config/index.js';
 import { outOfLane } from '../../../../packages/seats/index.js';
 import { Refused } from '../../../../packages/kernel/index.js';
 import { briefFiles } from '../../../../packages/items/index.js';
+import { proseSlashWord } from '../../../../packages/items/index.js';
 import { startCheckBaseline } from '../../../../packages/gate/heavy.js';
 import { runnerBaselineCommand } from '../../../../packages/gate/heavy.js';
 import { offerCheckBaseline } from '../../../../packages/api/light.js';
@@ -13,7 +16,6 @@ import { localRunnerEnabled } from '../../../../packages/config/index.js';
 import { runnerDispatchMode } from '../../../../packages/config/index.js';
 import { getItem } from '../../../../packages/store/index.js';
 import { boardRunsReader } from '../../../../packages/store/index.js';
-import { relayLinked } from '../../../../packages/link/index.js';
 import { ensureLocalRunner } from './runner/local.js';
 import { primaryCheckoutRoot } from './worktree.js';
 import { ordered } from './claim.js';
@@ -24,11 +26,11 @@ export { textArg } from './read.js';
 /**
  * Queue the baseline as a runner job on this board: any runner, this machine's local runner included, runs the check at
  * main and posts its result, and the board records it on the item [#6560]. False when this machine holds no board to
- * queue on, as behind a relay link.
+ * queue on.
  */
 function offerBaseline(ctx, board, id, baseline) {
   const root = ctx.info.root;
-  if (relayLinked(root) || !board?.db) return false;
+  if (!board?.db) return false;
   offerCheckBaseline(board.db, { item: id, expected: baseline, command: runnerBaselineCommand(root, baseline), queue: queueFor(board, 'coordinator', { file: ctx.file }) });
   return true;
 }
@@ -133,6 +135,15 @@ export function buildInFilelessLane(config, lane, after) {
 }
 
 /**
+ * Whether a path segment is a root of the repo: a top-level entry of the checkout, or the first folder of a lane or shared path.
+ * Why: a slash-joined phrase in a brief is a path only when it starts at one of these (#61).
+ */
+function knownRoot(ctx, segment) {
+  const prefixes = [...Object.values(ctx.config.lanes ?? {}).flatMap(entry => entry.owns ?? []), ...(ctx.config.shared ?? [])];
+  return prefixes.some(prefix => prefix.replace(/^\.\//u, '').split('/')[0] === segment) || existsSync(join(ctx.info.root, segment));
+}
+
+/**
  * A brief whose Files section stays inside the item's lane (B14), so a builder working from it
  * never runs into the lane check: an item's files sit in its lane.
  * With laneMode off the lane folders are only labels and the claimed item's cells are its own, so any brief stands [C7,#10843].
@@ -144,7 +155,7 @@ export function buildInFilelessLane(config, lane, after) {
  */
 export function briefInLane(ctx, lane, brief) {
   if (ctx.config.laneMode === 'off') return brief;
-  const foreign = outOfLane(ctx.config, lane, briefFiles(brief));
+  const foreign = outOfLane(ctx.config, lane, briefFiles(brief).filter(file => !proseSlashWord(file, segment => knownRoot(ctx, segment))));
   if (foreign.length) {
     throw new Refused('BRIEF_LANE', `the brief names files outside the ${lane} lane: ${foreign.join(', ')}; split the item by lane, or wait on the other lane's item with --after`);
   }

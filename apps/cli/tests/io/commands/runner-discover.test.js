@@ -55,11 +55,18 @@ test('cli.io-commands-runner-discover.toolchain-auto-with-nothing-answering-reco
   assert.match(output, /found no toolchain; none recorded/u);
 });
 
-/** Make the registration ssh stand-in wait this long before it answers, as a loaded runner or a slow link would. */
+/** Make the registration ssh stand-in answer no sooner than this long after it starts, as a slow link would: the real answer is computed at once and held back, so a loaded machine's start-up time counts inside the delay instead of adding to it. */
 function delaySsh(bin, ms) {
   const real = join(bin, 'ssh-answers');
   renameSync(join(bin, 'ssh'), real);
-  writeFileSync(join(bin, 'ssh'), `#!/usr/bin/env node\nconst { spawnSync } = require('node:child_process');\nsetTimeout(() => { const ran = spawnSync(${JSON.stringify(real)}, process.argv.slice(2), { stdio: 'inherit' }); process.exitCode = ran.status ?? 255; }, ${ms});\n`);
+  const source = [
+    '#!/usr/bin/env node',
+    "const { spawnSync } = require('node:child_process');",
+    'const started = Date.now();',
+    `const ran = spawnSync(${JSON.stringify(real)}, process.argv.slice(2), { encoding: 'utf8' });`,
+    `setTimeout(() => { process.stdout.write(ran.stdout ?? ''); process.stderr.write(ran.stderr ?? ''); process.exitCode = ran.status ?? 255; }, Math.max(0, ${ms} - (Date.now() - started)));`,
+    ''].join('\n');
+  writeFileSync(join(bin, 'ssh'), source);
   chmodSync(join(bin, 'ssh'), 0o755);
 }
 

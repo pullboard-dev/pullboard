@@ -21,6 +21,7 @@ import { Refused } from '../../../kernel/index.js';
 import { publishPullRequests } from './pr/publish.js';
 import { publishStateFile } from '../../../landing/index.js';
 import { writePublishState } from '../../../landing/index.js';
+import { writePublishLog } from '../../../landing/index.js';
 
 /** Where publish remembers the last head it found red, so the same head is not run again. */
 function stateFile(root) {
@@ -30,6 +31,12 @@ function stateFile(root) {
 /** The head publish last found red, or null. */
 function lastRed(root) {
   try { return JSON.parse(fileSystemAdapter().readFile(stateFile(root), 'utf8')).red ?? null; } catch { return null; }
+}
+
+/** The last non-blank lines of a run, colour codes removed and each line clipped, newest last: what says why it exited. */
+function lastLines(output, count = 15) {
+  return output.split('\n').map(line => line.replace(/\u001b\[[0-9;]*[A-Za-z]/gu, '').replace(/\r$/u, '').trimEnd())
+    .filter(line => line.trim()).slice(-count).map(line => (line.length > 300 ? `${line.slice(0, 300)}…` : line));
 }
 
 /** The commit the remote branch names now, or null when it names none. */
@@ -63,7 +70,7 @@ function touchedBy(root, board, published, head, files) {
  * the next publish waits for a new one.
  *
  * @param {{ root: string, board: any, config: any, say: (line: string) => void, onWait?: Function, onFailure?: Function }} options
- * @returns {Promise<{ head: string, published: boolean, red: Array<{ file: string|null, name: string, items: number[] }>, waiting?: boolean }>}
+ * @returns {Promise<{ head: string, published: boolean, red: Array<{ file: string|null, line?: number, name: string, items: number[] }>, log?: string|null, exit?: string[], waiting?: boolean }>}
  */
 export async function publishTrunk({ root, board, config, say, onWait, onFailure, write }) {
   const trunk = mainCheckout(root);
@@ -105,14 +112,24 @@ export async function publishTrunk({ root, board, config, say, onWait, onFailure
     say(`published ${branch} at ${head.slice(0, 12)}: the whole suite passed`);
     return { head, published: true, red: [] };
   }
-  const failures = landingFailures(gate.output ?? '', directory);
+  const output = gate.output ?? '';
+  const failures = landingFailures(output, directory, { lines: true });
   const files = [...new Set(failures.map(failure => failure.file).filter(Boolean))];
   const touched = touchedBy(root, board, published, head, files);
-  const red = failures.map(failure => ({ file: failure.file, name: failure.name, items: failure.file ? touched.get(failure.file) : [] }));
-  writePublishState(root, { red: head, published, receipt: gate.receiptId ?? null, failures: red });
-  say(`${branch} at ${head.slice(0, 12)} is red and was not pushed; ${red.length} failing ${red.length === 1 ? 'test' : 'tests'}:`);
-  for (const entry of red) {
-    say(`  ${entry.file ?? '(no file)'}: ${entry.name}; ${entry.items.length ? 'touched by ' + entry.items.map(id => `#${id}`).join(', ') : 'touched by no item landed since the last published head'}`);
+  const red = failures.map(failure => ({ file: failure.file, ...(failure.line ? { line: failure.line } : {}), name: failure.name, items: failure.file ? touched.get(failure.file) : [] }));
+  const log = writePublishLog(root, output);
+  // A red that names no test says so and shows the lines that explain its exit, never "0 failing tests" (GitHub #59).
+  const exit = red.length ? null : lastLines(output);
+  writePublishState(root, { red: head, published, receipt: gate.receiptId ?? null, failures: red, log, ...(exit ? { exit } : {}), ...(gate.timedOut ? { timedOut: true } : {}) });
+  if (red.length) {
+    say(`${branch} at ${head.slice(0, 12)} is red and was not pushed; ${red.length} failing ${red.length === 1 ? 'test' : 'tests'}:`);
+    for (const entry of red) {
+      say(`  ${entry.file ? entry.file + (entry.line ? ':' + entry.line : '') : '(no file)'}: ${entry.name}; ${entry.items.length ? 'touched by ' + entry.items.map(id => `#${id}`).join(', ') : 'touched by no item landed since the last published head'}`);
+    }
+  } else {
+    say(`${branch} at ${head.slice(0, 12)} is red and was not pushed; ${gate.timedOut ? 'the run timed out and ' : ''}its output names no failing test Pullboard can read; its last lines:`);
+    for (const line of exit.length ? exit : ['(the run printed nothing)']) say(`  ${line}`);
   }
-  return { head, published: false, red };
+  if (log) say(`full output: ${log}`);
+  return { head, published: false, red, log, ...(exit ? { exit } : {}) };
 }

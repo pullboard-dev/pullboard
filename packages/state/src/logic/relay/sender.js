@@ -95,7 +95,7 @@ export function relaySenderPolicy({ declaredMoveActor, validPresence }) {
           move.operation === 'register' && typeof move.args?.[0]?.lane === 'string' && move.args[0].lane !== 'person' &&
             (move.engine < VERIFIER_STANDING_ENGINE || move.args[0].createdBy === 'machine' && move.args[0].id === undefined) ||
           move.operation === 'ensureCoordinator' && typeof move.args?.[0] === 'string' || systemShout(move))) return null;
-      return new Refused('RELAY_PERSON_ONLY', 'a machine cannot act as the person; approve this action on the paired phone');
+      return new Refused('RELAY_PERSON_ONLY', 'a machine cannot act as the person; the person acts from their own terminal');
     }
     if (personReferenceMove(move) || personBarMove(move) || kind === 'snapshot' || ['recordRowDecisions', 'decideSpecRevisions'].includes(move?.operation) || move?.operation === 'decideSentinel' || move?.operation === 'answerDecision' && move.args?.[1]?.asPerson ||
       move?.operation === 'shout' && move.args?.[0]?.request || relayMoveActor(move) === 'person') {

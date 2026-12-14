@@ -6,13 +6,9 @@ import { resolveLocalBoard } from '../../../../../packages/store/index.js';
 import { resolveLocalItemReference } from '../../../../../packages/store/index.js';
 import { runPrivateBoard } from '../../../../../packages/github/index.js';
 import { nativeBoardOpeners } from '../context.js';
+import { localPrivateOwner } from '../board/access.js';
 import { projectBoardIdentity } from '../../../../../packages/seats/index.js';
 import { registerProject } from '../../../../../packages/seats/index.js';
-import { relayMachineOwner } from '../../../../../packages/link/index.js';
-import { relayMachineContext } from '../../../../../packages/link/index.js';
-import { relayCommandReceipt } from '../../../../../packages/link/index.js';
-import { relayCommandReceiptReported } from '../../../../../packages/link/index.js';
-import { assertRehomeSourceItemOrdered } from '../../../../../packages/link/index.js';
 import { Refused } from '../../../../../packages/kernel/index.js';
 import { CHECKOUT_BOARD_ONLY } from '../main.js';
 import { CHECKOUT_LEASES } from '../main.js';
@@ -30,10 +26,10 @@ async function withLocalBoard(ctx, teamBoard, teamAgent, currentBoardId, referen
   }
   if (reference.repoBoardId !== currentBoardId) throw new Refused('BOARD_REFERENCE', 'open the repo checkout that owns this private board before moving its items');
   if (ctx.privateBoard) return withBoard(ctx, board => work(ctx, board, whoAmI(ctx, board)));
-  return runPrivateBoard(ctx, work, { withBoard, whoAmI, checkoutLeases: CHECKOUT_LEASES, checkoutBoardOnly: CHECKOUT_BOARD_ONLY, relayMachineOwner, relayMachineContext, ...nativeBoardOpeners(ctx.io) });
+  return runPrivateBoard(ctx, work, { withBoard, whoAmI, checkoutLeases: CHECKOUT_LEASES, checkoutBoardOnly: CHECKOUT_BOARD_ONLY, owner: localPrivateOwner(), ...nativeBoardOpeners(ctx.io) });
 }
 
-/** Run an internal ordered operation without reusing the outer CLI command's relay receipt. */
+/** Run an internal ordered operation without reusing the outer CLI command's own context. */
 function internalOperationContext(ctx) {
   const io = { ...ctx.io, relayCommand: undefined };
   for (const leases of [CHECKOUT_LEASES, CHECKOUT_BOARD_ONLY]) {
@@ -60,10 +56,6 @@ async function moveFromContext(io, teamCtx, currentCtx, teamBoard, teamAgent, cu
     if (typeof values.to !== 'string' || !values.to) throw new Refused('USAGE', 'pullboard move <item reference> --to <handle>');
     const destinationRef = resolveLocalBoard(inventory, values.to);
     if (destinationRef.boardId === sourceRef.boardId) throw new Refused('REHOME_SAME_BOARD', 'choose a different local board');
-
-    if (sourceBoardRef.kind === 'team') {
-      await assertRehomeSourceItemOrdered(teamCtx.info.root, sourceRef.itemId, teamCtx.io);
-    }
 
     const sourceItem = await withLocalBoard(sourceBoardRef.kind === 'team' ? teamCtx : currentCtx,
       teamBoard, teamAgent, teamBoardId, sourceBoardRef,
@@ -93,33 +85,23 @@ async function moveFromContext(io, teamCtx, currentCtx, teamBoard, teamAgent, cu
         }
         return { previous, sourceCtx, sourceAgent };
       });
-    const commandReceipt = sourceBoardRef.kind === 'team'
-      ? await relayCommandReceipt(teamCtx.info.root, teamCtx.io.relayCommand, teamCtx.io) : null;
-    let moveId = commandReceipt?.move.id ?? resumed.previous?.moveId ?? randomUUID();
+    const moveId = resumed.previous?.moveId ?? randomUUID();
     let destinationItemId = resumed.previous?.destinationItemId;
     const destinationHandle = referenceName(destinationRef);
-    let record = commandReceipt?.result ?? null;
-    if (commandReceipt) {
-      destinationItemId = record?.destinationItemId;
-      if (!record || record.destinationBoardId !== destinationRef.boardId) {
-        throw new Refused('REHOME_PENDING', 'retry the same destination named in the recorded source MOVEID');
-      }
-    } else if (!destinationItemId) {
+    if (!destinationItemId) {
       destinationItemId = await withLocalBoard(destinationRef.kind === 'team' ? teamCtx : currentCtx,
         teamBoard, teamAgent, teamBoardId, destinationRef,
         async (destinationCtx, destinationBoard, destinationAgent) => ordered(internalOperationContext(destinationCtx),
           destinationBoard, 'reserveRehomeItemId', [sourceRef.boardId, moveId, { agentId: destinationAgent.id }]));
     }
 
-    if (!commandReceipt) {
-      const sourceOptions = { agentId: resumed.sourceAgent.id, sourceMoveId: moveId,
-        sourceHandle: referenceName(sourceBoardRef), destinationBoardId: destinationRef.boardId,
-        destinationItemId, destinationHandle };
-      resumed.sourceCtx.io.rehomeMoveId = moveId;
-      record = await withLocalBoard(sourceBoardRef.kind === 'team' ? teamCtx : currentCtx,
-        teamBoard, teamAgent, teamBoardId, sourceBoardRef,
-        (sourceCtx, sourceBoard) => ordered(sourceCtx, sourceBoard, 'rehomeItem', [sourceRef.itemId, sourceOptions]));
-    }
+    const sourceOptions = { agentId: resumed.sourceAgent.id, sourceMoveId: moveId,
+      sourceHandle: referenceName(sourceBoardRef), destinationBoardId: destinationRef.boardId,
+      destinationItemId, destinationHandle };
+    resumed.sourceCtx.io.rehomeMoveId = moveId;
+    const record = await withLocalBoard(sourceBoardRef.kind === 'team' ? teamCtx : currentCtx,
+      teamBoard, teamAgent, teamBoardId, sourceBoardRef,
+      (sourceCtx, sourceBoard) => ordered(sourceCtx, sourceBoard, 'rehomeItem', [sourceRef.itemId, sourceOptions]));
     if (!record || record.moveId !== moveId || record.destinationBoardId !== destinationRef.boardId
         || record.destinationItemId !== destinationItemId) {
       throw new Refused('REHOME_CONFLICT', 'resume the exact source MOVEID and destination ID recorded on the source board');
@@ -134,21 +116,10 @@ async function moveFromContext(io, teamCtx, currentCtx, teamBoard, teamAgent, cu
           if (leases.has(destinationCtx.io)) leases.set(deliveryIo, leases.get(destinationCtx.io));
         }
         const deliveryCtx = { ...destinationCtx, io: deliveryIo };
-        let id;
-        try {
-          id = await ordered(deliveryCtx, destinationBoard, 'applyRehomeItem', [record, { destinationAgentId: destinationAgent.id }]);
-        } catch (error) {
-          if (error instanceof Refused && /^RELAY_/u.test(error.code)) {
-            throw new Refused('REHOME_PENDING', `the source move ${moveId} is recorded; retry this same move and destination to finish delivery`);
-          }
-          throw error;
-        }
+        const id = await ordered(deliveryCtx, destinationBoard, 'applyRehomeItem', [record, { destinationAgentId: destinationAgent.id }]);
         if (deliveryCtx.io.recordedMove) io.recordedMove = true;
         return id;
       });
-    if (sourceBoardRef.kind === 'team' && teamCtx.io.relayCommand && (commandReceipt || io.recordedMove)) {
-      await relayCommandReceiptReported(teamCtx.info.root, moveId, teamCtx.io);
-    }
     io.result?.({ source: `${referenceName(sourceBoardRef)}#${sourceRef.itemId}`,
       destination: `${destinationHandle}#${destinationId}`, moveId, item: record });
     io.say(`${referenceName(sourceBoardRef)}#${sourceRef.itemId} moved to ${destinationHandle}#${destinationId}`);
@@ -161,6 +132,6 @@ export async function run(io, args) {
     if (!args.values.private) return moveFromContext(io, ctx, ctx, teamBoard, teamAgent, teamBoard, args);
     return runPrivateBoard(ctx, (privateCtx, privateBoard, privateAgent) =>
       moveFromContext(io, ctx, privateCtx, teamBoard, teamAgent, privateBoard, args),
-    { withBoard, whoAmI, checkoutLeases: CHECKOUT_LEASES, checkoutBoardOnly: CHECKOUT_BOARD_ONLY, relayMachineOwner, relayMachineContext, ...nativeBoardOpeners(ctx.io) });
+    { withBoard, whoAmI, checkoutLeases: CHECKOUT_LEASES, checkoutBoardOnly: CHECKOUT_BOARD_ONLY, owner: localPrivateOwner(), ...nativeBoardOpeners(ctx.io) });
   });
 }

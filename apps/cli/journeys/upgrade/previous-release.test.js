@@ -199,8 +199,21 @@ test('cli.journeys-upgrade-previous-release.doctor-on-the-upgraded-board-ends: d
     const done = await box.cli(box.repo, box.coordinator, ...args);
     assert.equal(done.status, 0, `${step}: ${done.stderr}${done.stdout}`);
   }
+  // The 0.9.3 hooks are two releases back, so R4 refuses them; doctor names the one step that refreshes them: write this
+  // release's hook scripts in the main checkout (the hooks part of `pullboard init`, which `pullboard hooks` runs alone)
+  // and commit the .githooks changes. No repair a board write can make clears them, so the steps above never did.
+  if (JSON.parse(found.stdout).problems.some(problem => problem.code === 'HOOKS_OLDER_RELEASE')) {
+    const refreshed = await box.cli(box.repo, box.coordinator, 'hooks');
+    assert.equal(refreshed.status, 0, refreshed.stderr + refreshed.stdout);
+    assert.equal(box.git(box.repo, 'add', '.githooks').status, 0);
+    const committed = box.git(box.repo, 'commit', '-q', '-m', 'chore: refresh hooks');
+    assert.equal(committed.status, 0, committed.stderr + committed.stdout);
+  }
   const after = await box.cli(box.repo, box.coordinator, 'doctor', '--json');
   const remaining = JSON.parse(after.stdout).problems;
+  // The hooks outcome does not depend on where the code runs: the refresh above clears them on a runner and in the main checkout alike.
+  assert.ok(JSON.parse(found.stdout).problems.some(problem => problem.code === 'HOOKS_OLDER_RELEASE'), 'doctor named the 0.9.3 hooks before the steps');
+  assert.deepEqual(remaining.filter(problem => problem.code === 'HOOKS_OLDER_RELEASE'), [], 'no HOOKS_OLDER_RELEASE remains after the steps doctor names');
   // Only the main checkout's code repairs a board; a runner runs this source from a linked worktree, where doctor sends the person to main (#7761).
   if (codeIsFromMain()) {
     assert.equal(after.status, 0, after.stdout + after.stderr);

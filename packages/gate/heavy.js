@@ -429,6 +429,7 @@ import { activeHandleSummary } from './src/io/test/drain.js';
 import { installTestChildDrain } from './src/io/test/drain.js';
 import { gateMachineHome } from './src/io/preload.js';
 import { gateRuntimeCaptureSource } from './src/io/preload.js';
+import { gateRuntimeCaptureSources } from './src/io/preload.js';
 import { STATIC_SCOPE_ENV } from './src/io/static/scope.js';
 import { analysisChange } from './src/io/static/scope.js';
 import { analysisKey } from './src/io/static/scope.js';
@@ -552,7 +553,7 @@ export { requireTestTierAccount, requireSealedSkips, hasTestTiers, generateTestT
 export { testTierReport, testRunPhaseClock, duplicateClaims, requireUniqueClaims, testTimeBudget, testTimeBudgetLines, runGateStages, GATE_PROGRESS_MS };
 export { withGateProgress, reportGateProgress, progressingWait, whileGateRuns, packageHashesAt, unsealedPackages, sealStoreFile, recordSeal };
 export { sealOf, sealStatus, sealedCells, checkSkippedSeals, privateCheckAdmission, DEFAULT_TEST_FILE_TIMEOUT_MS, TEST_CHILD_CLEANUP_FAILED, testFileTimeoutMs };
-export { activeHandleSummary, installTestChildDrain, gateMachineHome, gateRuntimeCaptureSource, STATIC_SCOPE_ENV, analysisChange, analysisKey, analysisScope };
+export { activeHandleSummary, installTestChildDrain, gateMachineHome, gateRuntimeCaptureSource, gateRuntimeCaptureSources, STATIC_SCOPE_ENV, analysisChange, analysisKey, analysisScope };
 export { readAnalysisMemo, staticScopeFromEnv, writeAnalysisMemo, fixedWallMargins, wallClockViolations, LOAD_BEARING_CEILINGS, LOAD_BEARING_CELLS, loadBearingJudged };
 export { loadBearingSites, loadBearingCounts, loadBearingGrowth, loadBearingRaised, loadBearingFailures, freeRunnerSlots, keepClaimsAlive, beatSeat };
 export { gateHealthLines, gateHealthSummary, redNow, gateHealthReport, runnerTimeReport, runnerTimeLines, runnerTimeSummary, enforcePartsCap };

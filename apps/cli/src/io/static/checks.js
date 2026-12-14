@@ -86,14 +86,13 @@ export function staticExitCode(failures, write = text => process.stderr.write(te
 }
 
 /**
- * The CLI and relay paths the gate's tree registry reads, owned here so the gate names no app path [C7].
+ * The CLI paths the gate's tree registry reads, owned here so the gate names no app path [C7].
  * Why: the registry runs as its own process in the tree under test, so these paths travel to it as JSON.
  */
 export const STATIC_APPS = Object.freeze({
   cliCell: 'apps/cli',
   cliIndex: 'apps/cli/index.js',
   cliHelp: 'apps/cli/src/logic/help.js',
-  relayDeploy: 'apps/relay/src/io/deploy',
   specCheck: Object.freeze(['apps/cli/pullboard.js', 'spec', 'check']),
 });
 

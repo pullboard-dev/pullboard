@@ -1,5 +1,4 @@
 /** @pullboard-module-loads packages/jobs/index.js */
-import { environmentAdapter } from '../../../../../packages/env/index.js';
 import { createRequire } from 'node:module';
 import { clauseReceipts } from '../../../../../packages/state/index.js';
 import { itemProgress } from '../../../../../packages/roadmap/light.js';
@@ -32,7 +31,6 @@ import { localUsage } from '../../../../../packages/config/index.js';
 import { dollarText } from '../../../../../packages/config/index.js';
 import { trunkRef } from '../../../../../packages/git/light.js';
 import * as configLight from '../../../../../packages/config/light.js';
-import { verifiedPasskeyRowDecision } from '../../../../../packages/person/read.js';
 import { withBoardRead } from '../board/read.js';
 import {
   testRuntimeEnvironment,
@@ -69,8 +67,7 @@ import {
   itemLine,
   sayBrief,
 } from '../read.js';
-import { frozenCheckTiming } from '../../../../../packages/items/light.js';
-import { relayStateExists } from '../../../../../packages/store/light.js';
+import { frozenCheckTiming } from '../../../../../packages/items/browser.js';
 import { readableRigorText } from '../../../../../packages/store/browser.js';
 import { itemCost } from '../../../../../packages/stats/light.js';
 import { publicUsage } from '../../../../../packages/stats/light.js';
@@ -153,27 +150,11 @@ async function thinFacts(ctx, id, prices) {
       independence: (board, item) => reviewEligibility(board, item, { policy: ctx.config.verify.policy, familyPolicy: ctx.config.verify.family }), cost: (board) => itemCost(board, id, prices) } });
 }
 
-/**
- * `pullboard show <id> --compact`: this item's queued relay moves, each review's paths as a nested path tree (GitHub #35).
- * Why: a verify move binds every literal path of the diff, and a flat array repeats each shared prefix. The sealed
- * outbox is only read; `show <id> --json` and the stored move format are unchanged.
- */
-async function showCompact(ctx, io, id, json) {
-  const entries = relayStateExists(ctx.info.commonDir) ? await Promise.all([import('../../../../../packages/link/index.js'), import('../../../../../packages/outbox/index.js')])
-    .then(async ([link, outbox]) => (await link.queuedOutboxEntries(ctx.info.root, outbox.readOutbox))
-      .filter((entry) => outbox.outboxEntrySummary(entry).item === id)
-      .map((entry) => ({ queuedAt: entry.queuedAt, line: outbox.describeMove(entry.move), move: outbox.treeView(entry.move) }))) : [];
-  if (json) { io.result({ item: id, queuedMoves: entries.map(({ queuedAt, move }) => ({ queuedAt, move })) }); return 0; }
-  if (!entries.length) io.say(`#${id} has no queued moves in the relay outbox`);
-  for (const entry of entries) io.say(`${entry.line} (made ${entry.queuedAt}):\n${JSON.stringify(entry.move, null, 2)}`);
-  return 0;
-}
-
 /** Run `pullboard show` and return its exit code. */
 export async function run(io, { first, values }) {
   const ctx = context(io);
   const id = idArg(first);
-  if (values.compact) return showCompact(ctx, io, id, values.json);
+  if (values.compact) throw new Refused('RELAY_REMOVED', 'show --compact listed moves queued for the relay, which was removed in Pullboard 0.9.6', `run pullboard show ${id}`);
   // The packet is read from the board's store: no checkout, no test run, no full item projection (#2451).
   if (values.review) { const full = await import('../../../../../packages/store/index.js'); return showReviewPacket(ctx, id, (work) => withBoardRead(ctx, (board) => work(board, full)), { json: values.json }); }
   // The verify reads come from their defining modules through the read door, never the full index, so a cold show loads only what it calls [C7,#11911].
@@ -186,7 +167,7 @@ export async function run(io, { first, values }) {
       const stored = thin.item;
       return { item: stored, queuedSubmit: null, queuedJobId: null, gateText: null, machine: thin.machine, progress: thin.progress, independence: thin.independence,
         verdicts: store.verdictsFor(board, id), thread: store.itemThread(board, id), proofReceipts: thin.receipts ?? [], cost: thin.cost,
-        approval: specApprovalState(ctx.info.root, { board, config: ctx.config, ids: itemSpecIds(stored) }, { store, verifiedPasskeyRowDecision }),
+        approval: specApprovalState(ctx.info.root, { board, config: ctx.config, ids: itemSpecIds(stored) }, { store }),
         gateJob: newestGateJob(board.db, id, thin.receipts ?? []), fields: [], links: [], afterGate: [], afterGateMeasure: undefined, foreign: new Map(),
         moves: thin.history.filter((event) => ['attempt', 'escalate'].includes(event.event_kind)),
         related: store.relatedItems(board, stored), reviewer: store.reviewHolder(board, stored), agents: thin.agents, mainMerge: mainMergeFor(board, id),
@@ -226,7 +207,7 @@ export async function run(io, { first, values }) {
     const onMain = ctx.config?.landing?.landedFromMain === true ? (await import('../../../../../packages/roadmap/index.js')).landedOnMain(ctx.info.root, ctx.config) : null;
     const result = { item, queuedSubmit, queuedJobId: job?.id ?? null, gateText: panel?.text ?? null, machine: machineVerification(board, item), progress: itemProgress(board, id, { onMain }), independence: reviewEligibility(board, item, { policy: ctx.config.verify.policy, familyPolicy: ctx.config.verify.family }), verdicts: store.verdictsFor(board, id), thread: store.itemThread(board, id),
       proofReceipts: store.proofReceipts(board, id),
-      approval: specApprovalState(ctx.info.root, { board, config: ctx.config, ids: itemSpecIds(item) }, { store, verifiedPasskeyRowDecision }), cost: itemCost(board, id, prices) };
+      approval: specApprovalState(ctx.info.root, { board, config: ctx.config, ids: itemSpecIds(item) }, { store }), cost: itemCost(board, id, prices) };
     // JSON retains every public detail field; text-only labels and related-item searches add nothing to it. It also names
     // the newest gate job and, once done, its receipt's gate: a pulled gate keeps no hand-off record to read instead [C7].
     // The full store loads only when this board keeps its runs in a runs file: the light store has no runs reader [B2,#9013].
@@ -246,23 +227,15 @@ export async function run(io, { first, values }) {
   const comparison = recordedVerificationComparison(thread, item);
   const agentApproved = itemAgentApprovals(item, approval);
   const approvalQualification = agentApprovalLine(agentApproved);
-  // #922: moves on this item made while the relay was down wait in this machine's relay outbox until it answers.
-  // Without a relay link or deleted-copy notice there is no outbox to read, so the relay client never loads.
-  if (relayStateExists(ctx.info.commonDir)) await io.prepareProcessPorts?.();
-  const outbox = relayStateExists(ctx.info.commonDir) ? (await import('../../../../../packages/link/index.js')).relayStatus(ctx.info.root, io).outbox : undefined;
-  const relayPending = (outbox ?? []).filter((move) => move.item === id);
   const frozen = item.item_frozen ? JSON.parse(item.item_frozen) : null;
   const checkText = frozen ? frozen.check ?? '' : item.item_check ?? '';
   if (values.json) {
-    io.result({ ...item, ...(fields.length ? { fields } : {}), ...(links.length ? { relatedLinks: links } : {}), progress, machineVerification: machine, ...(comparison ? { comparison } : {}), ...(queuedSubmit ? { queuedSubmit } : {}), ...(gateJob ? { gateJob } : {}), reviewEligibility: independence, checkText, verdicts, thread, ...(proofReceipts.length ? { proofReceipts } : {}), ...(item.landing_phases || item.landing_exact_tree ? { landing: { ...(item.landing_phases ? { phases: item.landing_phases } : {}), ...(item.landing_exact_tree ? { exactTree: item.landing_exact_tree } : {}) } } : {}), agentApproved, approvalQualification, ...(cost.models.length || cost.shared ? { usage: localUsage(cost, publicUsage) } : {}), ...(relayPending.length ? { relayPending } : {}) });
+    io.result({ ...item, ...(fields.length ? { fields } : {}), ...(links.length ? { relatedLinks: links } : {}), progress, machineVerification: machine, ...(comparison ? { comparison } : {}), ...(queuedSubmit ? { queuedSubmit } : {}), ...(gateJob ? { gateJob } : {}), reviewEligibility: independence, checkText, verdicts, thread, ...(proofReceipts.length ? { proofReceipts } : {}), ...(item.landing_phases || item.landing_exact_tree ? { landing: { ...(item.landing_phases ? { phases: item.landing_phases } : {}), ...(item.landing_exact_tree ? { exactTree: item.landing_exact_tree } : {}) } } : {}), agentApproved, approvalQualification, ...(cost.models.length || cost.shared ? { usage: localUsage(cost, publicUsage) } : {}) });
     return 0;
   }
   // Keep the read usable from an unjoined checkout, and avoid registering a coordinator just to print status.
-  const environment = environmentAdapter().has('PULLBOARD_RELAY_TOKEN')
-    ? (({ environmentAgent }) => ({ environmentAgent }))(await import('../../../../../packages/link/index.js')) : null;
   const callerId = ctx.info.isMain ? 'coordinator' : await withBoardRead(ctx, (board, readers) => {
-    try { return identifyCaller(ctx, board, { environmentAgent: environment?.environmentAgent ?? (() => null),
-      relayLinked: () => false }, readers).id; }
+    try { return identifyCaller(ctx, board, {}, readers).id; }
     catch (error) {
       if (error instanceof Refused && error.code === 'NOT_JOINED') return null;
       throw error;
@@ -334,7 +307,6 @@ export async function run(io, { first, values }) {
   for (const failure of item.main_red_failure_lines ?? []) io.say(`main red: ${failure.name}: ${failure.firstError}`);
   for (const line of fieldLines(fields, links)) io.say(line);
   sayBrief(io, item.item_brief);
-  for (const move of relayPending) io.say(`pending in the relay outbox: ${move.operation}${move.actor ? ` by ${move.actor}` : ''} (made ${move.queuedAt}); it goes up in order when the relay answers`);
   for (const { item: other, shared } of related) {
     io.say(`related: #${other.item_id} ${other.item_title}: ${shared.slice(0, 4).join(', ')}${shared.length > 4 ? ', ...' : ''} (git log -p -1 ${other.item_commit.slice(0, 12)} -- ${shared[0]})`);
   }

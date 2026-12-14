@@ -148,8 +148,7 @@ function approvalEvidence(root, evidenceErrors) {
 }
 
 /** Check a board decision against local trust without making invalid proof block flag-mode work. */
-function confirmedDecision(root, board, decision, evidenceErrors, verifiedPasskeyRowDecision) {
-  if (verifiedPasskeyRowDecision(board, decision)) return true;
+function confirmedDecision(root, decision, evidenceErrors) {
   try { verifyRowDecision(root, decision); return true; }
   catch (error) {
     if (!(error instanceof Refused)) throw error;
@@ -171,7 +170,7 @@ export function captureSpecApprovalBaseline(root, config) {
  * Load one provenance view for a command; no observation here manufactures an approval event. With ids, the view
  * holds only those rows: a command about one item reads its cited rows' origins, never the whole spec's [C7].
  */
-export function specApprovalState(root, { board, config, spec = loadSpec(root, config), ids = null }, { store, verifiedPasskeyRowDecision }) {
+export function specApprovalState(root, { board, config, spec = loadSpec(root, config), ids = null }, { store }) {
   const mode = config.specAgentApproval ?? 'flag';
   let baseline;
   let baselineInvalid = false;
@@ -194,7 +193,7 @@ export function specApprovalState(root, { board, config, spec = loadSpec(root, c
     const decision = decisions.findLast(record => record.id === row.id);
     if (decision) {
       if (!matchesApproval(decision, current)) return true;
-      return !confirmedDecision(root, board, decision, evidenceErrors, verifiedPasskeyRowDecision);
+      return !confirmedDecision(root, decision, evidenceErrors);
     }
     return !matchesApproval(signed.findLast(record => record.kind === 'spec' && record.file === config.spec && record.id === row.id), current);
   });

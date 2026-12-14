@@ -225,7 +225,7 @@ try {
     for (const commit of input.produceInventory) {
       let found = gate.readAcceptedCells(root, commit);
       if (!found.available) {
-        const { withFileLock } = await import('./packages/outbox/index.js');
+        const { withFileLock } = await import('./packages/fs/index.js');
         try { await gate.warmAcceptedCells(root, commit, { withCheckout: landing.withMainCheckout, withLock: withFileLock, trunk: input.main }); }
         catch (error) { throw pending(String(error?.message ?? error)); }
         found = gate.readAcceptedCells(root, commit);

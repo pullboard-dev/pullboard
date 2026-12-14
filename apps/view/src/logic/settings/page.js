@@ -12,16 +12,14 @@ let settingsAllBoards = false;
 const settingsContentHtml = (${settingsContentHtml.toString()});
 /** Draw the pure presentation into the one live region. */
 function drawSettings(entry) { $('settings-content').innerHTML = settingsContentHtml({ ...entry, all: settingsAllBoards }, settingsScope); }
-/** Read only the selected local board; neither relay nor snapshot implies machine access. */
+/** Read only the selected local board; a snapshot implies no machine access. */
 async function showSettings(force = false) {
   if (view.tab !== 'settings' || !data) return;
   const root = view.root;
   const allBoards = settingsAllBoards;
   const board = !settingsAllBoards && data.projects.find(entry => entry.root === root && entry.ok);
-  const source = board && boardSources.get(board.id);
-  const hasLocal = hosted.local ? Boolean(localSession && localConfirmed) : transportModule === null;
-  if (snapshot || !hasLocal || (board && source?.kind !== 'local')) {
-    drawSettings({ error: 'Settings are available from this computer’s local view. Relay views and snapshots do not include machine settings.' });
+  if (snapshot) {
+    drawSettings({ error: 'Settings are available from this computer’s local view. Snapshots do not include machine settings.' });
     return;
   }
   const key = localReadBase + ':' + (board?.id || 'machine');

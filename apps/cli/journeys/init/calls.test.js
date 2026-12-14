@@ -90,8 +90,10 @@ test('cli.journeys-init-calls.help-starts-no-git-and-linked: help starts no Git 
   }
   const topic = box.run(box.worker, 'help', 'worktree', '--json');
   assert.equal(topic.status, 0, topic.failure);
-  assert.ok(JSON.parse(topic.stdout).help.includes(`Active worktree location: ${join(box.dir, 'repo-<lane>-N')}.`),
-    'topic help still resolves the actual primary checkout and its worktree configuration');
+  // Help names the primary checkout by its resolved path, so a temp directory reached through a symlink (macOS /var) is compared resolved.
+  const topicHelp = JSON.parse(topic.stdout).help;
+  assert.ok(topicHelp.includes(`Active worktree location: ${join(realpathSync(box.dir), 'repo-<lane>-N')}.`),
+    `topic help still resolves the actual primary checkout and its worktree configuration: ${topicHelp.split('\n').pop()}`);
 
   // Real work started under an earlier invocation must remain attributed there after a later CLI returns.
   const script = `import { spawnSync } from 'node:child_process';

@@ -1,19 +1,20 @@
 /** @pullboard-test-input source-cell packages/commits packages/runners */
 /** Public negative-auth fixtures remain transferable without exempting secrets or private history [C7,S1]. */
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { test } from 'node:test';
 import { existsSync } from 'node:fs';
 import { mkdirSync } from 'node:fs';
-import { mkdtempSync } from 'node:fs';
 import { readFileSync } from 'node:fs';
 import { readdirSync } from 'node:fs';
 import { rmSync } from 'node:fs';
 import { writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { secretsIn } from '../../../index.js';
+import { privateFixtureFiles } from '../../../../git/tests/fixtures/child.js';
 import { runFixtureChild } from '../../../../git/tests/fixtures/child.js';
+import { startFixtureChild } from '../../../../git/tests/fixtures/child.js';
 import { HOST } from '../../../../gate/tests/fixtures/runner/ssh.js';
 import { installSshStandIn } from '../../../../gate/tests/fixtures/runner/ssh.js';
 import { shellQuote } from '../../../../gate/tests/fixtures/runner/ssh.js';
@@ -56,10 +57,57 @@ function git(root, env, ...args) {
   return result.stdout.trim();
 }
 
+/** Stop a fixture writer child and resolve once it has exited, so it can add no more entries. */
+async function stopWriter(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit');
+  child.kill('SIGKILL');
+  await exited;
+}
+
+/**
+ * Remove a fixture folder that fake runner children may still be writing into.
+ * Why: rmSync lists a folder once and then fails ENOTEMPTY when an entry lands before its rmdir, and its maxRetries
+ * only retry that rmdir. So stop the known writers first, then repeat the whole rmSync (re-list and remove) at once until it
+ * succeeds or a 10 s deadline passes, which covers untracked runner children that are about to finish.
+ */
+async function removeFixture(dir, writers = []) {
+  for (const child of writers) await stopWriter(child);
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    try { rmSync(dir, { recursive: true, force: true }); return; }
+    catch (error) {
+      if (error.code !== 'ENOTEMPTY' || Date.now() > deadline) throw error;
+    }
+  }
+}
+
+/** A shell writer that recreates job files with builtins only, no fork and no pause, until it is killed; it says open once. */
+const WRITER = 'o=; i=0; while :; do i=$(( (i + 1) % 64 )); if { : > "$1/job-$i"; } 2>/dev/null && [ -z "$o" ]; then o=1; echo open; fi; done';
+
+test('commits.runner-scan-leak.cleanup-waits-for-writers: clause 1: fixture cleanup removes the temp folder without ENOTEMPTY while a writer is still open in remote-home [C7,S1]', async t => {
+  const dir = privateFixtureFiles('pullboard-leak-scan-').root;
+  const jobs = join(dir, 'remote-home', '.pullboard-runner', 'jobs');
+  mkdirSync(jobs, { recursive: true });
+  const child = startFixtureChild('/bin/sh', ['-c', WRITER, 'sh', jobs], { stdio: ['ignore', 'pipe', 'pipe'] });
+  t.after(async () => { await stopWriter(child); rmSync(dir, { recursive: true, force: true }); });
+  await Promise.race([once(child.stdout, 'data'), once(child, 'exit')]);
+  assert.equal(child.exitCode, null, 'the writer is still writing into remote-home when cleanup starts');
+  let raced;
+  for (let attempt = 0; attempt < 200 && !raced; attempt++) {
+    mkdirSync(jobs, { recursive: true });
+    try { rmSync(dir, { recursive: true, force: true }); } catch (error) { raced = error; }
+  }
+  assert.equal(raced?.code, 'ENOTEMPTY', 'a single rmSync fails ENOTEMPTY against this writer, so the case hits the race');
+  assert.equal(child.exitCode, null, 'the writer is still writing when removeFixture starts');
+  await removeFixture(dir, [child]);
+  assert.equal(existsSync(dir), false, 'cleanup leaves no temp folder behind');
+});
+
 for (const kind of ['current-sentinel', 'historical-sentinel', 'historical-secret', 'current-concatenation', 'historical-concatenation']) {
   test(`runner transfer scans ${kind} with full Git history [C7,S1]`, t => {
-    const dir = mkdtempSync(join(tmpdir(), 'pullboard-leak-scan-'));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const dir = privateFixtureFiles('pullboard-leak-scan-').root;
+    t.after(() => removeFixture(dir));
     const root = join(dir, 'repo'), bin = join(dir, 'bin'), marker = join(dir, 'command-ran');
     const worker = join(dir, 'worker'), home = join(dir, 'home'), machineHome = join(home, '.pullboard');
     const remoteHome = join(dir, 'remote-home'), remoteMachineHome = join(remoteHome, '.pullboard');

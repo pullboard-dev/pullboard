@@ -1,5 +1,4 @@
 import { claimWorktreeSnapshot } from '../../../../../packages/seats/index.js';
-import { relayRecovered } from '../../../../../packages/link/index.js';
 import { staleReleaseNote } from '../../../../../packages/store/index.js';
 import { Refused } from '../../../../../packages/kernel/index.js';
 import { releaseReasonProblem } from '../../../../../packages/store/index.js';
@@ -138,7 +137,7 @@ export async function run(io, args) {
     // release.staleItemRevision on, or for a dead seat's claim lapsed past DEAD_SEAT_LAPSE_MS (#12005).
     const itemRevision = board.db.prepare('SELECT COALESCE(MAX(event_id),0) AS id FROM event WHERE item_id=?').get(args[0]).id;
     const { prepareStaleObservation } = await import('../../../../../packages/health/index.js');
-    const snapshot = await prepareStaleObservation(ctx, board, ordered, { relayRecovered: (root, options) => relayRecovered(root, options, ctx.io), specApprovalBaselineExists: store.specApprovalBaselineExists });
+    const snapshot = await prepareStaleObservation(ctx, board, ordered, { specApprovalBaselineExists: store.specApprovalBaselineExists });
     const row = snapshot.claims.find(entry => entry.id === args[0]);
     if (!row) throw new Refused('NOT_YOURS', 'this item has no current claim to release as stale');
     // The holder's folder is gone: capture its path so the release needs no stale interval (#3223).

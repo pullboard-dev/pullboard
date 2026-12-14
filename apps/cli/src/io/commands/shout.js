@@ -43,6 +43,13 @@ export async function run(io, { first, second, rest, values }) {
     effects = ruling.effects.map(entry => entry.effect);
   }
   const recipient = addressedSeat(first, store.boardId(board));
+  let holds;
+  if (values.holds !== undefined) {
+    if (!values.decision) throw new Refused('USAGE', 'use --decision with --holds: pullboard shout person "<question>" --decision --holds <id,id>');
+    const named = String(values.holds).split(',').map(part => part.trim().replace(/^#/u, ''));
+    if (named.some(part => !/^[1-9]\d*$/u.test(part))) throw new Refused('USAGE', 'give --holds as item ids separated by commas, such as --holds 12,14');
+    holds = named.map(Number);
+  }
   const addressed = typeof first === 'string' && first.startsWith('pullboard:');
   if (addressed && values.item !== undefined) throw new Refused('USAGE', 'use either a seat address or --item, not both');
   const evidence = values.evidence === undefined ? null : evidenceFrom(ctx, values);
@@ -59,8 +66,8 @@ export async function run(io, { first, second, rest, values }) {
   if (retired) throw retired;
   requireCoordinatorShoutPurpose({ from: personShout(io, me) ? store.PERSON : me.id, to, kind: values.kind ?? (values.decision ? 'decision' : undefined) });
   refuseRestatedReport(board, { from: personShout(io, me) ? store.PERSON : me.id, to, kind: values.kind, text, item: values.item, decision: values.decision, evidence });
-  const id = await ordered(ctx, board, 'shout', [{ from: personShout(io, me) ? store.PERSON : me.id, to, text, ...(values.item !== undefined ? { item: Number(values.item) } : {}), lanes: laneNames(ctx.config), decision: Boolean(values.decision), ...(options !== undefined ? { options } : {}), ...(effects === undefined ? {} : { effects }), ...(values.kind === undefined ? {} : { kind: values.kind }), ...(values.clause === undefined ? {} : { clause: values.clause }), ...(values.news ? { news: true } : {}), evidence }]);
-  io.result?.({ id, decision: Boolean(values.decision), ...(ruling ? { ruling } : {}) });
+  const id = await ordered(ctx, board, 'shout', [{ from: personShout(io, me) ? store.PERSON : me.id, to, text, ...(values.item !== undefined ? { item: Number(values.item) } : {}), lanes: laneNames(ctx.config), decision: Boolean(values.decision), ...(options !== undefined ? { options } : {}), ...(effects === undefined ? {} : { effects }), ...(holds === undefined ? {} : { holds }), ...(values.kind === undefined ? {} : { kind: values.kind }), ...(values.clause === undefined ? {} : { clause: values.clause }), ...(values.news ? { news: true } : {}), evidence }]);
+  io.result?.({ id, decision: Boolean(values.decision), ...(ruling ? { ruling } : {}), ...(holds === undefined ? {} : { holds }) });
   if (ruling) io.say(`computed call: ${ruling.owner}; execution guards still apply`);
   const agents = store.listAgents(board);
   const routed = me.id === COORDINATOR ? /\b(?:review|verify|build|take|claim|fix|resubmit|land|work on|act on)\b[^#\n]{0,60}#(\d+)/iu.exec(text) : null;
@@ -70,7 +77,7 @@ export async function run(io, { first, second, rest, values }) {
     if (wake.error) io.err?.(`seat wake unavailable: ${wake.error}`);
   }
   const recipientName = agents.some((agent) => agent.agent_id === to) ? agentDisplayName(agents, ctx.config, to) : to;
-  io.say(values.decision ? `asked ${recipientName} for a decision as #${id}; it stays open until someone runs: pullboard answer ${id} "<the decision>"` : `shouted to ${recipientName}`);
+  io.say(values.decision ? `asked ${recipientName} for a decision as #${id}; it stays open until someone runs: pullboard answer ${id} "<the decision>"${holds === undefined ? '' : `; until then it holds ${holds.map(item => `#${item}`).join(', ')} for the person`}` : `shouted to ${recipientName}`);
   return 0;
 });
 }

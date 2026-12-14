@@ -1,7 +1,6 @@
 import { viewApiPorts } from '../../../../view/index.js';
 import { nativeBoardOpeners } from '../context.js';
 import { moveArgs } from '../../../../../packages/person/index.js';
-import { receiveMoveCommits as receiveCommits } from '../submit/pushed.js';
 import { withBoardRead } from '../context.js';
 import { withBoard } from '../context.js';
 import { serveReconciler } from '../reconcile.js';
@@ -179,7 +178,7 @@ export async function serveHere(io, values) {
   // serveApi passes `port` to server.listen, which takes the inherited { fd } in its place.
   // The stop rules load once, here where the code is async; the sync state builder takes them as an option [C7,#11668].
   const stopRules = await loadStopRules();
-  const listening = await catchListeners(() => serveApi({ stopRules, viewPorts: viewApiPorts, boardOpeners: { ...nativeBoardOpeners(io), launchRelaySender: io.launchRelaySender, trunkPack: servedTrunkPack }, port: inherited ?? port, address, runCommand: io.runCommand, isMain: ctx.allowSchemaUpgrade, workerCwd: mainRoot, refusalDocument, pullRoute: pullRoute ?? undefined,
+  const listening = await catchListeners(() => serveApi({ stopRules, viewPorts: viewApiPorts, boardOpeners: { ...nativeBoardOpeners(io), trunkPack: servedTrunkPack }, port: inherited ?? port, address, runCommand: io.runCommand, isMain: ctx.allowSchemaUpgrade, workerCwd: mainRoot, refusalDocument, pullRoute: pullRoute ?? undefined,
     ...(networked ? { secret: boardKey(), scope: { projectRoot: mainRoot } } : {}),
     settingsProviders: { performanceCores, defaultViewPort, DEFAULT_VIEW_PORT }, statePorts: import.meta.url, handlerPorts: import.meta.url, watchdog: startLoopWatchdog, gateMaintenanceBeat: startBeat }));
   const api = listening.value;
@@ -302,7 +301,7 @@ const MAIN_RED_NOTES = { message: (root, board, comparison) => mainRedMessage(ro
  * @param {{ projects: () => Array<{ root: string, name: string, project: string, added: string }>, secret: string }} options
  */
 export async function loopbackBoardApi(io, { projects, secret }) {
-  const ctx = context(io), openers = { ...nativeBoardOpeners(io), launchRelaySender: io.launchRelaySender, trunkPack: servedTrunkPack }, ids = new Map();
+  const ctx = context(io), openers = { ...nativeBoardOpeners(io), trunkPack: servedTrunkPack }, ids = new Map();
   provideMainComparison(request => mainComparisonMode() === 'off' ? null : criterionMainReceipts(request));
   provideTimingExcuse(() => excuseMainTimingReds());
   provideGateHopTable(gateHopTable);
@@ -368,9 +367,7 @@ export async function boardHandlerPorts({ isMain } = {}) {
     const { loadNativeBoard, loadProcessPorts, gateWaitReporter } = await import('../ports/process.js');
     return main(args, { ...streams, loadNativeBoard, loadProcessPorts, gateWaitReporter });
   };
-  // A receipt on a relay-linked board queues its moves in the relay outbox, so the worker carries the relay ports too (#7562).
-  const { loadProcessPorts } = await import('../ports/process.js');
-  const boardOpeners = { ...await loadProcessPorts(), moveArgs, receiveCommits, openBoard, openBoardForRead, nativeBoardPorts };
+  const boardOpeners = { moveArgs, openBoard, openBoardForRead, nativeBoardPorts };
   return { handlers: poolHandlers({ boardOpeners }, { isMain, runCommand, refusalDocument }) };
 }
 

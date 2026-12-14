@@ -64,10 +64,10 @@ export function intakeFixture(t, { baseFiles = {} } = {}) {
   const base = box.git(made.repo, 'rev-parse', 'HEAD');
   const fork = join(box.dir, 'outside-fork');
   box.git(box.dir, 'clone', '-q', '--no-hardlinks', made.repo, fork);
-  mkdirSync(join(fork, 'apps/relay/src/io/deploy'), { recursive: true });
+  mkdirSync(join(fork, 'apps/cli/src/io/static'), { recursive: true });
   mkdirSync(join(fork, 'test'), { recursive: true });
-  writeFileSync(join(fork, 'apps/relay/src/io/deploy/outside.js'), 'export const outside = true;\n');
-  writeFileSync(join(fork, 'test/contribution.test.js'), "import { test } from 'node:test'; import assert from 'node:assert/strict'; import { outside } from '../apps/relay/src/io/deploy/outside.js'; test('outside change [V2]',()=>assert.equal(outside,true));\n");
+  writeFileSync(join(fork, 'apps/cli/src/io/static/outside.js'), 'export const outside = true;\n');
+  writeFileSync(join(fork, 'test/contribution.test.js'), "import { test } from 'node:test'; import assert from 'node:assert/strict'; import { outside } from '../apps/cli/src/io/static/outside.js'; test('outside change [V2]',()=>assert.equal(outside,true));\n");
   box.git(fork, 'add', '-A');
   box.git(fork, 'commit', '-q', '--author', 'Outside Contributor <outside@example.test>', '-m', 'feat: outside fixture\n\nSigned-off-by: Outside Contributor <outside@example.test>');
   const commit = box.git(fork, 'rev-parse', 'HEAD');
@@ -93,7 +93,7 @@ let value;
 if(args[0]==='repo'&&args[1]==='view') value={nameWithOwner:'fixture/project',defaultBranchRef:{name:'main'}};
 else if(args[0]!=='api'||args.includes('-X')||(args.includes('--method')&&args[args.indexOf('--method')+1]!=='GET')) { process.stderr.write('fixture refuses posting or unknown commands'); process.exit(2); }
 else if(route==='repos/fixture/project/pulls/7') value=facts.pull;
-else if(route==='repos/fixture/project/pulls/7/files') value=facts.files||[{filename:'apps/relay/src/io/deploy/outside.js',status:'added'},{filename:'test/contribution.test.js',status:'added'}];
+else if(route==='repos/fixture/project/pulls/7/files') value=facts.files||[{filename:'apps/cli/src/io/static/outside.js',status:'added'},{filename:'test/contribution.test.js',status:'added'}];
 else if(route==='repos/fixture/project/pulls/7/reviews') value=[];
 else if(route==='repos/fixture/project/issues/6') value=facts.issue;
 else if(route==='repos/fixture/project/issues/6/comments') value=facts.issueComments||[];

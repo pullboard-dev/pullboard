@@ -1,4 +1,4 @@
-/** @pullboard-test-input apps/relay/src/io/browser/screens.css apps/view/src/io/main.css docs/demo/view.css packages/gate/src/io/sizes.js */
+/** @pullboard-test-input apps/view/src/io/main.css packages/gate/src/io/sizes.js */
 /**
  * The ui-sizes Rigor check (C12): a size typed by hand in a stylesheet under src/ or relay/ is one
  * problem, at its line; the scale's own custom properties, comments, 1px hairlines and every other
@@ -80,7 +80,6 @@ test('gate.sizes.live-stylesheet-defines-scale: the live stylesheet defines the 
   const view = readFileSync(join(ROOT, 'apps/view/src/io/main.css'), 'utf8');
   for (const token of ['--text-sm', '--space-3', '--radius-card', '--round']) assert.match(view, new RegExp(`${token}:`), `apps/view/src/io/main.css defines ${token}`);
   // Only the deliberately raw glyphs, large layout paddings and Dashboard number remain (#1594/#1668).
-  assert.equal(uiSizeCounts(ROOT)['apps/relay/src/io/browser/screens.css'], 0, 'the actual relay stylesheet uses the shared scale');
   assert.ok(uiSizeProblems(ROOT).every((problem) => /^apps\/(view|relay)\/src\//u.test(problem.path)), 'only stylesheets under apps/view/src/ and apps/relay/src/ are read');
 });
 

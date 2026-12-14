@@ -1,5 +1,6 @@
 /** Review reservations held as jobs-cell leases through the board's `reviewLease` engine port [C7,V15]. */
 import { getItem } from "../query.js";
+import { REVIEW_RESERVATION_HEARTBEAT_TIMEOUT_MS } from "../query.js";
 import { atomic } from "../event/log.js";
 import { logEvent } from "../event/log.js";
 import { coordinatorOnly } from "../../board.js";
@@ -11,8 +12,9 @@ import { RELEASE_REASONS_ENGINE } from "../../../../../state/index.js";
 import { BOARD_RELEASE_CODES_ENGINE } from "../../../../../state/index.js";
 
 /**
- * Clear every review reservation whose jobs-cell lease lapsed: the reviewer sent no heartbeat and no renewal for the
- * lease window. The item is offered again and the release is recorded like the idle-review sweep records one.
+ * Clear every review reservation whose jobs-cell lease lapsed, or whose reviewer sent no heartbeat for two minutes (its
+ * agent is gone) while the heartbeats are known. The item is offered again and the release is recorded like the
+ * idle-review sweep records one.
  *
  * Why here: reserve and next --verify run it in their write, so no sweeper process is needed.
  *
@@ -28,7 +30,9 @@ export function sweepLapsedReviews(board, heartbeats) {
   const seen = reviewer => { const at = heartbeats?.get(reviewer); return at ? Date.parse(at) : null; };
   const cleared = [];
   const submitted = item => getItem(board, item)?.item_status === 'submitted';
-  for (const lapse of leases.reclaimLapsedReviews(board.db, { now: nowMs, seen, submitted })) {
+  // The job lease lasts as long as the reservation, so a reviewer silent past the heartbeat rule is reclaimed by its silence [C7,V15,#43].
+  const silentMs = heartbeats ? REVIEW_RESERVATION_HEARTBEAT_TIMEOUT_MS : null;
+  for (const lapse of leases.reclaimLapsedReviews(board.db, { now: nowMs, seen, submitted, silentMs })) {
     const item = getItem(board, lapse.item);
     if (item?.item_status !== 'submitted' || item.item_review_by !== lapse.reviewer || !(Date.parse(item.item_review_until ?? '') > nowMs)) continue;
     const reason = `Review silent for ${Math.round((nowMs - (seen(lapse.reviewer) ?? nowMs - lapse.lapsedMs)) / 60_000)} minutes; its reservation lease lapsed.`;
@@ -45,19 +49,26 @@ export function sweepLapsedReviews(board, heartbeats) {
  * Hold the jobs-cell lease for a reservation the board just recorded: renew the reviewer's own lease, or take it. A
  * lease another reviewer still holds is ended first, because the board's reviewer checks already allowed this one.
  *
+ * Why leaseMs: the job lease runs as long as the reservation (reviewLease, or the 5-minute unstarted-review window), so
+ * the lease never ends a reservation early. Who holds the review is the two-minute heartbeat rule (reviewHolder): a
+ * reviewer whose agent still runs keeps its seat beating through the claim beater, even while it waits on a long check,
+ * and one whose agent is gone loses the item within two minutes [C7,V15,#43].
+ *
  * @param {any} board
  * @param {number} id
  * @param {string} agentId
+ * @param {number} [leaseMs] - The reservation's length; the port's 2-minute default when absent.
  * @returns {void}
  */
-export function holdReviewLease(board, id, agentId) {
+export function holdReviewLease(board, id, agentId, leaseMs) {
   const leases = board.enginePorts?.reviewLease;
   if (!leases) return;
   const now = board.clock.now().getTime();
-  if (leases.renewReview(board.db, id, agentId, { now })) return;
-  if (leases.reserveReview(board.db, id, agentId, { now }).reserved) return;
+  const hold = Number.isFinite(leaseMs) && leaseMs > 0 ? { now, leaseMs } : { now };
+  if (leases.renewReview(board.db, id, agentId, hold)) return;
+  if (leases.reserveReview(board.db, id, agentId, hold).reserved) return;
   leases.releaseReview(board.db, id, { now });
-  leases.reserveReview(board.db, id, agentId, { now });
+  leases.reserveReview(board.db, id, agentId, hold);
 }
 
 /**

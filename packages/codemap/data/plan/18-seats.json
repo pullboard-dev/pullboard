@@ -67,8 +67,6 @@
   {"cell":"verify","imports":2,"before":false},
   {"cell":"store","imports":10,"before":false},
   {"cell":"person","imports":1,"before":false},
-  {"cell":"link","imports":1,"before":false},
-  {"cell":"outbox","imports":1,"before":false},
   {"cell":"github","imports":1,"before":false},
   {"cell":"app:cli","imports":6,"before":false}
  ],

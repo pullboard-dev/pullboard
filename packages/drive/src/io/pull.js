@@ -757,7 +757,7 @@ const PER_JOB_REFUSALS = new Set(['JOB_RECEIPT', 'JOB_WRITE_TIMEOUT', 'HOP_FENCE
  * @param {number | string} [options.jobs] - How many jobs run at once; default PULLBOARD_RUNNER_JOBS, else serveSlots().
  * @param {number} [options.cores] - This runner's cores, shared out between its jobs; default availableParallelism().
  * @param {AbortSignal} [options.signal]
- * @param {(state: { running: number, held: string[] }) => boolean | { except: string[] }} [options.admit] - Asked before each claim, with the jobs it holds now and the kinds `held` lists; false leaves the queue untouched and tries again after the idle wait; `except` names kinds the claim skips (localLoadAdmits).
+ * @param {(state: { running: number, held: string[], own: string[] }) => boolean | { except?: string[], kinds?: string[] }} [options.admit] - Asked before each claim, with the jobs it holds now, the kinds `held` lists and the kinds this serve holds (`own`, one per job); false leaves the queue untouched and tries again after the idle wait; `except` names kinds the claim skips (localLoadAdmits); `kinds` limits the claim to those kinds (the local runner's short slots).
  * @param {ReturnType<typeof heldKinds>} [options.ledger] - The machine's ledger of held job kinds, shared by the local runner's serves of every board; default one of this serve's own.
  * @param {typeof fetch} [options.fetchImpl]
  * @param {(ms: number) => Promise<void>} [options.sleep] - Waits for idle and backoff; the default also ends when the signal aborts.
@@ -1122,6 +1122,8 @@ export async function serveRunner({ board, key, runner, capabilities = hostCapab
   };
   // Claim until every slot holds a job, then claim again as each one ends: one serve uses the whole runner [P7].
   const active = new Set(), free = Array.from({ length: slots }, (_, slot) => slot);
+  // The kind of each job this serve holds, one entry per job, for an admit that weighs its own slots (the local runner's short slots).
+  const own = [];
   let failure = null;
   // The job holding the runner for exclusive check timing; nothing else is claimed while it is set [C7,#8187].
   let exclusive = null;
@@ -1142,7 +1144,7 @@ export async function serveRunner({ board, key, runner, capabilities = hostCapab
       await queueCall(endpoint, { action: 'release', job: claim.job, runner: id, token: claim.token, reason: `[${error.code}] ${error.message}` }, fetchImpl).catch(() => { /* the lease lapses instead */ });
       jobs.push({ job: claim.job, outcome: 'released' });
     })
-      .finally(() => { ledger.drop(claim.kind); active.delete(task); free.push(slot); free.sort((a, b) => a - b); });
+      .finally(() => { ledger.drop(claim.kind); const mine = own.indexOf(claim.kind); if (mine >= 0) own.splice(mine, 1); active.delete(task); free.push(slot); free.sort((a, b) => a - b); });
     active.add(task);
     task.learned = learned;
     return task;
@@ -1177,11 +1179,12 @@ export async function serveRunner({ board, key, runner, capabilities = hostCapab
     let answer;
     try {
       answer = await ledger.claiming(async () => {
-        const admitted = admit({ running: active.size, held: ledger.list() });
+        const admitted = admit({ running: active.size, held: ledger.list(), own: [...own] });
         if (!admitted) return null;
         const except = Array.isArray(admitted?.except) && admitted.except.length ? { except: admitted.except } : {};
-        const claimed = await reliably({ action: 'claim', runner: id, place: { host, root: cache }, capabilities, ...except, jobs: slots, cores, ram: totalmem() });
-        if (claimed.claim) ledger.add(claimed.claim.kind);
+        const only = Array.isArray(admitted?.kinds) ? { kinds: admitted.kinds } : {};
+        const claimed = await reliably({ action: 'claim', runner: id, place: { host, root: cache }, capabilities, ...except, ...only, jobs: slots, cores, ram: totalmem() });
+        if (claimed.claim) { ledger.add(claimed.claim.kind); own.push(claimed.claim.kind); }
         return claimed;
       });
     } catch (error) {

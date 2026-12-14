@@ -1,13 +1,7 @@
-/** @pullboard-module-loads packages/git/src/io/review-folder.js packages/git/src/io/review-folder-deps.js */
+/** @pullboard-module-loads packages/git/src/io/review-folder.js packages/git/src/io/review-folder-deps.js apps/cli/src/io/disk/review-folders.js */
 import { createRequire } from 'node:module';
+import { basename } from 'node:path';
 import { join } from 'node:path';
-import { announcePorts } from '../link/ports.js';
-import { boardLinkPorts } from '../link/ports.js';
-import { listProjects } from '../../../../../packages/seats/index.js';
-import { announceVerdict } from '../../../../../packages/store/index.js';
-import { boardFilePath } from '../../../../../packages/store/index.js';
-import { closeBoard } from '../../../../../packages/store/index.js';
-import { readBoardKey } from '../../../../../packages/keys/index.js';
 import { VERIFY_WORDS } from '../../../../../packages/moves/index.js';
 import { privateCheckAdmission } from '../../../../../packages/gate/heavy.js';
 import { environmentAdapter } from '../../../../../packages/env/index.js';
@@ -57,7 +51,7 @@ import { linkKnownMainReworks } from '../../../../../packages/store/index.js';
 import { splitAmbiguousMainReds } from '../../../../../packages/store/index.js';
 import { sealQuarantineVerdict } from '../../../../../packages/flakes/index.js';
 import { compositionSessionOptions } from '../../../../../packages/verify/index.js';
-import { frozenCheckTiming } from '../../../../../packages/items/light.js';
+import { frozenCheckTiming } from '../../../../../packages/items/browser.js';
 import {
   testOutputSummary,
   retainTestOutput,
@@ -77,7 +71,6 @@ import { earlierHolderProblem } from '../../../../../packages/verify/index.js';
 import { verifyOutsideSandbox } from '../../../../../packages/sandbox/index.js';
 import { effectiveItemHead } from '../../../../../packages/verify/index.js';
 import { agentSessionDigest } from '../../../../../packages/person/index.js';
-import { verifiedPasskeyRowDecision } from '../../../../../packages/person/index.js';
 import { completeMoveHandoff } from '../../../../../packages/verify/index.js';
 import { itemReviewPolicy } from '../../../../../packages/verify/index.js';
 import { reviewPacketReadNote } from '../../../../../packages/verify/index.js';
@@ -137,9 +130,6 @@ import {
   Refused,
 } from '../../../../../packages/kernel/index.js';
 import {
-  relayRecovered,
-} from '../../../../../packages/link/index.js';
-import {
   browserFreeChecksEnabled,
   gateRunnersFirstEnabled,
   gateRunnerAdmission,
@@ -184,7 +174,6 @@ import {
   whoAmI,
   withBoard,
 } from '../entry.js';
-import { recordedRecovery } from '../../../../../packages/state/index.js';
 import { retryReviewCommit } from '../../../../../packages/verify/index.js';
 import { switchToSubmitted } from '../verify.js';
 import { mainRedCheckCases } from './submit.js';
@@ -288,18 +277,6 @@ function privateCheckEvidence(check, { hasStructuredCounts = false } = {}) {
 }
 
 /**
- * Whether a recovered verdict's note is the retried command's note.
- * The sent note carries machine suffixes (check receipts, main moves, approvals), each starting on a new line,
- * so a retry with the person's original note must match the recorded note with those suffixes.
- * @param {string | undefined} recorded
- * @param {string} given
- * @returns {boolean}
- */
-function sameVerdictNote(recorded, given) {
-  return typeof recorded === 'string' && (recorded === given || recorded.startsWith(given + '\n'));
-}
-
-/**
  * Whether a verdict's check ran isolated from the reviewer's own checkout [C7,#1112].
  * Why: a verdict that ran in a seat's working tree can pass on files the commit does not hold; a verdict that ran in the board-made review folder at the submitted commit, or that comes from a runner receipt at that commit, cannot.
  *
@@ -321,15 +298,6 @@ export function verdictIsolation({ folder, reviewFolder, commit, receipt } = {})
 export function refuseLinkedDependencies(folder) {
   const linked = requireModule('../../../../../packages/git/src/io/review-folder-deps.js').linkedDependencies(folder);
   if (linked.length) throw new Refused('DEPS_OUTSIDE_TREE', `node_modules links outside the review folder: ${linked.join(', ')}; reinstall them inside it (npm ci) and verify again`);
-}
-
-/** Tell each linked parent board that waits on this item its new state; a failed delivery stays queued and never undoes the verdict [E32,B24,#11039]. */
-async function announceVerdictState(ctx, board, id) {
-  const open = (root) => ctx.nativeBoard.openBoard(boardFilePath(join(root, '.git')), ctx.clock, { isMain: false, gitRoot: root });
-  const ports = announcePorts({ board, root: ctx.info.root }, { projects: listProjects(), openBoard: open, closeBoard, portsFor: boardLinkPorts,
-    readKey: (boardId) => readBoardKey(boardId, { legacyKeychain: false }) });
-  try { await announceVerdict(board, id, ports); }
-  finally { ports.close(); }
 }
 
 /** The shortest statement of a broken thing that names a file, command or case and the failure it showed. */
@@ -432,21 +400,6 @@ export async function verifyHere(ctx, id, { second, values }) {
   const decide = async (board) => {
     checkMainVerifier(ctx, board, values);
     const me = whoAmI(ctx, board);
-    const recovered = relayRecovered(root, {}, ctx.io);
-    const previous = recovered?.args[1];
-    if (recovered?.operation === 'verify' && recovered.args[0] === id && previous?.agentId === me.id &&
-        previous.decision === decision && previous.reason === values.reason &&
-        sameVerdictNote(previous.note, textArg(ctx.io, values, 'note') ?? '') && previous.cause === (decision === 'REJECT' ? values.cause : undefined) &&
-        previous.clause === (decision === 'REJECT' ? values.clause : undefined)) {
-      if (decision === 'ACCEPT' && !recordedRecovery(board, recovered)) {
-        const item = store.getItem(board, id);
-        const commit = resolveCommit(root, item.item_commit);
-        if (!commit) throw new Refused('NOT_AT_COMMIT', `check out the submitted commit first: ${cdTo(root)} git switch --detach ${item.item_commit.slice(0, 12)}`);
-        const trunk = requireTrunkMerge(root, commit);
-        refuseUnverifiedStack(root, board, item, commit, trunk);
-      }
-      return await ordered(ctx, board, 'verify', recovered.args);
-    }
     const item = store.getItem(board, id);
     reviewedPace = store.itemPace(item);
     const earlier = earlierHolderProblem(board, item, me.id);
@@ -717,7 +670,7 @@ export async function verifyHere(ctx, id, { second, values }) {
     review ??= captureVerdictReview(root, board, item, verdictTrunk(root, { trunkRef }), undefined, { events: store.events });
     if (decision === 'ACCEPT') {
       const frozenIds = soloLowStakesFacts(item, true).rows?.map((row) => row.id) ?? [];
-      approvalState = specApprovalState(root, { board, config: ctx.config, ids: [...new Set([...itemSpecIds(item), ...frozenIds])] }, { store, verifiedPasskeyRowDecision });
+      approvalState = specApprovalState(root, { board, config: ctx.config, ids: [...new Set([...itemSpecIds(item), ...frozenIds])] }, { store });
       approvalRows = itemAgentApprovals(item, approvalState);
     }
     const approvalNote = agentApprovalLine(approvalRows);
@@ -751,7 +704,6 @@ export async function verifyHere(ctx, id, { second, values }) {
   const result = await withBoard(ctx, async (board) => {
     const verdict = await decide(board);
     if (provenBreak && verdict.decision === 'ACCEPT') await ordered(ctx, board, 'appendFact', [id, { agentId: whoAmI(ctx, board).id, kind: 'note', text: `proven break: ${provenBreak}` }]);
-    if (verdict.decision === 'ACCEPT' || verdict.decision === 'REJECT') await announceVerdictState(ctx, board, id);
     if (verdict.decision === 'ACCEPT' && !landedVerdict) {
       accepted = store.getItem(board, id);
       acceptedLandingCommit = store.checkedLandingCommit(board, accepted);
@@ -783,6 +735,11 @@ export async function verifyHere(ctx, id, { second, values }) {
     catch (error) { ctx.io.err(`automatic landing retained accepted work: ${error.code ?? error.name}: ${error.message}`); }
     if (!automatic) ctx.io.say(landNext(ctx.info, accepted, acceptedLandingCommit, { spec: loadSpec(ctx.info.root, ctx.config) }));
   }
+  // The check is over: drop this process's hold on its review folder, then remove the folders nothing needs any more,
+  // this one too once its item landed [C7,#48].
+  const sweep = requireModule('../disk/review-folders.js');
+  if (madeReviewFolder) sweep.releaseReviewFolder(ctx.info.commonDir, basename(madeReviewFolder));
+  sweep.sweepAfterCheck(ctx, withBoardRead);
   if (ctx.verdictResult) ctx.verdictResult.value = primary;
   return 0;
 }

@@ -1,6 +1,5 @@
 import { viewApiPorts } from '../../../view/index.js';
 import { apiBoardOpeners } from '../../tests/fixtures/board.js';
-import { nativeBoardPorts as relayPresentationNativePorts } from '../../../lib/index.js';
 /** A refusal that stops someone reaches whoever can clear it, is recorded, and repeats are counted [C6,N26]. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -25,13 +24,9 @@ import {
   readBlocks,
   readLedgerBytes,
 } from '../../../../packages/items/index.js';
-import { relayPresentation } from '../../../../packages/pages/index.js';
 import { createE2eHelpers } from '../../tests/fixtures/e2e.js';
 import { fixtureAdd } from '../../tests/fixtures/testkit.js';
 import { privateFixtureFiles } from '../../tests/fixtures/child.js';
-
-/** Bind the real canonical presentation providers once for this fixture module. */
-const RELAY_PRESENTATION_PORTS = relayPresentationNativePorts().presentation;
 
 const e2e = createE2eHelpers();
 after(e2e.cleanup);
@@ -193,9 +188,6 @@ test('cli.journeys-health-blocks.a-pullboard-block-reaches-whoever-can: a Pullbo
   const served = await apiNeeds(api, box.repo);
   assert.deepEqual(served.needs.map(row => row.text).sort(), personRows.map(row => row.text).sort());
   assert.ok(served.blocks.every(block => block.audience === 'person' && !('path' in block)), JSON.stringify(served.blocks));
-  const sealed = relayPresentation(box.repo, {}, RELAY_PRESENTATION_PORTS).state;
-  assert.deepEqual(sealed.needs.filter(row => row.kind === 'block').map(row => row.text).sort(), personRows.map(row => row.text).sort());
-  assert.ok(sealed.blocks.every(block => !('path' in block)), JSON.stringify(sealed.blocks));
 
   // An agent's coordinator-only move: the agent is told to take it to the coordinator.
   for (let attempt = 0; attempt < 3; attempt += 1) {

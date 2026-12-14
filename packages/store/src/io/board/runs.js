@@ -4,7 +4,7 @@
  * Why: runner traffic (offers, claims, leases, progress, raw receipts) wrote the board file and held its move lock;
  * the runner-store split moves it into a runs file with its own lock (opened by sqlite.js). Only the five calls below
  * cross the boundary, so a hosted runner pool later is a different port, not a redesign
- * (~/pbseat/coord/runner-store-design.md, sections 2 and 7). Everything stays behind the board_meta `runs_store` flag,
+ * (the runner store design, sections 2 and 7). Everything stays behind the board_meta `runs_store` flag,
  * off until the split's last item.
  */
 import { atomically } from "../../../../jobs/index.js";

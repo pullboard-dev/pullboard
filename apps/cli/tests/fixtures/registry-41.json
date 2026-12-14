@@ -1,0 +1,61 @@
+{
+  "cli.io-presence.hot-journal-read-recovers": {
+    "proves": {
+      "specs": [
+        "P7"
+      ],
+      "claim": "A presence read of a sidecar holding a hot rollback journal rolls the journal back, drops the half-written rows and sees the seat live, with no busy warning."
+    },
+    "why": "Without it a writer killed mid-transaction left a journal no read-only open can replay, and every presence read failed (#41).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/presence.test.js",
+      "packages/store/src/io/presence.js"
+    ]
+  },
+  "cli.io-presence.hot-journal-heartbeat-recovers": {
+    "proves": {
+      "specs": [
+        "P7"
+      ],
+      "claim": "Every command's own beat and the heartbeat command succeed on a sidecar holding a hot rollback journal."
+    },
+    "why": "Without it a hot journal on the presence sidecar stopped every command (#41).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/presence.test.js",
+      "packages/store/src/io/presence.js",
+      "packages/store/light.js",
+      "apps/cli/src/io/presence.js"
+    ]
+  },
+  "cli.io-presence.hot-journal-unrecoverable-keeps-rows": {
+    "proves": {
+      "specs": [
+        "P7"
+      ],
+      "claim": "A hot journal that cannot be rolled back keeps the last known presence observations, and the heartbeat still succeeds."
+    },
+    "why": "Without it an unwritable sidecar turned every seat's presence unknown or failed the heartbeat (#41).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/presence.test.js",
+      "packages/store/src/io/presence.js",
+      "apps/cli/src/io/presence.js"
+    ]
+  },
+  "cli.io-presence.busy-keeps-rows": {
+    "proves": {
+      "specs": [
+        "P7"
+      ],
+      "claim": "A busy presence sidecar keeps the last known observations and emits one PRESENCE_BUSY warning."
+    },
+    "why": "Without it a locked sidecar blanked presence or repeated its warning on every read (#41).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/presence.test.js",
+      "packages/store/src/io/presence.js"
+    ]
+  }
+}

@@ -1,4 +1,4 @@
-/** A submit and each accept or reject verdict record the model their seat declared, by CLI, API and MCP [C7,#2093]. */
+/** A submit and each accept or reject verdict record the model their seat declared, by CLI and MCP [C7,#2093]. */
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { writeFileSync } from 'node:fs';
@@ -11,8 +11,6 @@ import { commitWork } from '../../tests/fixtures/api.js';
 import { FIXTURE_BRIEF } from '../../tests/fixtures/api.js';
 import { FIXTURE_MODEL } from '../../tests/fixtures/testkit.js';
 import { FIXTURE_MODEL_EARLIER } from '../../tests/fixtures/testkit.js';
-import { fixtureMachineSettings } from '../../tests/fixtures/testkit.js';
-import { runFixtureGit } from '../../tests/fixtures/child.js';
 import { runCliInProcess } from '../../tests/fixtures/process.js';
 import { startFixtureLocalRunner } from '../../tests/fixtures/runner/local-start.js';
 import { whenRunnerSettles } from '../../tests/fixtures/runner/local-start.js';
@@ -28,24 +26,14 @@ async function served(box, cwd, ...args) {
   return JSON.parse(ran.stdout);
 }
 
-/** A served board with a builder and a verifier seat (each declaring a different model) and a boardless clone set to its URL. */
+/** A served board with a builder and a verifier seat (each declaring a different model). */
 async function seatsFor(t) {
   const box = await apiHttpBox(t);
   // Nothing detached may write under the tree while the fixture removes it [P7,C7].
   mkdirSync(box.env.PULLBOARD_MACHINE_HOME, { recursive: true });
   writeFileSync(join(box.env.PULLBOARD_MACHINE_HOME, 'main-red-refresh.started'), String(Date.now()));
   Object.assign(box.env, { PULLBOARD_CLAIM_BEATER: '0', PULLBOARD_USAGE_CHECKPOINT: 'inline' });
-  const clone = join(box.dir, 'studio');
-  runFixtureGit(['clone', '-q', box.root, clone], { cwd: box.dir, env: box.env, stdio: 'pipe' });
-  const machine = join(box.dir, 'studio-home');
-  mkdirSync(machine);
-  fixtureMachineSettings(machine, { gate: { localRunner: false } });
   startFixtureLocalRunner(box.env, box.root, { entry: CLI_ENTRY });
-  const remote = (seat, ...args) => runCliInProcess(args,
-    { cwd: clone, env: { ...box.env, PULLBOARD_MACHINE_HOME: machine, PULLBOARD_AGENT: seat.agent } });
-  const first = await served(box, box.root, 'worktree', 'app', '--model', FIXTURE_MODEL, '--family', 'codex');
-  assert.equal((await remote(first, 'settings', 'board.url', box.origin)).status, 0);
-  assert.equal((await remote(first, 'settings', 'board.token', '--', box.key)).status, 0);
   const local = (seat, ...args) => runCliInProcess(args, { cwd: seat.path, env: { ...box.env, PULLBOARD_AGENT: seat.agent } });
   const add = async title => (await served(box, box.root, 'add', 'app', title, '--specs', 'G1', '--criterion', CLAUSE, '--brief', FIXTURE_BRIEF)).item.item_id;
   /** A fresh builder and verifier, each declaring its own model: a builder holding an earlier accepted item may not commit another. */
@@ -53,7 +41,7 @@ async function seatsFor(t) {
     builder: await served(box, box.root, 'worktree', 'app', '--model', FIXTURE_MODEL, '--family', 'codex'),
     verifier: await served(box, box.root, 'worktree', 'app', '--model', FIXTURE_MODEL_EARLIER, '--family', 'claude'),
   });
-  return { box, pair, remote, local, add };
+  return { box, pair, local, add };
 }
 
 /** Run a body on the fixture, then stop the served board and its runner before the tree is removed. */
@@ -157,12 +145,7 @@ onSeats(async (seats, t) => {
     assertModels(seats, rejected, 'reject', seats.current);
   });
 
-  await t.test('clause 3: the same submit and verdicts sent over the API (board.url set) and the MCP tool record the seat model too', async () => {
-    for (const verdict of ['accept', 'reject']) {
-      const id = await seats.add(`Remote ${verdict} model`);
-      await drive(seats, ok(seats, 'remote'), id, verdict);
-      assertModels(seats, id, verdict, seats.current);
-    }
+  await t.test('clause 3: the same submit and verdicts sent as MCP tool calls record the seat model too', async () => {
     const run = mcpRunner(seats);
     for (const verdict of ['accept', 'reject']) {
       const id = await seats.add(`MCP ${verdict} model`);

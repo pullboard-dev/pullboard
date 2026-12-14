@@ -1,17 +1,5 @@
-/** Browser-sealed person intent is CLI input, never an executable engine move [H12,H16]. */
-import { normalizePersonBarEffect } from "./effect.js";
+/** A board move sent over the API is CLI input, never an executable engine move [A2,P7]. */
 import { Refused } from "../../../kernel/light.js";
-
-export const PERSON_REQUEST_VERSION = 1;
-const VERBS = Object.freeze(['add', 'shout', 'answer', 'hold', 'spec-approve', 'spec-decline', 'sentinel-approve', 'sentinel-decline', 'land-waive', 'signing', 'fact', 'spec-answer', 'edit', 'bar-sign']);
-
-export const PERSON_REQUESTS_INDEX = 'relay_person_requests';
-
-/** Read the durable person-request receipts from an already-open board. */
-export function personRequestRecords(board) {
-  const row = board.db.prepare('SELECT meta_value FROM board_meta WHERE meta_key=?').get(PERSON_REQUESTS_INDEX);
-  return row ? JSON.parse(row.meta_value) : [];
-}
 
 /** Declarative CLI forms keep API calls on the same argument parser and engine as terminal moves. */
 const MOVES = {
@@ -23,7 +11,6 @@ const MOVES = {
   'check-accept': { prefix: ['check', 'accept'], item: true },
   'land-waive': { prefix: ['land'], flags: ['waive', 'until', 'reason'] },
   'bar-sign': { prefix: ['bar', 'sign'], item: true, flags: ['note'] },
-  signing: { prefix: ['settings', 'person.signed'], positions: ['signed'] },
   add: { positions: ['lane', 'title'], flags: ['criterion', 'specs', 'parent', 'after', 'brief', 'route', 'check', 'as'], booleans: ['wait'] },
   edit: { item: true, flags: ['criterion', 'brief', 'route', 'check', 'reason', 'after', 'as', 'review-tier'], booleans: ['wait'] },
   fact: { item: true, positions: ['kind', 'text'], flags: ['answers', 'supersedes', 'ref', 'implies', 'as', 'cause'], booleans: ['never-again'] },
@@ -42,8 +29,6 @@ const MOVES = {
   answer: { item: true, positions: ['text'], flags: ['as', 'implies', 'supersedes', 'origin', 'rationale'] },
   pass: { item: true, positions: ['note'] },
   next: { flags: ['as'], booleans: ['verify', 'build'] },
-  // A seat joined by URL has no process of its own to beat, so it sends this move to stay present [P7].
-  heartbeat: {},
 };
 
 /** Reject unsupported fields, then pass values as distinct argv entries, never a shell command. */
@@ -91,57 +76,4 @@ export function moveArgs({ verb, item, args = {} }) {
   // Positionals follow -- so titles and notes beginning with a dash never become CLI flags.
   argv.push('--json', '--', ...positional);
   return argv;
-}
-
-/** Validate a narrow person intent while retaining literal arguments for the actual CLI parser. */
-export function personRequestMove(body) {
-  if (!body || typeof body !== 'object' || Array.isArray(body)
-      || Object.keys(body).some(key => !['verb', 'item', 'args'].includes(key))
-      || !VERBS.includes(body.verb)) {
-    throw new Refused('BAD_REQUEST', 'a person request takes add, shout, answer, hold, spec-approve, spec-decline, sentinel-approve, sentinel-decline, land-waive signing, fact or spec-answer with item and args; use the view controls');
-  }
-  const move = structuredClone(body);
-  move.args ??= {};
-  if (typeof move.args !== 'object' || Array.isArray(move.args)) throw new Refused('BAD_REQUEST', 'args needs the move arguments as a JSON object; use the view controls');
-  if (['answer', 'fact'].includes(move.verb)) {
-    if (move.args.as !== undefined && move.args.as !== 'person') throw new Refused('B26_PERSON_ANSWER', 'the relay person answers as person; use the view to answer the decision');
-    move.args.as = 'person';
-  }
-  // A passkey turns signing on or off; nothing else rides on this verb [E22].
-  if (move.verb === 'signing' && !['on', 'off'].includes(move.args.signed)) throw new Refused('BAD_REQUEST', 'signing takes args.signed "on" or "off"; use the view controls');
-  moveArgs(move);
-  return move;
-}
-
-/**
- * Create the distinct versioned request document before the browser seals it for request-kind AAD. A row decision on
- * a board that signs person moves also carries `rows`, the exact text of each row as the person saw it [E22].
- */
-export function preparePersonRequest(body, id = crypto.randomUUID(), rows, effect) {
-  const document = { version: PERSON_REQUEST_VERSION, type: 'person-request', id, move: personRequestMove(body), ...(rows ? { rows } : {}), ...(effect ? { effect } : {}) };
-  return validatePersonRequest(document);
-}
-
-/** Keep shown rows to bounded `{id, text}` pairs, one per decided row. */
-function shownRows(rows) {
-  if (!Array.isArray(rows) || !rows.length || rows.length > 200 || rows.some((row) => !row || typeof row !== 'object' || Object.keys(row).some(key => !['id', 'text', 'source'].includes(key))
-      || typeof row.id !== 'string' || !/^(?:doctrine:)?[A-Za-z][A-Za-z0-9._-]{0,79}$/u.test(row.id) || typeof row.text !== 'string' || row.text.length > 8000 || row.source !== undefined && (typeof row.source !== 'string' || row.source.length > 16000 || /[\r\n\0]/u.test(row.source)))) {
-    throw new Refused('BAD_REQUEST', 'a signed row decision names each row it shows with its id and exact text; reload the paired view and retry');
-  }
-  return rows.map(({ id, text, source }) => ({ id, text, ...(source === undefined ? {} : { source }) }));
-}
-
-/** Refuse malformed or newer request formats before any CLI can interpret their intent. */
-export function validatePersonRequest(document) {
-  if (document?.version !== PERSON_REQUEST_VERSION || document?.type !== 'person-request') {
-    throw new Refused('PERSON_REQUEST_VERSION', 'this person request format is unsupported; upgrade Pullboard on the browser and linked machine');
-  }
-  if (typeof document.id !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/u.test(document.id)
-      || Object.keys(document).some(key => !['version', 'type', 'id', 'move', 'rows', 'effect'].includes(key))) {
-    throw new Refused('BAD_REQUEST', 'a sealed person request needs its stable id and literal move; reload the paired view and retry');
-  }
-  const move = personRequestMove(document.move);
-  if (document.rows !== undefined && !['spec-approve', 'spec-decline', 'spec-answer'].includes(move.verb)) throw new Refused('BAD_REQUEST', 'only a row decision carries the rows it shows');
-  return { version: PERSON_REQUEST_VERSION, type: 'person-request', id: document.id, move, ...(document.rows === undefined ? {} : { rows: shownRows(document.rows) }),
-    ...(document.effect === undefined ? {} : { effect: normalizePersonBarEffect(move.verb, document.effect) }) };
 }

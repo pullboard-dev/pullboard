@@ -119,7 +119,7 @@ export function sprintPorts(state) {
 
 /**
  * The Sprint proof's bar-test port: the union of every batch item's frozen bar test files, run once on the exact staged tree [U147].
- * Why: the white paper's "proven" is the exact tree that lands passing the tests frozen with the bar; the cells' own files cannot say that.
+ * Why: Pullboard's "proven" is the exact tree that lands passing the tests frozen with the bar; the cells' own files cannot say that.
  * An item whose frozen bar names no readable file list, or a named file the staged tree lacks, or no test command, is refused naming the item (and file).
  * The item and event readers come from the state when it carries them (a test's board), else the board.
  *

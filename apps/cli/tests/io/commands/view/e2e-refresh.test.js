@@ -20,13 +20,10 @@ test('cli.journeys-view-e2e-refresh.the-view-s-refresh-re-renders: the view\'s r
     api: async () => ({ events: [] }),
     boardPath: () => '/board',
     // refresh() calls these helpers, defined outside the slice this test runs (#644's clock-blind board text and
-    // in-place ages, #633's share invitation, #900's render handshake); the page's own behavior is covered elsewhere.
+    // in-place ages); the page's own behavior is covered elsewhere.
     boardText: (state) => JSON.stringify(state),
     showFlowAges: () => {},
     tickAges: () => {},
-    sharingReady: null,
-    sharingInvitation: () => Promise.resolve(),
-    transport: null,
     // The page's board store is outside the slice this test runs; set() hands back the state it was given.
     store: { set: (next) => next },
     warmTabs: () => {},

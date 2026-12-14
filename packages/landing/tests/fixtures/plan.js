@@ -12,7 +12,7 @@ import {
 } from '../../../gate/tests/fixtures/child.js';
 import { warmAcceptedCells } from '../../../gate/heavy.js';
 import { withMainCheckout } from '../../index.js';
-import { withFileLock } from '../../../outbox/index.js';
+import { withFileLock } from '../../../fs/index.js';
 import assert from 'node:assert/strict';
 
 /** Git for this checkout or a fixture, never steered by a caller's GIT_* variables. */

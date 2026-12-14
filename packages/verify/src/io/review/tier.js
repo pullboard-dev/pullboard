@@ -73,7 +73,7 @@ const SOURCE_FILES = new Set([
   'packages/state/src/io/machine.js', 'packages/state/src/io/engine.js', 'src/registry-guards.js',
   'src/refused.js', 'src/discovery.js', 'src/js-lex.js', 'src/literal-shell-words.js',
   'src/person.js', 'src/person-presence.js', 'src/person-signing.js', 'src/person-request.js', 'src/person-attested.js',
-  'src/seal.js', 'packages/kernel/src/logic/seal.js', 'src/sealed-pages.js', 'src/signature.js', 'packages/spec/src/io/signature.js', 'src/agent-grant.js', 'src/coordinator-hold.js',
+  'src/seal.js', 'src/sealed-pages.js', 'src/signature.js', 'packages/spec/src/io/signature.js', 'src/agent-grant.js', 'src/coordinator-hold.js',
   'packages/seats/src/io/hold.js', 'packages/seats/src/logic/review/lineage.js', 'src/seat-review-read.js', 'src/parent-session.js', 'src/item-patches.js', 'src/item-patch-state.js',
   'src/item-patch-compose.js', 'src/item-patch-paths.js', 'src/proof-receipts.js', 'src/pre-push-receipts.js',
   'src/train-mechanical-merge.js', 'src/release-gate.js', 'src/release-gate-receipt.js',
@@ -84,14 +84,10 @@ const SOURCE_FILES = new Set([
   'src/runner-result.js', 'src/runner-dispatch.js', 'src/runner-health.js',
   // The same bodies at their current places (those outside the folder rules above); the old paths stay for replay.
   'packages/state/src/logic/admission.js', 'packages/state/src/logic/engines/known-main-failures-engine.js', 'packages/person/src/io/main.js',
-  'packages/person/src/io/presence.js', 'packages/person/src/io/signing.js', 'packages/person/src/logic/request.js',
-  'packages/person/src/logic/attested.js', 'packages/pages/src/logic/sealed.js', 'packages/state/src/logic/grant.js',
-  'packages/git/src/io/receipts.js', 'packages/pages/src/io/relay/cache.js', 'packages/pages/src/io/relay/client.js',
-  'packages/pages/src/logic/relay/layout.js', 'packages/pages/src/logic/relay/storage.js', 'packages/pages/src/logic/relay/writer.js',
-  'packages/pages/src/io/relay/presentation.js',
+  'packages/person/src/logic/request.js', 'packages/state/src/logic/grant.js', 'packages/git/src/io/receipts.js',
 ]);
 // An old Standard body keeps its tier after moving under a cell the area rule would otherwise raise to Strict (#1574).
-const STANDARD_MOVED = new Set(['packages/link/src/io/command.js']);
+const STANDARD_MOVED = new Set([]);
 const GUARD_LIST = JSON.parse(fs.readFile(new URL('../../../data/tests/guard.json', import.meta.url), 'utf8'));
 // A moved guard test keeps its class under its old path too, so a replay of older work reads the same tier.
 const GUARD_TESTS = new Set([...GUARD_LIST.paths, ...Object.keys(GUARD_LIST.moved)]);

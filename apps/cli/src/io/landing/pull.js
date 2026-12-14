@@ -404,7 +404,8 @@ export async function offerPulledLanding(ctx, root, { mainPolicy, listItems, che
     const flakesOf = new Map(typeof pairPrefix === 'function' ? items.map(entry => [entry.id, landingFlakes(root, policy, chosen.find(item => item.item_id === entry.id), entry.commit, pairPrefix)]) : []);
     const upstream = hosted ? hostUpstream(root, policy.config) : null;
     const shardGate = policy.config.landing?.shardProof === true ? landingShardGate() : null;
-    const badges = badgeDocuments?.(board) ?? [];
+    // landing.badges (off by default): only a repo that opts in has its badge files refreshed by the landing [B3,V1].
+    const badges = policy.config.landing?.badges === true ? badgeDocuments?.(board) ?? [] : [];
     // landing.ledgerMainReds: the ledger's red-now files ride on each job, so a red main already records holds no landing [C7,U152].
     // The read depends only on the ledger and policy, and under the lock its full test_result scan held every board writer 10-190 s [C7,#12533].
     const mainReds = landingMainReds(policy.config, policy.config.landing?.ledgerMainReds === true ? redNow(testResults(board.db)) : []);

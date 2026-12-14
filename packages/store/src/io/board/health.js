@@ -7,6 +7,7 @@ import {
   listAgents,
 } from "./query.js";
 import { logEvent } from "./event/log.js";
+import { pruneHealthScans } from "./event/log.js";
 import { Refused } from "../../../../kernel/index.js";
 import { normalizedHealthFindings } from "../../logic/board/receipts.js";
 import { healthFindingIdentity } from "../../logic/board/receipts.js";
@@ -102,6 +103,8 @@ export function applyHealthFindings(board, { agentId, observedRevision, findings
     logEvent(board, agentId, 'health-scan', null, { active, ...(advice ? { adviceThroughNext: true } : {}), ...(prospective === undefined ? {} : { dispatch: prospective }), ...(deferred === undefined ? {} : { pendingCpu: deferred.filter(finding => finding.cause === 'AGENT_CPU') }),
       ...(plan && (Object.keys(plan.buffered).length || Object.keys(plan.lastFlush).length) ? { digest: { buffered: plan.buffered, lastFlush: plan.lastFlush } } : {}),
       ...(deferred?.some(finding => finding.cause === 'UNPAIRED_WORK') || last && JSON.parse(last.event_detail).pendingDispatch ? { pendingDispatch: deferred?.filter(finding => finding.cause === 'UNPAIRED_WORK') ?? [] } : {}), engine: HEALTH_SENTINEL_ENGINE });
+    // Readers take only the newest scan, so the older ones go as this one lands; without this a busy board grew without bound [#13126].
+    pruneHealthScans(board);
     return { added: added.map(finding => finding.key), resolved: resolved.map(finding => finding.key) };
   });
 }

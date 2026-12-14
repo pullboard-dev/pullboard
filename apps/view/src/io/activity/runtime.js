@@ -23,11 +23,10 @@
  * @param {Function} deps.onFilter - Put a filter in the address (and the strip): onFilter(value).
  * @param {Function} deps.after - Called when the page's own state changed what the strip shows.
  * @param {Function} deps.remember - remember(root) reads the last look; remember(root, ms) keeps one.
- * @param {Function} [deps.drawn] - Called after the page's markup is replaced, so a line the page appended to it (the older-history note) is drawn again.
  * @param {number} [deps.eventBatch] - The most events one read asks for: a long window is read in pages of this size, never as one unbounded read of the log.
  * @returns {{ draw: Function, reset: Function }}
  */
-export function activityRuntime({ flow, html, tip, step, start, api, boardPath, current, view, project: held_project, active, working, itemHref, controls, onFilter, after, remember, drawn, eventBatch = 5000 }) {
+export function activityRuntime({ flow, html, tip, step, start, api, boardPath, current, view, project: held_project, active, working, itemHref, controls, onFilter, after, remember, eventBatch = 5000 }) {
   const boards = new Map();
   const HOUR = 3_600_000, PAD = 3 * HOUR;
   let node = null, tipNode = null, watcher = null, resizing = null, wired = false;
@@ -104,7 +103,6 @@ export function activityRuntime({ flow, html, tip, step, start, api, boardPath, 
     if (force || markup !== state.painted || node.dataset.boardRoot !== project.root) {
       node.dataset.boardRoot = project.root;
       node.innerHTML = markup; state.painted = markup;
-      drawn?.();
     }
   }
 

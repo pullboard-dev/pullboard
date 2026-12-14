@@ -1,9 +1,11 @@
 import { seatFamily } from '../../../items/light.js';
 /** Optional item-specific reviewer families, independent of model names [V1,V2,H16]. */
 import { AUTOMATIC_DISPATCH_ENGINE } from '../../../state/light.js';
-import { familyName } from './review/policy.js';
-import { familyAliasesOf } from './review/policy.js';
-import { aliasEngineOn } from './review/policy.js';
+import { familyName } from '../../../items/light.js';
+import { familyAliasesOf } from '../../../items/light.js';
+import { aliasEngineOn } from '../../../items/light.js';
+/** The family index a board read projects with, from the items door the review policy also forwards [C7,#13109]. */
+export { familyIndex } from '../../../items/light.js';
 import { Refused } from '../../../kernel/light.js';
 import { requiredReviewFamily } from './required/engine.js';
 export { requiredReviewFamily, requiredReviewFamilyEngine, anyRequiredReviewFamilyEngine } from './required/engine.js';

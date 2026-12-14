@@ -2,7 +2,7 @@
  * The board's run rows as a projection of its events, and the receipt summary a run keeps [B2,R2].
  *
  * Why: every run row is written by a move and logged in that move's event, so replay rebuilds the run table from the
- * event log with no runs file present (~/pbseat/coord/runner-store-design.md, sections 1 and 4). The summary is capped
+ * event log with no runs file present (the runner store design, sections 1 and 4). The summary is capped
  * so a receipt never grows the board: strings over 200 bytes and lists over 24 entries become their hash and size.
  */
 import { createHash } from 'node:crypto';

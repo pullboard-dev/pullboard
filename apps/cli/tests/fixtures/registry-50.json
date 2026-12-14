@@ -1,0 +1,77 @@
+{
+  "cli.io-scale-supervisor.board-busy-skips-the-cycle-and-the-next": {
+    "proves": {
+      "specs": [
+        "B26",
+        "C7"
+      ],
+      "claim": "BOARD_BUSY during a cycle skips that cycle, the next cycle runs, and the supervisor does not end."
+    },
+    "why": "Without it one busy board ended the supervisor (#50).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/scale/supervisor.test.js",
+      "apps/cli/src/io/scale.js"
+    ]
+  },
+  "cli.io-scale-supervisor.the-worker-prompt-names-its-item-folders": {
+    "proves": {
+      "specs": [
+        "B26",
+        "C7"
+      ],
+      "claim": "PULLBOARD_PROMPT scopes a scaled worker to its worktree and the item folders Pullboard gives it."
+    },
+    "why": "Without it a worker told to stay in its worktree refused to build in its item folder (#50).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/scale/supervisor.test.js",
+      "apps/cli/src/io/scale.js"
+    ]
+  },
+  "cli.io-scale-supervisor.the-first-ledger-sample-charges-from-the": {
+    "proves": {
+      "specs": [
+        "B26",
+        "C7"
+      ],
+      "claim": "The first ledger sample in a window charges seats from the sample time, not the window start."
+    },
+    "why": "Without it a supervisor that started mid-window charged seats for time before it watched them (#50).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/scale/supervisor.test.js",
+      "apps/cli/src/io/scale.js"
+    ]
+  },
+  "cli.io-scale-supervisor.a-seat-with-no-live-agent-is": {
+    "proves": {
+      "specs": [
+        "B26",
+        "C7"
+      ],
+      "claim": "A seat with a live heartbeat whose agent has exited is not counted or charged; one still holding work is."
+    },
+    "why": "Without it exited workers kept counting against the budget and blocked new ones (#50).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/scale/supervisor.test.js",
+      "apps/cli/src/io/scale.js"
+    ]
+  },
+  "cli.io-scale-supervisor.a-budget-change-takes-effect-on-the-next": {
+    "proves": {
+      "specs": [
+        "B26",
+        "C7"
+      ],
+      "claim": "A workers.budget change while the supervisor runs takes effect on the next cycle."
+    },
+    "why": "Without it a budget change needed a supervisor restart (#50).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/scale/supervisor.test.js",
+      "apps/cli/src/io/scale.js"
+    ]
+  }
+}

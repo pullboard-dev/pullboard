@@ -69,6 +69,42 @@ function adoptedBelow(table, pid, top) {
 }
 
 /**
+ * Inits and subreapers: they outlive every agent, so a beater bound to one would beat forever (GitHub #36, #49). Matched
+ * on the command name; Linux truncates it to 15 characters, which still reads containerd-shim.
+ */
+const INITS = /^(?:init|systemd|launchd|tini|dumb-init|docker-init|catatonit|runit|runsvdir|s6-svscan|containerd-shim.*)$/u;
+
+/** The caller of the command the resident board process runs now, or null outside the resident; see serveCallers. */
+let servedCaller = null;
+
+/**
+ * Bind every agentSession in this process to the caller of the command it serves: `caller` returns the CLI client's
+ * { pid, ppid } the running command's request carried, or null. The resident board process calls this once.
+ * Why: the resident's own parent is whatever started it (systemd --user on Linux), never the agent; walking from it
+ * bound beaters to systemd forever (GitHub #49).
+ */
+export function serveCallers(caller) { servedCaller = typeof caller === 'function' ? caller : null; }
+
+/** A caller a client sent: its own pid and parent pid, both whole numbers. */
+function validCaller(caller) {
+  return Number.isSafeInteger(caller?.pid) && caller.pid > 1 && Number.isSafeInteger(caller.ppid) && caller.ppid >= 0;
+}
+
+/** `pid` and every ancestor of it in the table. */
+function ancestry(table, pid) {
+  const chain = new Set();
+  for (let at = pid; at > 0 && !chain.has(at); at = table?.get(at)?.ppid ?? 0) chain.add(at);
+  return chain;
+}
+
+/** Whether a beater may bind to `pid`: never pid 1, an init or subreaper by name, or one of `foreign` (the resident's own ancestry). */
+function bindable(table, pid, foreign) {
+  if (!(pid > 1) || foreign.has(pid)) return false;
+  const row = table?.get(pid);
+  return !row || !INITS.test(commandName(row.comm));
+}
+
+/**
  * The agent session process behind this CLI call: the nearest ancestor that is not a shell or a command wrapper, with
  * its start time, or null when none can be found. PULLBOARD_AGENT_PID names it outright for an agent tool launched
  * some other way. Why: the CLI's parent shell exits after each command, so the beater watches the session, which
@@ -76,20 +112,34 @@ function adoptedBelow(table, pid, top) {
  * either. It is the subreaper (systemd --user, tini, containerd-shim or any other) that took an orphaned shell after
  * its agent died, and it outlives that agent, so binding to it would keep the claim beating forever (GitHub #36).
  * Adoption is read from session ids, never from a name or from the candidate's parent. A host whose parent is launchd
- * (Terminal, the Claude app, VS Code) still binds.
+ * (Terminal, the Claude app, VS Code) still binds; pid 1 and a process named as an init or subreaper never do.
+ * In the resident board process (`served`, see serveCallers) the walk starts at the calling client the request names,
+ * never at the resident, and nothing on the resident's own ancestry binds; a request that names no caller has no
+ * agent session, so its claim starts no beater (GitHub #49).
  */
-export function agentSession({ env = environmentAdapter(), pid = process.pid, ppid = process.ppid, table = processTable() } = {}) {
+export function agentSession({ env = environmentAdapter(), pid = process.pid, ppid = process.ppid, table, served = servedCaller } = {}) {
+  let caller = null;
+  if (served) {
+    caller = served();
+    if (!validCaller(caller)) return null;
+  }
+  if (table === undefined) table = processTable();
+  const foreign = caller ? ancestry(table, pid) : new Set();
+  if (caller) ({ pid, ppid } = caller);
   const named = Number(env.get('PULLBOARD_AGENT_PID'));
   if (Number.isSafeInteger(named) && named > 1) {
     const row = table?.get(named);
-    return table && !row ? null : { pid: named, start: row?.start ?? null, named: true };
+    if (table && !row) return null;
+    return bindable(table, named, foreign) ? { pid: named, start: row?.start ?? null, named: true } : null;
   }
   if (!table) return null;
+  if (caller && !table.has(caller.pid)) return null;
   const seen = new Set();
   for (let at = ppid; at > 1 && !seen.has(at); at = table.get(at)?.ppid ?? 0) {
     seen.add(at);
     const row = table.get(at);
     if (!row) return null;
+    if (!bindable(table, at, foreign)) return null;
     if (CARRIERS.has(commandName(row.comm))) continue;
     const from = table.get(pid)?.ppid === ppid ? pid : ppid;
     return adoptedBelow(table, from, at) ? null : { pid: at, start: row.start };
@@ -132,16 +182,59 @@ export function folderActivity(dir, { list = (path) => fs.list(path, { withFileT
   return newest;
 }
 
+/**
+ * Run `read` on a read-only connection to the board file, or return `missing` when there is no board. Why node:sqlite
+ * straight: the beater lives for hours, and the store cell's graph cost each beater 40-80 MB it never used (GitHub #51).
+ */
+async function readBoardFile(file, read, missing = null) {
+  if (!fs.exists(file)) return missing;
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(file, { readOnly: true });
+  try { db.exec('PRAGMA busy_timeout=250'); return read(db); } finally { db.close(); }
+}
+
 /** The seat's latest board event that is real work, in ms, or null; a board that cannot be read this tick says null. */
 async function seatEventAt(board, seat) {
-  let opened, store;
   try {
-    store = await import('../../../../packages/store/index.js');
-    opened = store.openBoardForRead(board);
-    const at = opened?.db.prepare(`SELECT event_at FROM event WHERE event_by=? AND event_kind NOT IN (${PRESENCE_EVENTS.map(() => '?').join(',')}) ORDER BY event_id DESC LIMIT 1`).get(seat, ...PRESENCE_EVENTS)?.event_at;
+    const at = await readBoardFile(board, (db) => db.prepare(`SELECT event_at FROM event WHERE event_by=? AND event_kind NOT IN (${PRESENCE_EVENTS.map(() => '?').join(',')}) ORDER BY event_id DESC LIMIT 1`).get(seat, ...PRESENCE_EVENTS)?.event_at);
     return at ? Date.parse(at) : null;
   } catch { return null; }
-  finally { try { if (opened) store.closeBoard(opened); } catch { /* already closed */ } }
+}
+
+/**
+ * Whether `seat` still holds a claim or a live review reservation on the board file: the beater's light copy of the gate
+ * keepalive's rule, widened to reviews. A seat whose worktree is gone holds nothing; a missing board holds nothing; a
+ * board that cannot be read this tick counts as held.
+ * Why reviews: a reservation holds only while its reviewer's heartbeat is fresh, so a reviewer waiting on a long check
+ * keeps its item only while its beater beats [C7,V15,#43].
+ */
+async function boardHeld(file, seat, now = Date.now()) {
+  try {
+    return await readBoardFile(file, (db) => {
+      const path = db.prepare('SELECT agent_path FROM agent WHERE agent_id=?').get(seat)?.agent_path;
+      if (typeof path === 'string' && !fs.exists(path)) return false;
+      if (db.prepare("SELECT 1 FROM item WHERE item_status='claimed' AND item_owner=? LIMIT 1").get(seat)) return true;
+      return Boolean(db.prepare("SELECT 1 FROM item WHERE item_status='submitted' AND item_review_by=? AND item_review_until>? LIMIT 1").get(seat, new Date(now).toISOString()));
+    }, false);
+  } catch { return true; }
+}
+
+/** One presence beat for `seat` through the store's pulse door, which loads no board graph; a missed beat is retried next tick. */
+async function pulseSeat(file, seat) {
+  try { (await import('../../../../packages/store/pulse.js')).writePulse(file, seat); } catch { /* retried on the next tick */ }
+}
+
+/** claimedFolders for the beater, read with node:sqlite rather than the store cell. */
+async function beaterClaimedFolders(board, seat) {
+  try {
+    const rows = await readBoardFile(board, (db) => {
+      const path = db.prepare('SELECT agent_path FROM agent WHERE agent_id=?').get(seat)?.agent_path;
+      return typeof path === 'string' ? { path, items: db.prepare("SELECT item_id FROM item WHERE item_status='claimed' AND item_owner=?").all(seat).map((row) => row.item_id) } : null;
+    });
+    if (!rows?.items.length) return [];
+    const { itemFolderPath } = await import('../../../../packages/items/light.js');
+    return rows.items.map((item) => ({ item, folder: itemFolderPath(rows.path, item) }));
+  } catch { return []; }
 }
 
 /** The seat's claimed items with their item folders, or [] when the board cannot be read this tick. */
@@ -199,95 +292,223 @@ function beaterLock(board, seat) { return join(dirname(board), 'beaters', `${sto
 /** The recorded beater for `seat`, or null. */
 function readLock(lock) { try { return JSON.parse(fs.readFile(lock, 'utf8')); } catch { return null; } }
 
-/** Whether a beater lock beside `lock`, not this seat's own, names a live beater watching the same agent process. */
-function otherBeaterWatches(lock, agent, alive) {
-  let names;
-  try { names = fs.list(dirname(lock)); } catch { return false; }
-  return names.some((name) => {
-    const path = join(dirname(lock), name);
-    if (path === lock) return false;
-    const other = readLock(path);
-    return other?.agent?.pid === agent.pid && other.agent.start === agent.start && Number.isSafeInteger(other.pid) && alive({ pid: other.pid, start: null });
-  });
+/**
+ * The file naming the one beater process that beats every claim on `board`: { pid, start }. It sits beside the
+ * beaters folder, never in it, so the folder holds only seat registrations.
+ */
+function runnerFile(board) { return join(dirname(board), 'board-beater.json'); }
+
+/** The board's beater as recorded, or null. */
+function readRunner(board) { const runner = readLock(runnerFile(board)); return Number.isSafeInteger(runner?.pid) ? runner : null; }
+
+/** The board's beater when it is alive, or null. */
+function liveRunner(board, alive) { const runner = readRunner(board); return runner && alive({ pid: runner.pid, start: runner.start ?? null }) ? runner : null; }
+
+/** Write a private JSON file: the adapter's file write takes no mode, so the file opens by descriptor. */
+function writePrivate(path, value, flags = 'w') {
+  const descriptor = fs.open(path, flags, 0o600);
+  try { fs.write(descriptor, JSON.stringify(value) + '\n'); } finally { fs.close(descriptor); }
 }
 
 /**
- * Start the detached beater for `seat` on the board file `board`, bound to the agent session behind this CLI call; it
- * beats every 30 s until the seat holds no claim, the session exits or the seat's worktree is gone. A beater already
- * watching the same session is kept. A `remote` binding ({ url, token, agent, seatKey? }) makes it beat a URL-joined seat's board host (runBeater). Resolves to what it did; it never throws, because the claim is already recorded.
- * Why: on 11 Nov 43 of 45 live seats lost a claim while editing or running native tests outside the CLI: only CLI
- * writes, hooks and submit's keepalive beat, and Codex seats have no hooks [B3,C7].
+ * Record `pid` as the board's beater unless a live one is recorded; true when the file now names `pid`. Exclusive
+ * create, so of two starters only one wins; a dead holder's file is removed and taken once.
  */
-export async function startClaimBeater(cwd, { seat, board, remote = null }, { env = environmentAdapter(), session = () => agentSession({ env }), launch = null, alive = agentAlive } = {}) {
+function takeRunner(board, pid, alive, start = null) {
+  const file = runnerFile(board);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const held = readRunner(board);
+    if (held?.pid === pid) { if (start && held.start !== start) writePrivate(file, { version: 1, pid, start }); return true; }
+    if (held && alive({ pid: held.pid, start: held.start ?? null })) return false;
+    if (held || fs.exists(file)) fs.rm(file, { force: true });
+    try { writePrivate(file, { version: 1, pid, start }, 'wx'); return true; } catch (error) { if (error?.code !== 'EEXIST') return false; }
+  }
+  return false;
+}
+
+/** Remove the runner file if it still names `pid`. */
+function releaseRunner(board, pid) { try { if (readRunner(board)?.pid === pid) fs.rm(runnerFile(board), { force: true }); } catch { /* already gone */ } }
+
+/** The seat registrations under the board's beaters folder, by file name, with their raw text. */
+function registrations(dir) {
+  const found = new Map();
+  let names;
+  try { names = fs.list(dir); } catch { return found; }
+  for (const name of names) {
+    if (!String(name).endsWith('.json')) continue;
+    const lock = join(dir, name);
+    let text;
+    try { text = fs.readFile(lock, 'utf8'); } catch { continue; }
+    let spec = null;
+    try { spec = JSON.parse(text); } catch { /* an unreadable registration is dropped below */ }
+    found.set(name, { lock, text, spec });
+  }
+  return found;
+}
+
+/** Remove a registration only while it still holds `text`: a claim that re-registered the seat since keeps its own. */
+function dropRegistration(lock, text) {
+  try { if (fs.readFile(lock, 'utf8') === text) fs.rm(lock, { force: true }); } catch { /* already gone */ }
+}
+
+/** Whether another seat's registration on this board watches the same agent process. */
+function otherSeatWatches(lock, agent) {
+  for (const [, other] of registrations(dirname(lock))) {
+    if (other.lock !== lock && other.spec?.agent?.pid === agent.pid && other.spec.agent.start === agent.start) return true;
+  }
+  return false;
+}
+
+/**
+ * Register `seat` with the board's one beater, bound to the agent session behind this CLI call, and start that beater
+ * when none runs. The beater beats every registered seat every 30 s until the seat holds no claim, its session exits,
+ * it is quiet or its worktree is gone. A registration already naming the same session under a live beater is kept.
+ * Resolves to what it did; it never throws, because the claim is already recorded.
+ * Why one beater per board: a beater per seat was a full Node process of 125-300 MB (GitHub #51). Why a beater at all:
+ * on 11 Nov 43 of 45 live seats lost a claim while editing or running native tests outside the CLI: only CLI writes,
+ * hooks and submit's keepalive beat, and Codex seats have no hooks [B3,C7].
+ */
+export async function startClaimBeater(cwd, { seat, board }, { env = environmentAdapter(), session = () => agentSession({ env }), launch = null, alive = agentAlive } = {}) {
   try {
     if (env.get('PULLBOARD_CLAIM_BEATER') === '0') return { started: false, reason: 'off' };
     if (typeof seat !== 'string' || !seat || typeof board !== 'string' || !board) return { started: false, reason: 'no seat' };
     const agent = session();
     if (!agent) return { started: false, reason: 'no agent session' };
     const lock = beaterLock(board, seat);
+    const runner = liveRunner(board, alive);
     const held = readLock(lock);
-    if (held?.agent?.pid === agent.pid && held.agent.start === agent.start && alive({ pid: held.pid, start: null })) {
-      return { started: false, reason: 'running', pid: held.pid };
-    }
-    // Another seat's live beater already watching this ancestor means the ancestor outlives the worker: the new beater is recorded as shared and the quiet-seat rule governs it.
-    const shared = !agent.named && otherBeaterWatches(lock, agent, alive);
-    const entry = fileURLToPath(new URL('./beater/run.js', import.meta.url));
-    const args = [JSON.stringify({ cwd, seat, board, lock, agent, shared, everyMs: Number(env.get('PULLBOARD_BEATER_MS')) || BEATER_EVERY_MS, ...(remote ? { remote } : {}) })];
-    // The beater drops the lock only while it names the beater, so recording it after the launch is safe.
+    if (runner && held?.version === 2 && held.agent?.pid === agent.pid && held.agent.start === agent.start) return { started: false, reason: 'running', pid: runner.pid };
+    // Another seat registered under this same ancestor means the ancestor outlives the worker: the registration is recorded as shared and the quiet-seat rule governs it.
+    const shared = !agent.named && otherSeatWatches(lock, agent);
+    const everyMs = Number(env.get('PULLBOARD_BEATER_MS')) || BEATER_EVERY_MS;
     fs.mkdir(dirname(lock), { recursive: true });
+    // Registered before the beater is looked for: a beater that is ending drops its runner file and then looks for
+    // registrations once more, so either it sees this one or this call sees no beater and starts one.
+    writePrivate(lock, { version: 2, seat, cwd, agent, shared, at: Date.now() });
+    const running = liveRunner(board, alive);
+    if (running) return { started: true, joined: true, pid: running.pid, agent, shared };
+    const entry = fileURLToPath(new URL('./beater/run.js', import.meta.url));
+    const args = [JSON.stringify({ board, everyMs, cwd, seat, agent, shared })];
     // The drive cell loads here, once a beater really starts, so a claim with no agent session never pays for it [C7].
     const pid = (launch ?? (await import('../../../../packages/drive/index.js')).startDetachedCheck)(entry, { args, cwd, env: { ...env.all(), PULLBOARD_CLAIM_BEATER: '0' } });
-    if (!pid) return { started: false, reason: 'launch failed' };
-    // The adapter's file write takes no mode, so the lock opens by descriptor to stay private to its owner.
-    const descriptor = fs.open(lock, 'w', 0o600);
-    try { fs.write(descriptor, JSON.stringify({ version: 1, pid, agent, seat, shared }) + '\n'); } finally { fs.close(descriptor); }
+    if (!pid) { fs.rm(lock, { force: true }); return { started: false, reason: 'launch failed' }; }
+    // Recorded now so the next claim joins at once; the beater keeps the record if it is still its own.
+    takeRunner(board, pid, alive);
     return { started: true, pid, agent, shared };
   } catch (error) { return { started: false, reason: error?.message ?? String(error) }; }
 }
 
 /**
- * Stop the beater for `seat` on `board`: remove its lock, which the beater reads every tick and ends on within one beat.
- * Why: a URL-joined seat's submit, done or release ends its claim, and the beater has no board of its own to learn that from [P7,B3].
+ * One seat's watch: `step` beats once while the seat holds a claim, the agent session lives and the seat is not quiet,
+ * and says whether it beat; `settle` reads the seat's latest work and snapshots its claimed folders, after each beat.
+ * Null when the seat cannot be named [B3].
  */
-export function stopClaimBeater({ seat, board }) {
-  try { fs.rm(beaterLock(board, seat), { force: true }); } catch { /* the lock is already gone, which is the goal */ }
+function seatWatch({ cwd, seat, board, agent, quietMs = BEATER_QUIET_MS }, { alive: agentUp = agentAlive, now = Date.now, lastEvent = seatEventAt, lastFileChange = folderActivity, wip = {}, seatOf = null, held = null, beat = null, registered = () => true } = {}) {
+  const binding = seatOf ? seatOf(cwd) : { seat, file: board };
+  if (!binding?.seat || !binding.file) return null;
+  // The binding names the board file itself: the board this beater was started for, or the board an injected seatOf names.
+  const file = binding.file;
+  // The seat is quiet when it made no board event and changed no file in its folder for quietMs, whatever the watched pid does [B3].
+  let lastWork = now();
+  const isHeld = held ?? boardHeld;
+  const doBeat = beat ?? pulseSeat;
+  return {
+    seat: binding.seat,
+    async step() {
+      if (!registered() || !agentUp(agent) || now() - lastWork >= quietMs) return false;
+      if (!(await isHeld(file, binding.seat, now()))) return false;
+      await doBeat(file, binding.seat);
+      return true;
+    },
+    async settle() {
+      const found = [await lastEvent(board, seat), lastFileChange(cwd)].filter((at) => Number.isFinite(at));
+      lastWork = Math.max(lastWork, ...found);
+      await snapshotClaimedFolders({ board, seat }, { claimed: beaterClaimedFolders, ...wip });
+    },
+  };
+}
+
+/** Resolve after `ms` without keeping the process alive past its work. */
+function sleep(ms) { return new Promise((done) => setTimeout(done, ms)); }
+
+/**
+ * One seat's beater loop, kept for a caller that watches a single seat: beat while seatWatch says so, then drop its
+ * lock if the lock is still its own. The board beater (runBoardBeater) runs the same watch for every registered seat.
+ */
+export async function runBeater({ cwd, seat, board, lock, agent, everyMs = BEATER_EVERY_MS, quietMs = BEATER_QUIET_MS }, { pid = process.pid, wait = sleep, ...options } = {}) {
+  let named = false;
+  const registered = () => {
+    const owner = readLock(lock)?.pid;
+    if (owner === pid) named = true;
+    return owner === pid || (owner === undefined && !named);
+  };
+  try {
+    const watch = seatWatch({ cwd, seat, board, agent, quietMs }, { registered, ...options });
+    if (!watch) return { seat: null, beats: 0 };
+    let beats = 0;
+    while (await watch.step()) {
+      beats += 1;
+      await watch.settle();
+      await wait(everyMs);
+    }
+    return { seat: watch.seat, beats };
+  } finally {
+    if (readLock(lock)?.pid === pid) fs.rm(lock, { force: true });
+  }
+}
+
+/** This process's start time as ps prints it, or null, so a later process given the same pid never reads as this beater. */
+function ownStart(pid, run = execFileSync) {
+  try { return run('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null; } catch { return null; }
 }
 
 /**
- * The beater's whole life: beat the seat while it holds a claim, its worktree exists and the agent session lives, then
- * drop its lock if the lock is still its own. A dead agent stops the beats within one tick, so the two-minute
- * seat-gone release still takes its claim. The gate cell loads here, in the detached process, never in the claim.
- * A `remote` binding ({ url, token, agent, seatKey? }, a seat joined by board.url) beats the board host through
- * sendRemoteHeartbeat instead of a local board, and stops once the host refuses a beat or the lock names another beater [P7,B3].
+ * The board's one beater: every everyMs, beat each seat registered in the board's beaters folder through its own
+ * seatWatch, drop the registrations whose watch ends, and exit once none is left or another beater owns the board. It
+ * loads node:sqlite and the store's pulse door, not the CLI, gate or store graph, and keeps no per-beat state beyond one
+ * watch per registered seat, so its memory stays flat over many beats. Returns the beats it made.
+ * Why: one Node process per seat cost 125-300 MB each, growing; one per board beats them all (GitHub #51) [B3,C7].
  */
-export async function runBeater({ cwd, seat, board, lock, agent, everyMs = BEATER_EVERY_MS, remote = null, quietMs = BEATER_QUIET_MS }, { alive: agentUp = agentAlive, pid = process.pid, send = null, now = Date.now, lastEvent = seatEventAt, lastFileChange = folderActivity, wait = null, wip = {}, ...options } = {}) {
-  // The seat is quiet when it made no board event and changed no file in its folder for quietMs, whatever the watched pid does [B3].
-  let lastWork = now();
-  const refresh = async () => {
-    const found = [await lastEvent(board, seat), lastFileChange(cwd)].filter((at) => Number.isFinite(at));
-    lastWork = Math.max(lastWork, ...found);
-  };
-  const alive = (watched) => agentUp(watched) && now() - lastWork < quietMs;
-  const pause = async (ms) => { await refresh(); await snapshotClaimedFolders({ board, seat }, wip); await (wait ?? ((span) => new Promise((done) => setTimeout(done, span))))(ms); };
-  options = { ...options, wait: pause };
+export async function runBoardBeater({ board, everyMs = BEATER_EVERY_MS, quietMs = BEATER_QUIET_MS }, { pid = process.pid, alive = agentAlive, wait = sleep, start = null, ...options } = {}) {
+  const dir = dirname(beaterLock(board, 'seat'));
+  const myStart = start ?? ownStart(pid);
+  if (!takeRunner(board, pid, alive, myStart)) return { ran: false, beats: 0, ticks: 0 };
+  const watches = new Map();
+  let beats = 0;
+  let ticks = 0;
   try {
-    const { keepClaimsAlive } = await import('../../../../packages/gate/heavy.js');
-    if (remote?.url) {
-      const post = send ?? (await import('./remote/moves.js')).sendRemoteHeartbeat;
-      let refused = false;
-      let named = false;
-      return await keepClaimsAlive(cwd, { everyMs, alive: () => alive(agent), seatOf: () => ({ seat, file: board }),
-        beat: async () => { if (!(await post(remote))) refused = true; },
-        held: async () => {
-          const owner = readLock(lock)?.pid;
-          if (owner === pid) named = true;
-          return !refused && (owner === pid || (owner === undefined && !named));
-        }, ...options });
+    // The loop ends by itself: when this process no longer holds the runner file, or no seat is left to beat.
+    while (readRunner(board)?.pid === pid) {
+      const found = registrations(dir);
+      for (const [name, held] of watches) if (found.get(name)?.text !== held.text) watches.delete(name);
+      for (const [name, entry] of found) {
+        if (watches.has(name)) continue;
+        const spec = entry.spec;
+        const watch = spec?.version === 2 && typeof spec.seat === 'string'
+          ? seatWatch({ cwd: spec.cwd, seat: spec.seat, board, agent: spec.agent, quietMs },
+            { alive, ...options, registered: () => { try { return fs.readFile(entry.lock, 'utf8') === entry.text; } catch { return false; } } })
+          : null;
+        // A registration from an older per-seat beater (version 1) is that beater's own; anything else unreadable is dropped.
+        if (watch) watches.set(name, { text: entry.text, lock: entry.lock, watch });
+        else if (spec?.version !== 1) dropRegistration(entry.lock, entry.text);
+      }
+      ticks += 1;
+      for (const [name, held] of watches) {
+        if (await held.watch.step()) { beats += 1; continue; }
+        watches.delete(name);
+        dropRegistration(held.lock, held.text);
+      }
+      for (const held of watches.values()) await held.watch.settle();
+      if (!watches.size) {
+        // Drop the runner record first, then look once more: a claim that registered meanwhile either is seen here or saw no beater and started one.
+        releaseRunner(board, pid);
+        const late = [...registrations(dir).values()].some((entry) => entry.spec?.version === 2);
+        if (!late || !takeRunner(board, pid, alive, myStart)) break;
+      }
+      await wait(everyMs);
     }
-    return await keepClaimsAlive(cwd, { everyMs, alive: () => alive(agent),
-      // Any file in the board's folder names the board, so the binding names the board itself.
-      seatOf: () => ({ seat, file: board }), ...options });
+    return { ran: true, beats, ticks };
   } finally {
-    if (readLock(lock)?.pid === pid) fs.rm(lock, { force: true });
+    releaseRunner(board, pid);
   }
 }

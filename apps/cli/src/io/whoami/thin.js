@@ -8,18 +8,17 @@ import { seatFamily } from '../../../../../packages/items/light.js';
 import { displayAgentName } from '../../../../../packages/seats/browser.js';
 import { seatAddress } from '../../../../../packages/seats/light.js';
 import * as store from '../../../../../packages/store/light.js';
-import { relayStateExists } from '../../../../../packages/store/light.js';
 import { sessionRoute } from '../route.js';
 
 /**
  * What `pullboard whoami` would report for the worktree in `ctx`, or null when the full path must run it: the main
- * checkout, a relay or remote seat, no readable board, a board a read must not open, or a worktree with no seat.
+ * checkout, no readable board, a board a read must not open, or a worktree with no seat.
  *
  * @param {{ info: any, config: any, file: string, clock: any, io: any }} ctx the command context from `context(io)`
  * @returns {{ id: string, lane: string, route?: string, family: string | null, model: string, displayName: string, address: string } | null}
  */
 export function thinWhoami(ctx) {
-  if (ctx.info.isMain || ctx.io.remoteAgent || process.env.PULLBOARD_RELAY_TOKEN !== undefined || relayStateExists(ctx.info.commonDir)) return null;
+  if (ctx.info.isMain) return null;
   const board = store.openBoardForRead(ctx.file, ctx.clock);
   if (!board) return null;
   if (!board.current || board.drifted) { store.closeBoard(board); return null; }

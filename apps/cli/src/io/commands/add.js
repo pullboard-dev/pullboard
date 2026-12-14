@@ -49,12 +49,7 @@ import { shapeRoute } from '../../../../../packages/items/index.js';
 import { requirePersonChannel } from '../../../../../packages/person/index.js';
 import { githubPullClient } from '../../../../../packages/github/index.js';
 import { githubRepository } from '../../../../../packages/github/index.js';
-import {
-  confirmBarEffect,
-  executingBarEffect,
-  personBarMode,
-} from '../../../../../packages/person/index.js';
-import { dependencyValues } from '../../../../../packages/items/light.js';
+import { dependencyValues } from '../../../../../packages/items/browser.js';
 import {
   referenceAuthors,
   referenceAuthority,
@@ -74,10 +69,6 @@ import {
 import {
   Refused,
 } from '../../../../../packages/kernel/index.js';
-import {
-  relayCommandReceipt,
-  relayCommandReceiptReported,
-} from '../../../../../packages/link/index.js';
 import { liveCriterionSpec } from '../../../../../packages/doctrine/index.js';
 import { mainCriterionFacts } from '../../../../../packages/doctrine/index.js';
 import {
@@ -181,19 +172,6 @@ export async function run(io, args) {
   const { first, second, rest, values } = args;
   const act = (work) => actOn(io, work, { privateBoard: values.private === true });
   return act(async (ctx, board, me) => {
-  const recovered = values.private ? null : await relayCommandReceipt(ctx.info.root, io.relayCommand, io);
-  if (recovered) {
-    io.recordedMove = true;
-    for (const event of recovered.events) io.onEvent?.(event);
-    const id = recovered.result;
-    const filed = store.getItem(board, id);
-    // A receipt records one move (the parent addItem); cut children are separate later moves, so a replay has none to report.
-    io.result?.({ item: filed, route: filed.item_route, level: filed.item_route, review: filed.item_review_tier ?? 'standard', review_tier: filed.item_review_tier ?? 'standard' });
-    io.say(`#${id}`);
-    sayCheckBaseline(io, store.getItem(board, id));
-    await relayCommandReceiptReported(ctx.info.root, recovered.move.id, io);
-    return 0;
-  }
   if (!first || !isLane(ctx.config, first)) throw new Refused('NO_LANE', `no lane "${first ?? ''}"; see: pullboard lanes`);
   const recorded = values['from-record'] === undefined ? null : await recordedItem(ctx, values['from-record']);
   const specIds = [...new Set([...idList(values.specs), ...(recorded?.rows ?? [])])];
@@ -215,9 +193,9 @@ export async function run(io, args) {
   const laneBar = split ? split.lane : wholeBar;
   // Before the brief's own lane check, so a coordinator-owned path gets the cross-ownership code and the split, not a bare lane refusal [C7,#2650].
   const owners = barOwnerOptions(ctx, itemsBarRulesAtAdd());
-  requireNoCoordinatorPath(ctx.config, me, { by: io.personRequest?.phase === 'execute' ? store.PERSON : me.id, lane: first, title, ...laneBar }, owners);
-  let item = {
-    by: io.personRequest?.phase === 'execute' ? store.PERSON : me.id,
+  requireNoCoordinatorPath(ctx.config, me, { by: me.id, lane: first, title, ...laneBar }, owners);
+  const item = {
+    by: me.id,
     lane: first,
     title,
     criterion: laneBar.criterion,
@@ -239,16 +217,9 @@ export async function run(io, args) {
     check: laneBar.check,
     ...(values['check-timing'] === undefined ? {} : { checkTiming: parseCheckTiming(values['check-timing']) }),
   };
-  const sealed = executingBarEffect(ctx, board, 'add');
-  if (sealed) item = { ...sealed };
   // A prerequisite on another repository needs a live link to it, so the refusal comes before anything is filed [XB1].
   if (item.after?.length) requireLinkedForeign(board, item.after);
-  if (sealed) {
-    const sealedProblems = idProblems(intakeSpec(ctx, board, item.specIds), item.specIds, ctx.doctrine);
-    if (sealedProblems.length) throw new Refused('UNKNOWN_SPEC', sealedProblems.join('; '));
-    briefInLane(ctx, item.lane, item.brief);
-  }
-  const asPerson = personBarMode(ctx, board, me, values, personMode);
+  const asPerson = personMode(ctx, me, values);
   const barWarnings = guardBar(item.criterion, { allowLong: Boolean(values['force-size']?.trim()), warnUnnamedTest: addWarnUnnamedTest(), brief: item.brief, check: item.check, refuseEmpty: refuseEmptyBar() });
   const size = criterionSize(item.criterion, criterionCells(ctx.info.root));
   const sizeReason = values['force-size']?.trim();
@@ -257,10 +228,6 @@ export async function run(io, args) {
   if (sizeReason && !asPerson) throw new Refused('ITEM_FORCE_SIZE_PERSON', '--force-size is a size override only the person grants', 'split the item with --after into pieces of 30 minutes or less, or ask the person');
   if (size.oversized && !sizeReason) throw new Refused('ITEM_TOO_LARGE', `criterion names ${size.cells.length} cells and ${size.clauses} clauses (size ${size.score})`,
     `split it into one item per named cell (${size.cells.join(', ') || 'none'}) and at most three numbered clauses per item; or use --force-size "reason"`);
-  const confirmed = await confirmBarEffect(ctx, board, me, { verb: 'add', args: {
-    lane: item.lane, title: item.title, ...(values.wait ? { wait: true } : {}), as: 'person',
-  } }, item, asPerson);
-  if (confirmed !== null) return confirmed;
   buildInFilelessLane(ctx.config, item.lane, item.after);
   const authority = referenceAuthority(ctx, me.id, item.brief, undefined, { requirePersonChannel });
   if (authority) item.referenceAuthority = authority;

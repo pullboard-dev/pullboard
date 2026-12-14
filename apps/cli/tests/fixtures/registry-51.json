@@ -1,0 +1,47 @@
+{
+  "cli.io-beater.several-claims-start-one-beater": {
+    "proves": {
+      "specs": [
+        "B3",
+        "C7"
+      ],
+      "claim": "Claims by several seats on one board, each under its own agent, start one beater process, later claims join it, and once it is gone the next claim starts one again."
+    },
+    "why": "Without it every claim ran its own 125-300 MB beater process (#51).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/beater.test.js",
+      "apps/cli/src/io/beater.js"
+    ]
+  },
+  "cli.io-beater.one-process-beats-every-claim": {
+    "proves": {
+      "specs": [
+        "B3",
+        "C7"
+      ],
+      "claim": "One board beater process beats every registered seat each tick, drops a seat whose claim ended, exits when none is left, and a second beater for a board with a live one exits at once."
+    },
+    "why": "Without it the shared beater could miss seats, keep ended ones, or run twice for one board (#51).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/beater.test.js",
+      "apps/cli/src/io/beater.js"
+    ]
+  },
+  "cli.io-beater.board-beater-heap-flat": {
+    "proves": {
+      "specs": [
+        "B3",
+        "C7"
+      ],
+      "claim": "The board beater's heap stays flat over 3000 ticks of real beats for eight seats."
+    },
+    "why": "Without it the beater's memory could grow per beat, as the old per-seat beaters did (#51).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/tests/io/beater.test.js",
+      "apps/cli/src/io/beater.js"
+    ]
+  }
+}

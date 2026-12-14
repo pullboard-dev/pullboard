@@ -1,0 +1,63 @@
+{
+  "cli.io-commands-agents-takeover-seat-model.lane-seat-records-new-model": {
+    "proves": {
+      "specs": [
+        "B3",
+        "B7",
+        "O8"
+      ],
+      "claim": "pullboard takeover in a lane seat records the taking session's PULLBOARD_MODEL, so whoami and the takeover notice name the new model."
+    },
+    "why": "Without it, a seat taken over by another model keeps the previous holder's model for routing and the View (#64).",
+    "kind": "journey",
+    "inputs": [
+      "apps/cli/src/io/commands/takeover.js",
+      "apps/cli/tests/io/commands/agents/takeover-seat-model.test.js"
+    ]
+  },
+  "cli.io-commands-agents-takeover-seat-model.no-declaration-keeps-model": {
+    "proves": {
+      "specs": [
+        "B3",
+        "B7"
+      ],
+      "claim": "pullboard takeover in a lane seat by a session that declares no model keeps the recorded model."
+    },
+    "why": "Without it, a takeover with no declaration could erase the seat's model.",
+    "kind": "journey",
+    "inputs": [
+      "apps/cli/src/io/commands/takeover.js",
+      "apps/cli/tests/io/commands/agents/takeover-seat-model.test.js"
+    ]
+  },
+  "cli.io-commands-edit-help-after.lists-after": {
+    "proves": {
+      "specs": [
+        "N2"
+      ],
+      "claim": "pullboard edit --help lists --after and --after-gate with their id lists, says they replace the item's dependencies, and that none clears them."
+    },
+    "why": "Without it, edit --after works but its help gives add's meaning or none, so agents miss that edit can rewrite dependencies (#64).",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/src/logic/help.js",
+      "apps/cli/src/logic/help/flag-meanings.js",
+      "apps/cli/tests/io/commands/edit/help-after.test.js"
+    ]
+  },
+  "cli.io-commands-edit-help-after.add-unchanged": {
+    "proves": {
+      "specs": [
+        "N2"
+      ],
+      "claim": "pullboard add --help keeps its own --after meaning after edit gained one."
+    },
+    "why": "Without it, the command-specific meaning could leak into add's help.",
+    "kind": "cell unit",
+    "inputs": [
+      "apps/cli/src/logic/help.js",
+      "apps/cli/src/logic/help/flag-meanings.js",
+      "apps/cli/tests/io/commands/edit/help-after.test.js"
+    ]
+  }
+}

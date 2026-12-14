@@ -1,7 +1,7 @@
 {
   "version": 1,
   "item": 1473,
-  "rfc": "docs/rfcs/0006-cells.md",
+  "design": "docs/architecture.md",
   "base": "b068c560b665790d78507a0db598cf9d130e9232",
   "seed": {
     "source": "pullboard-research/2026-10-26-cells/dryrun/raw/map.json",
@@ -169,34 +169,14 @@
       "file": "packages/codemap/data/plan/30-activity.json"
     },
     {
-      "order": 31,
-      "name": "pages",
-      "file": "packages/codemap/data/plan/31-pages.json"
-    },
-    {
-      "order": 32,
-      "name": "keys",
-      "file": "packages/codemap/data/plan/32-keys.json"
-    },
-    {
       "order": 33,
       "name": "blueprints",
       "file": "packages/codemap/data/plan/33-blueprints.json"
     },
     {
-      "order": 34,
-      "name": "link",
-      "file": "packages/codemap/data/plan/34-link.json"
-    },
-    {
       "order": 35,
       "name": "api",
       "file": "packages/codemap/data/plan/35-api.json"
-    },
-    {
-      "order": 36,
-      "name": "outbox",
-      "file": "packages/codemap/data/plan/36-outbox.json"
     },
     {
       "order": 37,
@@ -265,28 +245,28 @@
     },
     {
       "order": 50,
-      "name": "app:view",
-      "file": "packages/codemap/data/plan/50-app-view.json"
+      "name": "docs",
+      "file": "packages/codemap/data/plan/50-docs.json"
     },
     {
       "order": 51,
-      "name": "app:runner",
-      "file": "packages/codemap/data/plan/51-app-runner.json"
+      "name": "app:view",
+      "file": "packages/codemap/data/plan/51-app-view.json"
     },
     {
       "order": 52,
-      "name": "app:cli",
-      "file": "packages/codemap/data/plan/52-app-cli.json"
+      "name": "app:runner",
+      "file": "packages/codemap/data/plan/52-app-runner.json"
     },
     {
       "order": 53,
-      "name": "app:lib",
-      "file": "packages/codemap/data/plan/53-app-lib.json"
+      "name": "app:cli",
+      "file": "packages/codemap/data/plan/53-app-cli.json"
     },
     {
       "order": 54,
-      "name": "app:relay",
-      "file": "packages/codemap/data/plan/54-app-relay.json"
+      "name": "app:lib",
+      "file": "packages/codemap/data/plan/54-app-lib.json"
     }
   ],
   "stays": [
@@ -379,31 +359,11 @@
       "reason": "bin/ stays in place during the move (dry run section 1)"
     },
     {
-      "path": "docs/tools/update-formats.js",
+      "path": "packages/docs/src/io/update-formats.js",
       "reason": "bin/ stays in place during the move (dry run section 1)"
     },
     {
       "path": "bin/verify-release-receipt.js",
-      "reason": "bin/ stays in place during the move (dry run section 1)"
-    },
-    {
-      "path": "docs/tools/case-study.js",
-      "reason": "bin/ stays in place during the move (dry run section 1)"
-    },
-    {
-      "path": "docs/tools/case-study/durations.js",
-      "reason": "bin/ stays in place during the move (dry run section 1)"
-    },
-    {
-      "path": "docs/tools/case-study/events.js",
-      "reason": "bin/ stays in place during the move (dry run section 1)"
-    },
-    {
-      "path": "docs/tools/case-study/report.js",
-      "reason": "bin/ stays in place during the move (dry run section 1)"
-    },
-    {
-      "path": "docs/tools/case-study/structure.js",
       "reason": "bin/ stays in place during the move (dry run section 1)"
     },
     {
@@ -665,10 +625,6 @@
       "reason": "explicit bounded placement: stays in place during the move"
     },
     {
-      "path": "docs/tools/guarded-docs-refresh.js",
-      "reason": "explicit bounded placement: stays in place during the move"
-    },
-    {
       "path": "packages/state/data/history/197.json",
       "reason": "explicit bounded placement: stays in place during the move"
     },
@@ -723,24 +679,6 @@
     {
       "path": "packages/state/data/history/209.json",
       "reason": "explicit bounded placement: stays in place during the move"
-    },
-    {
-      "path": "apps/relay/src/io/deploy/Dockerfile",
-      "reason": "deployed relay entry keeps its path (coordinator ops ruling 2 Nov, #1592)"
-    },
-    {
-      "path": "apps/relay/src/io/deploy/server.mjs",
-      "reason": "deployed relay entry keeps its path (coordinator ops ruling 2 Nov, #1592)",
-      "owner": "app:relay"
-    },
-    {
-      "path": "apps/relay/src/io/deploy/smoke.mjs",
-      "reason": "deployed relay entry keeps its path (coordinator ops ruling 2 Nov, #1592)",
-      "owner": "app:relay"
-    },
-    {
-      "path": "apps/relay/src/io/deploy/README.md",
-      "reason": "Railway deploy checklist stays beside the deployed apps/relay/src/io/deploy/Dockerfile (#1592)"
     },
     {
       "path": "packages/state/data/history/210.json",
@@ -1280,30 +1218,6 @@
       "row": [
         "src/board-reference.js",
         "packages/store/src/core/board-reference.js",
-        "seed"
-      ]
-    },
-    {
-      "cell": "link",
-      "row": [
-        "src/relay-activation.js",
-        "packages/link/src/logic/relay/relay-activation.js",
-        "seed"
-      ]
-    },
-    {
-      "cell": "link",
-      "row": [
-        "src/relay-canary-config.js",
-        "packages/link/src/logic/relay/relay-canary-config.js",
-        "seed"
-      ]
-    },
-    {
-      "cell": "outbox",
-      "row": [
-        "src/relay-sender.js",
-        "packages/outbox/src/logic/relay-sender.js",
         "seed"
       ]
     },
@@ -1972,66 +1886,10 @@
       ]
     },
     {
-      "cell": "keys",
-      "row": [
-        "test/relay-pairing-options.test.js",
-        "packages/keys/tests/relay-pairing-options.test.js",
-        "seed"
-      ]
-    },
-    {
-      "cell": "link",
-      "row": [
-        "test/relay-canary-history.test.js",
-        "packages/link/tests/relay-canary-history.test.js",
-        "seed"
-      ]
-    },
-    {
-      "cell": "link",
-      "row": [
-        "test/relay-device-confirmation.test.js",
-        "packages/link/tests/relay-device-confirmation.test.js",
-        "seed"
-      ]
-    },
-    {
-      "cell": "link",
-      "row": [
-        "test/relay-machine-storage.test.js",
-        "packages/link/tests/relay-machine-storage.test.js",
-        "seed"
-      ]
-    },
-    {
-      "cell": "link",
-      "row": [
-        "test/relay-setup-once.test.js",
-        "packages/link/tests/relay-setup-once.test.js",
-        "seed"
-      ]
-    },
-    {
-      "cell": "link",
-      "row": [
-        "test/relay-sync.test.js",
-        "packages/link/tests/relay-sync.test.js",
-        "seed"
-      ]
-    },
-    {
       "cell": "api",
       "row": [
         "test/shout-item-cli.test.js",
         "packages/api/tests/shout-item-cli.test.js",
-        "seed"
-      ]
-    },
-    {
-      "cell": "outbox",
-      "row": [
-        "test/relay-checkpoint.test.js",
-        "packages/outbox/tests/io/relay/relay-checkpoint.test.js",
         "seed"
       ]
     },
@@ -2106,13 +1964,281 @@
         "packages/gate/tests/io/main/resource.test.js",
         "seed"
       ]
+    },
+    {
+      "cell": "person",
+      "row": [
+        "src/pairing.js",
+        "packages/person/src/io/pairing.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "person",
+      "row": [
+        "src/person-attested.js",
+        "packages/person/src/logic/attested.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "person",
+      "row": [
+        "src/person-bar-cli.js",
+        "packages/person/src/io/bar.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "person",
+      "row": [
+        "src/person-bar-effect.js",
+        "packages/person/src/logic/effect.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "person",
+      "row": [
+        "src/person-confirmation.js",
+        "packages/person/src/io/confirmation.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "person",
+      "row": [
+        "src/person-credential-vault.js",
+        "packages/person/src/logic/vault.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "person",
+      "row": [
+        "src/person-enrollment.js",
+        "packages/person/src/logic/enrollment.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "person",
+      "row": [
+        "src/person-presence.js",
+        "packages/person/src/io/presence.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "person",
+      "row": [
+        "src/person-row-proof.js",
+        "packages/person/src/io/proof.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "person",
+      "row": [
+        "src/person-signing-cli.js",
+        "packages/person/src/io/signing/cli.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "person",
+      "row": [
+        "src/person-signing-presentation.js",
+        "packages/person/src/logic/signing/presentation.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "person",
+      "row": [
+        "src/person-signing-words.js",
+        "packages/person/src/logic/signing/words.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "person",
+      "row": [
+        "src/person-signing.js",
+        "packages/person/src/io/signing.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "person",
+      "row": [
+        "src/qr.js",
+        "packages/person/src/logic/qr.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "person",
+      "row": [
+        "test/qr.test.js",
+        "packages/person/tests/logic/qr.test.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "person",
+      "row": [
+        "src/person-pairing-limit.js",
+        "packages/person/src/io/pairing/limit.js",
+        "rule"
+      ]
+    },
+    {
+      "cell": "person",
+      "row": [
+        "src/person-request-digest.js",
+        "packages/person/src/io/digest.js",
+        "rule"
+      ]
+    },
+    {
+      "cell": "app:cli",
+      "row": [
+        "src/relay-sender-main.js",
+        "apps/cli/src/io/sender.js",
+        "rule"
+      ]
+    },
+    {
+      "cell": "app:lib",
+      "row": [
+        "src/relay-checkpoint-worker.js",
+        "apps/lib/src/io/worker/checkpoint/relay.js",
+        "rule"
+      ]
+    },
+    {
+      "cell": "store",
+      "row": [
+        "src/board-link-envelope.js",
+        "packages/store/src/io/board/link/envelope.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "store",
+      "row": [
+        "src/board-link-relay.js",
+        "packages/store/src/io/board/link/relay.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "store",
+      "row": [
+        "src/board-link-ssh.js",
+        "packages/store/src/io/board/link/ssh.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "store",
+      "row": [
+        "src/board-link.js",
+        "packages/store/src/io/board/link.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "kernel",
+      "row": [
+        "test/seal.test.js",
+        "packages/kernel/tests/logic/seal.test.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "kernel",
+      "row": [
+        "src/seal.js",
+        "packages/kernel/src/logic/seal.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "app:cli",
+      "row": [
+        "src/documentation/events/relay_exclusion.json",
+        "apps/cli/src/io/documentation/events/relay_exclusion.json",
+        "rule"
+      ]
+    },
+    {
+      "cell": "app:view",
+      "row": [
+        "src/view/history-loading.js",
+        "apps/view/src/io/history.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "app:view",
+      "row": [
+        "src/view/hosted-release.js",
+        "apps/view/src/io/release.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "app:view",
+      "row": [
+        "src/view/hosted.js",
+        "apps/view/src/logic/hosted.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "app:view",
+      "row": [
+        "src/view/page-startup.js",
+        "apps/view/src/logic/page/startup.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "app:view",
+      "row": [
+        "src/view/sharing-invitation.js",
+        "apps/view/src/logic/invitation.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "app:view",
+      "row": [
+        "src/view/star.js",
+        "apps/view/src/io/star.js",
+        "seed"
+      ]
+    },
+    {
+      "cell": "app:view",
+      "row": [
+        "src/view/hosted-render.js",
+        "apps/view/src/logic/hosted/render.js",
+        "rule"
+      ]
+    },
+    {
+      "cell": "app:view",
+      "row": [
+        "src/view/star-render.js",
+        "apps/view/src/logic/render/star.js",
+        "rule"
+      ]
     }
   ],
   "entries": [
-    {
-      "path": "src/relay-checkpoint-worker.js",
-      "cell": "app:lib"
-    },
     {
       "path": "bin/main-audit.js",
       "cell": "app:cli"
@@ -2461,7 +2587,6 @@
     }
   ],
   "allowedEdges": [
-    "apps/cli->apps/relay",
     "apps/cli->commits",
     "apps/cli->moves",
     "apps/cli->search",
@@ -2534,7 +2659,6 @@
     "queue->kernel",
     "api->jobs",
     "api->kernel",
-    "keys->store",
     "landing->gate",
     "landing->git",
     "landing->env",
@@ -2547,12 +2671,7 @@
     "landing->resources",
     "landing->runners",
     "landing->sandbox",
-    "link->store",
     "merge->git",
-    "outbox->store",
-    "outbox->env",
-    "pages->store",
-    "person->store",
     "sandbox->store",
     "seats->git",
     "sentinels->store",
@@ -2589,7 +2708,6 @@
     "moves->seats",
     "moves->roadmap",
     "moves->config",
-    "moves->link",
     "moves->env",
     "rigor->state",
     "sandbox->state",
@@ -2601,7 +2719,6 @@
     "rigor->store",
     "spec->kernel",
     "gate->spec",
-    "person->doctrine",
     "blueprints->doctrine",
     "health->doctrine",
     "rigor->doctrine",
@@ -2616,16 +2733,6 @@
     "store->kernel",
     "store->fs",
     "github->items",
-    "link->kernel",
-    "apps/relay->link",
-    "apps/relay->fs",
-    "apps/relay->kernel",
-    "apps/relay->apps/lib",
-    "apps/relay->outbox",
-    "apps/relay->keys",
-    "apps/relay->seats",
-    "apps/relay->env",
-    "apps/relay->fs",
     "search->store",
     "board->git",
     "board->items",
@@ -2646,7 +2753,6 @@
     "flakes->env"
   ],
   "upwardEdgesGrandfathered": [
-    "apps/cli->apps/relay",
     "apps/cli->search",
     "apps/cli->apps/lib",
     "apps/cli->apps/lib/src",

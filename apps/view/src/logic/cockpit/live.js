@@ -2,15 +2,10 @@
 export function cockpitLive(sections) {
   const { pageScriptPart1, pageScope, pageScriptPart2, pageScriptPart3 } = sections;
   return `${pageScriptPart1(pageScope)}const itemSearches = new Map();
-${pageScriptPart2(pageScope)}function syncBoardMode(root) {
+${pageScriptPart2(pageScope)}function syncBoardMode() {
   if (snapshot) return;
-  const board = data?.projects.find((entry) => entry.root === root && entry.ok);
-  const source = board && boardSources.get(board.id);
-  const relay = source?.kind === 'relay';
-  readOnly = hosted.local ? relay || (transportModule !== null && !source) : pageReadOnly;
-  requests = hosted.local ? Boolean(relay && relayRequestsEnabled) : pageRequests;
+  readOnly = pageReadOnly;
   document.body.classList.toggle('read-only', readOnly);
-  document.body.classList.toggle('requests', requests);
 }
 
 ${pageScriptPart3(pageScope)}/**
@@ -129,13 +124,11 @@ async function refresh(fresh = null, attempt = 1) {
   }
   if (!snapshot) follow();
   $('live').textContent = snapshot ? 'read-only' : liveLine();
-  sharingReady ??= sharingInvitation();
-  transport?.didRender?.(); // The board drew: a transport holding a phone's shell may clear it; today's has no such call (#900).
 }
 
 // The local view follows the shown boards' events instead of a timer (#545): it reads the board once, waits on its
 // events after that read's latest one, and reads again only when an event or the stream's changed signal (#554)
-// arrives, so a page whose boards are quiet makes no requests. The relay transport keeps its own stream.
+// arrives, so a page whose boards are quiet makes no requests.
 // A page holds at most one stream: Chrome allows six connections per host, a held stream keeps one for good, and the
 // catch-up read needs the rest. Six held streams, one per repo of a group, left none, and the page waited forever for
 // its own read. So a group follows every repo it shows through one multiplexed stream (#600).
@@ -270,7 +263,7 @@ async function listen(entry) {
   entry.controller = controller;
   try {
     if (!controller) throw new Error('this browser cannot read a stream');
-    // Local board streams use the local view's base and credential, separate from the relay client's own streams.
+    // Board streams use the local view's base and credential.
     // One board has its own events; a group's local repos share one multiplexed stream (#600).
     const single = entry.boards.length === 1;
     const path = localReadBase + (single ? '/api/v1/boards/' + encodeURIComponent(entry.boards[0].id) + '/events'
@@ -278,8 +271,6 @@ async function listen(entry) {
     const res = await fetch(path, {
       headers: { ...localReadHeaders, accept: 'text/event-stream', 'last-event-id': entry.cursor }, cache: 'no-store', signal: controller.signal,
     });
-    // This machine's view refused the hosted page's secret, as after a restart with a new one: go round again (#513).
-    if ((res.status === 401 || res.status === 403) && localSession && localReadBase === localSession.origin) { localExpired(); return; }
     // The plain local view refused this page's link, as after a restart with a new secret: retrying cannot help, so say what does.
     if (res.status === 401 || res.status === 403) {
       entry.refused = true;

@@ -268,7 +268,7 @@ test('cli.journeys-spec-main.doctrine-ids-use-their-own-namespace: doctrine ids 
   ] };
   assert.deepEqual(idProblems(spec, ['G1', 'doctrine:G1', 'doctrine:PB1'], doctrine), []);
   assert.deepEqual(idProblems(spec, ['doctrine:PB9'], doctrine), ['doctrine:PB9 is not in doctrine']);
-  assert.deepEqual(idProblems(spec, ['other:G1'], doctrine), ['other:G1 uses an unknown namespace; use doctrine:<id> for a doctrine row, or <board>:<id> for a board named in pullboard.json specBoards']);
+  assert.deepEqual(idProblems(spec, ['other:G1'], doctrine), ['other:G1 uses an unknown namespace; use doctrine:<id> for a doctrine row']);
   const frozen = frozenCriterion(spec, {
     item_title: 'Use the house rule', item_criterion: 'follow it', item_spec_ids: 'doctrine:G1',
   }, doctrine);

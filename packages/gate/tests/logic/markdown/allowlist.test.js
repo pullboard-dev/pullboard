@@ -29,7 +29,7 @@ function stagedRepo(t, files, allowlist = REAL) {
 const judge = root => changedStaticFailures(root, [], { staged: true, only: ['markdown-allowlist'] });
 
 test('gate.logic-markdown-allowlist.a-staged-md-that-is: clause 1: a staged .md that is not on the allowlist is refused with the three fixes; an allowed one passes [C7]', t => {
-  const root = stagedRepo(t, { 'docs/notes.md': '# notes\n', 'skills/plan/SKILL.md': '# plan\n', 'docs/rfcs/0010-x.md': '# rfc\n', 'README.md': '# r\n' });
+  const root = stagedRepo(t, { 'docs/notes.md': '# notes\n', 'skills/plan/SKILL.md': '# plan\n', 'docs/glossary.md': '# glossary\n', 'README.md': '# r\n' });
   const failures = judge(root);
   assert.equal(failures.length, 1);
   assert.match(failures[0], /^docs\/notes\.md:1: this \.md file is not on the allowlist; delete it, move its content into CLI help or a skill \(skills\/<name>\/SKILL\.md\), or add an entry with a reason to packages\/gate\/data\/ceilings\/markdown-allowlist\.json$/u);
@@ -53,10 +53,11 @@ test('gate.logic-markdown-allowlist.the-allowlist-is-one-file: clause 2: the all
   for (const entry of entries) assert.ok(entry.pattern && entry.reason.trim(), `${entry.pattern} needs a reason`);
   const patterns = entries.map(entry => entry.pattern);
   for (const expected of ['skills/*/SKILL.md', 'SPEC.md', 'DOCTRINE.md', 'README.md', 'CONTRIBUTING.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md', 'CLA.md', 'AGENTS.md',
-    'COORDINATOR.md', 'CLAUDE.md', 'CHANGELOG.md', 'docs/rfcs/*.md', '.github/ISSUE_TEMPLATE/*.md', '.github/pull_request_template.md']) assert.ok(patterns.includes(expected), expected);
+    'COORDINATOR.md', 'CLAUDE.md', 'CHANGELOG.md', '.github/ISSUE_TEMPLATE/*.md', '.github/pull_request_template.md',
+    'docs/lifecycles.md', 'docs/runners.md', 'docs/landing.md', 'docs/configuration.md']) assert.ok(patterns.includes(expected), expected);
   const temporary = entries.filter(entry => entry.reason.startsWith('temporary:'));
   for (const entry of temporary) assert.match(entry.reason, /#\d+|under review \(Corey's checklist\)/u, `${entry.pattern} names what drops it`);
-  assert.match(entries.find(entry => entry.pattern === 'docs/lifecycle.md').reason, /#5309/u);
+  assert.ok(!patterns.includes('docs/lifecycle.md'), 'the stale docs/lifecycle.md entry is dropped');
 });
 
 test('gate.logic-markdown-allowlist.the-refusal-ships-on: clause 1: the shipped allowlist enforces, so a staged .md that is not on the list is refused [C7]', t => {

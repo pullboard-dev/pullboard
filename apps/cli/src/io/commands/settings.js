@@ -4,9 +4,6 @@ import {
   SETTING_FORMS,
 } from '../../logic/help.js';
 import {
-  signingSetting,
-} from '../../../../../packages/person/index.js';
-import {
   Refused,
 } from '../../../../../packages/kernel/index.js';
 import {
@@ -15,7 +12,6 @@ import {
   gateRunnerWaitMs,
   loadMachineSettings,
   memoryFloorMB,
-  relayOfferEnabled,
   setBrowserSlots,
   setGateShortSlots,
   setGateSlots,
@@ -25,7 +21,6 @@ import {
   setGateLoadDispatch,
   setGateRunnersOnly,
   setGateRunnerWaitMs,
-  setBoardRemote,
   setRunnerRate,
   setPersonSetting,
   PERSON_SET,
@@ -47,7 +42,7 @@ import { logEvent } from '../../../../../packages/store/index.js';
 import { describeSetting } from '../../../../../packages/config/index.js';
 import { recordLimitChange } from './stats/limits.js';
 
-const PRINTED = ['gateSlots', 'browserSlots', 'gate.queue.reviewsFirst', 'gate.queue.currentReleaseFirst', 'gate.queue.agingMinutes', 'gate.memoryFloorMB', 'view.background', 'relay.offerAtInit', 'gate.shortSlots', 'gate.runnersFirst', 'gate.measuredSlots', 'gate.loadAwareDispatch', 'gate.runnerBusyCeiling', 'gate.runnersOnly', 'gate.runnerWaitMs', 'workers.budget', 'inspection.clauses'];
+const PRINTED = ['gateSlots', 'browserSlots', 'gate.queue.reviewsFirst', 'gate.queue.currentReleaseFirst', 'gate.queue.agingMinutes', 'gate.memoryFloorMB', 'view.background', 'gate.shortSlots', 'gate.runnersFirst', 'gate.measuredSlots', 'gate.loadAwareDispatch', 'gate.runnerBusyCeiling', 'gate.runnersOnly', 'gate.runnerWaitMs', 'workers.budget', 'inspection.clauses'];
 
 /** Print one setting line; with --detail also its plain label and sentence beneath it. */
 function sayDescribed(io, line, detail) {
@@ -69,34 +64,32 @@ export function settingsCommand(io, { first, second, rest, values }) {
     io.say(`this board's landing pool: ${second}`);
     return 0;
   }
-  if (first === 'board.url' || first === 'board.token' || first === 'board.commits') {
-    if (!second || rest.length) throw new Refused('USAGE', `pullboard settings ${first} <${{ 'board.url': 'url', 'board.token': 'key', 'board.commits': 'bundle|pushed' }[first]}>|off`);
-    setBoardRemote(first.slice(6), second);
-    io.result?.({ setting: first, set: second !== 'off' });
-    io.say(second === 'off' ? `${first} removed` : `${first} set${first === 'board.url' ? ` to ${second}` : ''}`);
-    return 0;
+  // Seats joined by URL went in 0.9.6: each board is local to its repository [P2].
+  if (['board.url', 'board.token', 'board.commits'].includes(first)) {
+    throw new Refused('REMOTE_BOARD_REMOVED', `${first} named a board on another host, which Pullboard 0.9.6 removed; every board is local to its repository`, 'work from a worktree of the repository whose board you use: pullboard worktree <lane> --model "<model name>"');
   }
-  if (first === 'person.signed' && !rest.length) return signingSetting(io, second, { actOn });
+  // Passkey signing and every relay setting went with the relay in 0.9.6: refuse by name instead of an unknown key [P2].
+  if (first === 'person.signed' || first?.startsWith('relay.')) {
+    throw new Refused('RELAY_REMOVED', `${first} belonged to the relay, which was removed in Pullboard 0.9.6`, 'person moves come from your own terminal or pullboard view; nothing needs setting');
+  }
   if (!first && !second && !rest.length) {
     const settings = loadMachineSettings();
     const queue = gateQueueSettings();
     // The result names the queue order in effect, defaults included; the file keeps only what was set.
-    const offerAtInit = relayOfferEnabled();
     const shortSlots = gateShortSlots();
     const runnersOnly = settings.gate?.runnersOnly === true;
     const runnersFirst = settings.gate?.runnersFirst === true;
     const loadAwareDispatch = settings.gate?.loadAwareDispatch === true || settings.gate?.loadAwareDispatch !== false && (settings.runners ?? []).some(runner => Number.isSafeInteger(runner.cores));
     const runnerBusyCeiling = settings.gate?.runnerBusyCeiling ?? 90;
     const measuredSlots = settings.gate?.measuredSlots === true;
-    io.result?.({ settings: { ...settings, ...(settings.board ? { board: { ...settings.board, ...(settings.board.token ? { token: 'set' } : {}) } } : {}), gate: { ...settings.gate, queue: { ...settings.gate?.queue, ...queue }, shortSlots, runnersFirst, runnersOnly, measuredSlots, loadAwareDispatch, runnerBusyCeiling, runnerWaitMs: gateRunnerWaitMs() }, relay: { ...settings.relay, offerAtInit } }, memoryFloorMB: memoryFloorMB(), descriptions: Object.fromEntries(PRINTED.map(key => [key, describeSetting(key)])) });
+    io.result?.({ settings: { ...settings, gate: { ...settings.gate, queue: { ...settings.gate?.queue, ...queue }, shortSlots, runnersFirst, runnersOnly, measuredSlots, loadAwareDispatch, runnerBusyCeiling, runnerWaitMs: gateRunnerWaitMs() } }, memoryFloorMB: memoryFloorMB(), descriptions: Object.fromEntries(PRINTED.map(key => [key, describeSetting(key)])) });
     sayDescribed(io, `gateSlots: ${settings.gateSlots}`, values.detail === true);
     sayDescribed(io, `browserSlots: ${settings.browserSlots}`, values.detail === true);
     sayDescribed(io, `gate.queue.reviewsFirst: ${queue.reviewsFirst}${queue.reviewsFirst ? '' : ' (landings first, then arrival order)'}`, values.detail === true);
     sayDescribed(io, `gate.queue.currentReleaseFirst: ${queue.currentReleaseFirst}${queue.currentReleaseFirst ? '' : ' (release priority is off)'}`, values.detail === true);
     sayDescribed(io, `gate.queue.agingMinutes: ${queue.agingMinutes}${queue.reviewsFirst || queue.currentReleaseFirst ? '' : ' (used only while reviewsFirst or currentReleaseFirst is true)'}`, values.detail === true);
     sayDescribed(io, `gate.memoryFloorMB: ${memoryFloorMB() ?? 'off (the gate queue does not wait for memory)'}`, values.detail === true);
-    sayDescribed(io, `view.background: ${settings.view?.background !== false}${settings.view?.background === false ? ' (init and resume leave the view to you)' : ' (init and resume keep pullboard view running for pullboard.dev)'}`, values.detail === true);
-    sayDescribed(io, `relay.offerAtInit: ${offerAtInit}${offerAtInit ? ' (init asks once to share your boards with your phone)' : ' (init stays quiet about sharing)'}`, values.detail === true);
+    sayDescribed(io, `view.background: ${settings.view?.background !== false}${settings.view?.background === false ? ' (init and resume leave the view to you)' : ' (init and resume keep pullboard view running)'}`, values.detail === true);
     sayDescribed(io, `gate.shortSlots: ${shortSlots}${shortSlots ? '' : ' (off; runs that name their test files wait for a gate slot)'}`, values.detail === true);
     sayDescribed(io, `gate.runnersFirst: ${runnersFirst} (registered runners are preferred before local slots when on)`, values.detail === true);
     sayDescribed(io, `gate.loadAwareDispatch: ${loadAwareDispatch}`, values.detail === true);

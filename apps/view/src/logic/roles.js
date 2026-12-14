@@ -46,7 +46,7 @@ export const VIEW_TEST_ROLES = Object.freeze({
   },
   "apps/view/tests/logic/hosted/render.test.js": {
     "kind": "logic",
-    "reason": "Settings rows, hosted state and star markup run over supplied data, without the manifest reader, network reader or DOM writer."
+    "reason": "Settings rows run over supplied data, without the manifest reader, network reader or DOM writer."
   },
   "apps/view/tests/logic/needs/summary/data.test.js": {
     "kind": "logic",

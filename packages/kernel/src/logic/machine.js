@@ -22,3 +22,11 @@ export function processMachineHome() {
   // The OS account is read only without an override: a sandbox denying process-info traps the lookup (exit 133).
   return machineHome({ override, accountHome, osHome: override || accountHome ? undefined : userInfo().homedir });
 }
+
+/**
+ * The machine settings file under an explicit machine home, or under this process's machine home when none is given.
+ * Why here: the config cell reads settings on every cold command, and the resources door costs it ~25 modules [C7].
+ */
+export function machineSettingsPath(...homes) {
+  return join(homes.length ? homes[0] : processMachineHome(), 'settings.json');
+}

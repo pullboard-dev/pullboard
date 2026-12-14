@@ -109,8 +109,6 @@
   {"cell":"store","imports":6,"before":true},
   {"cell":"sandbox","imports":15,"before":true},
   {"cell":"doctrine","imports":1,"before":true},
-  {"cell":"link","imports":1,"before":true},
-  {"cell":"outbox","imports":3,"before":true},
   {"cell":"runners","imports":7,"before":false},
   {"cell":"landing","imports":7,"before":false},
   {"cell":"rigor","imports":1,"before":false},
@@ -149,9 +147,7 @@
    "verify",
    "store",
    "sandbox",
-   "doctrine",
-   "link",
-   "outbox"
+   "doctrine"
   ]
  }
 }

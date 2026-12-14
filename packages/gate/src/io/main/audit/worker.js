@@ -54,7 +54,7 @@ import {
 } from '../../../../../seats/index.js';
 import {
   withFileLock,
-} from '../../../../../outbox/index.js';
+} from '../../../../../fs/index.js';
 import {
   mainAuditDirectory,
 } from './state.js';

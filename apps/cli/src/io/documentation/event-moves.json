@@ -39,7 +39,6 @@
   "refreeze.json": "refreeze.json",
   "reject.json": "reject.json",
   "reject_returned.json": "reject_returned.json",
-  "relay_exclusion.json": "relay_exclusion.json",
   "release.json": "release.json",
   "renew.json": "renew.json",
   "reopen.json": "reopen.json",
